@@ -201,6 +201,8 @@ const out = {};
   load(false, keys('3', '4')); S.at = 2; out.closingOff = closingOnMove(); flashCount(); out.flashOff = $('count-flash').innerHTML;
   load(true, keys('3', '4')); S.at = 2; out.closingOn = closingOnMove();
   load(true, keys('3', '4'), [1]); S.at = 2; flashCount(); out.flashOn = $('count-flash').innerHTML;
+  load(true, keys('3', '4'), [1]); S.at = 5; flashCount(); out.flashHalf = $('count-flash').innerHTML;
+  load(true, keys('3', '4'), [1]); S.at = 6; flashCount(); out.flashLast = $('count-flash').innerHTML;
   load(false, keys('3', '4', '6', '7')); S.at = 4; out.closingSheetOff = closingOnMove();
   // the haul
   load(false, []); out.haulOff = haulLine(S.data.progress);
@@ -266,10 +268,16 @@ const out = {};
                   and out["saveOff"]["posted"] == [1]
                   and out["saveOn"]["at"] == 1 and out["saveOn"]["drawn"] == [] and out["saveOn"]["card"] is False
                   and out["saveOn"]["posted"] == [1], f"{out['saveOff']} {out['saveOn']}")
+            rnd = lambda on, of: f'<span class="count-round">Round {on} / {of}</span>'
+            check("150: with rounds on the count names the round under the place, with the bar's own numbers, under "
+                  "Halfway and Last one too, and with rounds off it names none",
+                  out["flashOn"].endswith(rnd(2, 2)) and out["flashHalf"] == 'Halfway' + rnd(1, 1)
+                  and out["flashLast"] == 'Last one' + rnd(1, 1) and "count-round" not in out["flashOff"],
+                  f"{out['flashOn']} {out['flashHalf']} {out['flashLast']} {out['flashOff']}")
             check("150: the count flashes the place on the sheet with rounds off and in the round with them on, held back "
                   "only for a move whose close brings a card",
                   out["closingOff"] is False and out["flashOff"] == '3<span class="count-of"> / 4</span>'
-                  and out["closingOn"] is True and out["flashOn"] == '1<span class="count-of"> / 2</span>'
+                  and out["closingOn"] is True and out["flashOn"].startswith('1<span class="count-of"> / 2</span>')
                   and out["closingSheetOff"] is True,
                   f"{out['closingOff']} {out['flashOff']} {out['closingOn']} {out['flashOn']} {out['closingSheetOff']}")
 

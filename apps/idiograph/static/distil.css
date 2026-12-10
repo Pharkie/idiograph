@@ -587,6 +587,8 @@ body.col-dragging, body.col-dragging * { cursor: grabbing !important; user-selec
   font-variant-numeric: lining-nums; text-shadow: 0 0 28px var(--paper), 0 0 10px var(--paper);
 }
 .count-flash .count-of { font-size: .55em; color: var(--ink-faint); }
+/* with Work in rounds on, which round it is, under the place and much smaller, in the faint ink */
+.count-flash .count-round { display: block; margin-top: .12em; text-align: center; font-size: .16em; line-height: 1.2; color: var(--ink-faint); }
 .count-flash.on { visibility: visible; animation: count-flash 850ms both; }
 /* the place in the round ticks from the faint ink up to the ink, a count's own, where until 17 October, later,
    it ticked in the crux orange */

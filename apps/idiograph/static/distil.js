@@ -9775,8 +9775,12 @@ function flashCount(on = true) {
   // the place in the round, or with Work in rounds off the place on the sheet, as the bar has it
   let total = 0;
   let place = 0;
+  let roundLine = '';
   if (roundsHere()) {
     if (!rnd) return;
+    // which round, under the place, from the bar's own numbers
+    const rp = roundPlace(row, rnd);
+    roundLine = `<span class="count-round">${esc(t('distil.count.round', { on: rp.on, of: rp.of }))}</span>`;
     total = rnd.stops.length;
     place = rnd.stops.findIndex((s) => `${s.sheet}:${s.row}` === row.key) + 1;
   } else {
@@ -9787,7 +9791,7 @@ function flashCount(on = true) {
   const word = countWord(place, total);
   if (!word) return;
   const flash = $('count-flash');
-  flash.innerHTML = word === `${place} / ${total}` ? `${place}<span class="count-of"> / ${total}</span>` : esc(word);
+  flash.innerHTML = (word === `${place} / ${total}` ? `${place}<span class="count-of"> / ${total}</span>` : esc(word)) + roundLine;
   // the class is taken off and put back, so a flash still showing starts again from the top
   for (const [el, cls] of [[flash, 'on'], [$('rail-turn'), 'tick']]) {
     el.classList.remove(cls);

@@ -222,7 +222,7 @@ def test_round_markers(scratch):
 
     # ── F. the count in node: forward decided moves only, Halfway and Last one, none on a close
     flash_src = "\n".join([ln for ln in js.splitlines() if ln.startswith(("function roundsOn(", "function roundsHere("))]
-                          + [whole(n) for n in ("countWord", "closingOnMove", "flashCount", "roundsToClose", "afterCommit", "goTo")])
+                          + [whole(n) for n in ("countWord", "closingOnMove", "roundPlace", "flashCount", "roundsToClose", "afterCommit", "goTo")])
     move_line = next(line for line in js.splitlines() if line.startswith("const move = "))
     script = scratch / "count-flash.js"
     script.write_text(support.i18n_js() +
@@ -248,7 +248,7 @@ def test_round_markers(scratch):
         "const keepNote = () => {}; const centreCurrent = () => {}; const focusEntry = () => {};\n"
         "const commit = () => { S.dirty = false; return Promise.resolve(); };\n"
         + flash_src + "\n" + move_line + "\n"
-        "const shown = () => (els['count-flash'].set.has('on') ? els['count-flash'].innerHTML.replace(/<[^>]+>/g, '') : null);\n"
+        "const shown = () => (els['count-flash'].set.has('on') ? els['count-flash'].innerHTML.replace(/<span class=\"count-round\">.*<\/span>/, '').replace(/<[^>]+>/g, '') : null);\n"
         "const clear = () => { for (const e of Object.values(els)) { e.set.clear(); e.ops.length = 0; e.innerHTML = ''; } };\n"
         "const progress = (done, states, recorded) => ({ roundsDone: done, states: states || {}, complete: null,\n"
         "  roundTurns: ROUNDS.map((r) => ({ number: r.number, decided: 0, total: r.stops.length, recorded: (recorded || []).includes(r.number) })) });\n"

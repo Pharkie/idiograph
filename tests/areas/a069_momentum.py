@@ -98,7 +98,7 @@ def test_momentum(scratch):
                   "let haulTimer = null;", line_of(js, "function roundsOn("), line_of(js, "function roundsHere("),
                   whole(js, "haulTime"), whole(js, "formatMinutes"),
                   whole(js, "haulLine"), whole(js, "haulShow"), whole(js, "haulHide"), whole(js, "stopHere"),
-                  whole(js, "countWord"), whole(js, "flashCount"), consts, whole(js, "confetti")]
+                  whole(js, "countWord"), whole(js, "roundPlace"), whole(js, "flashCount"), consts, whole(js, "confetti")]
         script = root / "momentum.js"
         script.write_text(
             "const timers = []; const setTimeout = (f, ms) => { timers.push([f, ms]); return timers.length; };\n"
@@ -116,7 +116,7 @@ def test_momentum(scratch):
             "const window = { AudioContext: FakeCtx, matchMedia: () => ({ matches: reduce }),\n"
             "  addEventListener: (t) => listening.add(t), removeEventListener: (t) => listening.delete(t) };\n"
             "const document = { hidden: false, querySelector: () => null, addEventListener() {}, removeEventListener() {} };\n"
-            "const S = { data: { progress: null, config: { work_in_rounds: true } }, libConfig: null, doneSheet: false };\n"
+            "const S = { data: { progress: null, rounds: [{ number: 1 }], config: { work_in_rounds: true } }, libConfig: null, doneSheet: false };\n"
             "const said = []; const say = (t) => said.push(t); const hide = (id) => { $(id).hidden = true; };\n"
             "const closingOnMove = () => false;\n"
             "const current = () => ({ key: 'Initial:11' });\n"
@@ -145,7 +145,7 @@ def test_momentum(scratch):
             "  cheer: cheerOn(), sound: soundOn(), toast: said[said.length - 1] };\n"
             "// a server from before the two keys: on, and sound off\n"
             "S.data.config = { work_in_rounds: true }; tones.length = 0; flashCount();\n"
-            "out.old = { cheer: cheerOn(), sound: soundOn(), flash: $('count-flash').set.has('on'), text: $('count-flash').innerHTML.replace(/<[^>]+>/g, ''), tones: tones.length };\n"
+            "out.old = { cheer: cheerOn(), sound: soundOn(), flash: $('count-flash').set.has('on'), text: $('count-flash').innerHTML.replace(/<span class=\"count-round\">.*<\/span>/, '').replace(/<[^>]+>/g, ''), tones: tones.length };\n"
             "S.data = null; S.libConfig = { celebrations: false }; out.lib = cheerOn(); S.data = { progress: null, config: {} };\n"
             "// Sound on: the tick on a decided turn, under reduced motion too, two notes for a round, more for a sheet or the case\n"
             "S.data.config = { sound: true, work_in_rounds: true }; reduce = true; $('count-flash').set.clear(); tones.length = 0;\n"

@@ -323,6 +323,7 @@
   "distil.step.no_previous": "There is no earlier statement",
   "distil.count.last": "Last one",
   "distil.count.half": "Halfway",
+  "distil.count.round": "Round {on} / {of}",
   "distil.done.line_1": "That is a round. The reading was the work.",
   "distil.done.line_2": "Round closed. A good moment for a short break.",
   "distil.done.line_3": "Another stretch of the interview done.",
