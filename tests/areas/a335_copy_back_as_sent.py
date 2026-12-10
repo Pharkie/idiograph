@@ -129,10 +129,10 @@ def test_copy_back_as_sent(scratch: Path):
     try:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE = config_file, None
         made = [run(config_file, "--root", root, "board", "new", "Hollis", "--from",
-                    plan("his1", [("At the float", ["S1", "S2"]), ("Waking", ["S3", "S4", "S5"])]),
+                    plan("his1", [("At the float", ["ES1", "ES2"]), ("Waking", ["ES3", "ES4", "ES5"])]),
                     "--note", "His board", "--tool", "Claude Code"),
                 run(config_file, "--root", root, "board", "new", "Hollis", "--from",
-                    plan("his2", [("Watching", ["S1", "S2", "S3"]), ("Leaving", ["S4", "S5"])]),
+                    plan("his2", [("Watching", ["ES1", "ES2", "ES3"]), ("Leaving", ["ES4", "ES5"])]),
                     "--note", "His second", "--tool", "Claude Code")]
         sent = out_dir / "Kite mending.idiograph"
         made.append(run(config_file, "--root", root, "project", "send", "--to", sent))
@@ -149,10 +149,10 @@ def test_copy_back_as_sent(scratch: Path):
         c_book = copy / "P1 - Hollis" / "P1 - Hollis - EN & ES.xlsx"
         kept_copy = json.loads((copy / server_mod.PROJECT_FILE).read_text(encoding="utf-8")).get("copy_of", {})
         made.append(run(curt_config, "--root", copy, "board", "apply", "Hollis", "Board 2", "--ops",
-                        ops("move1", [{"op": "move", "items": ["S5"], "to": group_id(c_book, "Board 2", "Watching")}]),
+                        ops("move1", [{"op": "move", "items": ["ES5"], "to": group_id(c_book, "Board 2", "Watching")}]),
                         "--note", "One card moved", "--tool", "Claude Code"))
         made.append(run(curt_config, "--root", copy, "board", "new", "Hollis", "--from",
-                        plan("curt", [("Cold", ["S5"]), ("The rest", ["S1", "S2", "S3", "S4"])]),
+                        plan("curt", [("Cold", ["ES5"]), ("The rest", ["ES1", "ES2", "ES3", "ES4"])]),
                         "--note", "Curt's grouping", "--tool", "Claude Code"))
         made.append(run(curt_config, "--root", copy, "board", "rename", "Hollis", "Board 3", "R2 Grouping",
                         "--note", "Curt's name", "--tool", "Claude Code"))
@@ -165,7 +165,7 @@ def test_copy_back_as_sent(scratch: Path):
         # meanwhile he rewords a statement on his own boards and moves a card on his own Board 1
         set_statements(book, 9, ["Feeling the cold in the hands before anything"])
         code, _, err = run(config_file, "--root", root, "board", "apply", "Hollis", "Board 1", "--ops",
-                           ops("move2", [{"op": "move", "items": ["S3"], "to": group_id(book, "Board 1", "At the float")}]),
+                           ops("move2", [{"op": "move", "items": ["ES3"], "to": group_id(book, "Board 1", "At the float")}]),
                            "--note", "His own change", "--tool", "Claude Code")
         check("335: he edits his own Board 1 since", code == 0, err)
         moved_root = base / "Moved" / "Kite mending"
@@ -336,9 +336,9 @@ def tp_check(scratch: Path, base: Path, routes, server_mod, themes, wb_mod, cli)
     wb_mod.save_turn(book, "Later", rows["Later"][0], "Patching before trusting", "", "")
     wb_mod.save_turn(book, "Later", rows["Later"][1], "Small tears growing", "", "")
     p = base / "tp-plan.json"
-    p.write_text(json.dumps({"pets": [{"title": "All of it", "members": ["S1", "S2"]}]}), encoding="utf-8")
+    p.write_text(json.dumps({"pets": [{"title": "All of it", "members": ["ES1", "ES2"]}]}), encoding="utf-8")
     p2 = base / "tp-plan2.json"
-    p2.write_text(json.dumps({"pets": [{"title": "First", "members": ["S1"]}, {"title": "Second", "members": ["S2"]}]}),
+    p2.write_text(json.dumps({"pets": [{"title": "First", "members": ["ES1"]}, {"title": "Second", "members": ["ES2"]}]}),
                   encoding="utf-8")
     ran = []
     for n in ("1", "2"):

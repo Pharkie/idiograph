@@ -2799,6 +2799,26 @@ def last_opened(cases: list[dict]) -> dict | None:
     return None
 
 
+def statement_numbers(path: Path) -> dict[str, list[str]]:
+    """Each passage's statements' ES ids, by the passage's `sheet:row`, in the order the passage holds them: the
+    ids of `themes.short_ids`, the one numbering the Inspector, the command line and the MCP server use, each
+    timepoint of a longitudinal project numbered on its own as its boards are. The statements card's foot reads
+    its ES23 from this, and it is read again after every save, so a statement added or deleted renumbers it. A
+    workbook that cannot be read answers none."""
+    tps = project_timepoints(path)
+    out: dict[str, list[str]] = {}
+    for n in ([t["n"] for t in tps] if longitudinal(tps) else [None]):
+        try:
+            with themes_mod.scoped(n):
+                cards = themes_mod.read_cards(path)["cards"]
+                ids = themes_mod.short_ids(cards)
+        except (WorkbookError, OSError):
+            return {}
+        for c in cards:
+            out.setdefault(themes_mod.row_key(c["sheet"], c["row"]), []).append(ids[c["key"]])
+    return out
+
+
 def case_payload(path: Path) -> dict:
     # the interviewer the project's own since viewbuild (17 November 2026, see `interviewer_for`)
     cfg = case_config(path)
@@ -2827,6 +2847,8 @@ def case_payload(path: Path) -> dict:
         "rounds": wire,
         "progress": summary,
         "last": progress.get("last"),
+        # each passage's statements' ES ids, for the card's foot (see `statement_numbers`)
+        "numbers": statement_numbers(path),
         "config": cfg,
         # the band over the columns and the Project category in Settings. A page that finds no
         # `project` here is in front of a server from before it, and says so
@@ -8749,6 +8771,7 @@ def api_commit(body: dict) -> dict:
             pass
     result["progress"] = refresh_summary(path, outline)
     result["state"] = progress["rows"][key]
+    result["numbers"] = statement_numbers(path)
     return result
 
 

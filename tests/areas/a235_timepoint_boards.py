@@ -325,10 +325,10 @@ def test_timepoint_boards(scratch):
             {"op": "bring_in", "statement": order_key},
             {"op": "bring_in", "statement": skey},
             {"op": "bring_in", "statement": f"T1/es/{themes.card_key('Before', r1[0], 1)}", "to": "G9"},
-            {"op": "bring_in", "statement": "S1", "participant": "Hazel", "to": g1["id"]},
+            {"op": "bring_in", "statement": "ES1", "participant": "Hazel", "to": g1["id"]},
             {"op": "bring_in", "statement": hazel_key},
-            {"op": "bring_in", "statement": "S9", "timepoint": "T2"},
-            {"op": "bring_in", "statement": "S1"}]}), encoding="utf-8")
+            {"op": "bring_in", "statement": "ES9", "timepoint": "T2"},
+            {"op": "bring_in", "statement": "ES1"}]}), encoding="utf-8")
         before_bytes = lfile.read_bytes()
         code, said_out, err = run("gets", "apply", lpid, "--lpets", "Wren", "--ops", str(refuse), "--note", "Odd ones")
         err = err + json.dumps(said_out)
@@ -339,8 +339,8 @@ def test_timepoint_boards(scratch):
               and "Operation 3 brings 'Trusting the packet' into G9, which is no LPET on this board" in err
               and "Operation 4 names a statement of Hazel's, and these are Wren's LPETs" in err
               and f"Operation 5 names {hazel_key}, which is not one of Wren's statements at any of their timepoints" in err
-              and "Operation 6 names S9, which is not one of T2's statements" in err
-              and "Operation 7 names S1 with no timepoint" in err and "Operation 1" not in err, err)
+              and "Operation 6 names ES9, which is not one of T2's statements" in err
+              and "Operation 7 names ES1 with no timepoint" in err and "Operation 1" not in err, err)
 
         # through MCP, by the card's key, onto the board in no LPET
         srv = mcp_server.Server(str(garden), config=str(cfg_file))

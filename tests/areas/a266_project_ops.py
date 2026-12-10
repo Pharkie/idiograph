@@ -115,8 +115,8 @@ def test_project_ops(scratch: Path):
     config_file.write_text(json.dumps({"projects": [], "interviewer": "Interviewer", "corpus": "",
                                        "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
     plan = base / "plan.json"
-    plan.write_text(json.dumps({"pets": [{"title": "Unseen in the dark", "members": ["S1"]},
-                                         {"title": "One with the water", "members": ["S2"]}]}), encoding="utf-8")
+    plan.write_text(json.dumps({"pets": [{"title": "Unseen in the dark", "members": ["ES1"]},
+                                         {"title": "One with the water", "members": ["ES2"]}]}), encoding="utf-8")
 
     def run(*args):
         return cli.run(["--config", str(config_file), *args])

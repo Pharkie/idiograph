@@ -52,7 +52,7 @@ def test_loose_ends_two(scratch):
     cfg_file = scratch / "loose-two-config.json"
     cfg_file.write_text(json.dumps({"root": str(croot), "interviewer": "Adam"}), encoding="utf-8")
     spec = scratch / "loose-two-board.json"
-    spec.write_text(json.dumps({"pets": [{"title": "An invented orchard kept in order", "members": ["S1", "S2"]}]}),
+    spec.write_text(json.dumps({"pets": [{"title": "An invented orchard kept in order", "members": ["ES1", "ES2"]}]}),
                     encoding="utf-8")
     saved = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:

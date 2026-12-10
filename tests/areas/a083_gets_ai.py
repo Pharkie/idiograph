@@ -241,8 +241,8 @@ def test_gets_ai(scratch):
     cfg_file = scratch / "gets-ai-cli-config.json"
     cfg_file.write_text(json.dumps({"root": str(croot), "interviewer": "Adam"}), encoding="utf-8")
     spec = scratch / "gets-ai-board.json"
-    spec.write_text(json.dumps({"pets": [{"title": "Mornings at the stair", "members": ["S1", "S2"]}],
-                                "not_placed": {"S3": "It fits no PET"}}), encoding="utf-8")
+    spec.write_text(json.dumps({"pets": [{"title": "Mornings at the stair", "members": ["ES1", "ES2"]}],
+                                "not_placed": {"ES3": "It fits no PET"}}), encoding="utf-8")
     code, out, err = cli.run(["--root", str(croot), "--config", str(cfg_file), "board", "new", "Juno", "--from", str(spec),
                               "--note", "One board", "--tool", "Claude Code"])
     stored = themes_mod.load(cbook)

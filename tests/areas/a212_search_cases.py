@@ -85,7 +85,7 @@ def test_search_cases(scratch):
         check("212: a statement's hit gives its sheet, row, time, speaker, short id and key, where the Current board "
               "places it, and turn_show to open its passage",
               stated.get("sheet") == DEMO_SHEET and stated.get("row") == empty[0] and stated.get("speaker") == her
-              and stated.get("key") == planted and stated.get("id", "").startswith("S")
+              and stated.get("key") == planted and stated.get("id", "").startswith("ES")
               and stated.get("placed", {}).get("board") == "v1" and stated["placed"].get("label") == "g1"
               and stated["placed"].get("export_label")
               and stated.get("open", {}).get("tool") == "turn_show"

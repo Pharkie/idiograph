@@ -75,8 +75,8 @@ def test_export_op(scratch: Path):
     config_file.write_text(json.dumps({"projects": [], "interviewer": "Interviewer", "corpus": "",
                                        "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
     plan = base / "plan.json"
-    plan.write_text(json.dumps({"pets": [{"title": "A plot of one's own", "members": ["S1"]},
-                                         {"title": "Hoping by planning", "members": ["S2"]}]}), encoding="utf-8")
+    plan.write_text(json.dumps({"pets": [{"title": "A plot of one's own", "members": ["ES1"]},
+                                         {"title": "Hoping by planning", "members": ["ES2"]}]}), encoding="utf-8")
 
     def run(*args):
         return cli.run(["--config", str(config_file), *args])

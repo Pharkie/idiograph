@@ -107,8 +107,8 @@ def test_send_chosen(scratch: Path):
     # a board with its history through the API, then the PET draft, a PET table, GETs, an _Archive copy
     # and a recording beside them, as a project holds them
     plan = base / "plan.json"
-    plan.write_text(json.dumps({"pets": [{"title": "Dark water", "members": ["S1"]}],
-                                "not_placed": {"S2": ""}}), encoding="utf-8")
+    plan.write_text(json.dumps({"pets": [{"title": "Dark water", "members": ["ES1"]}],
+                                "not_placed": {"ES2": ""}}), encoding="utf-8")
     for who in ("Tamsin", "Orrin"):
         code, _, err = run("--root", str(root), "board", "new", who, "--from", str(plan), "--note", "A first board",
                            "--tool", "Claude Code")

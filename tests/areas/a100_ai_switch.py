@@ -358,7 +358,7 @@ out.unticked = { box: $('set-ai').checked, card: !$('ai-confirm').hidden, wraps:
 const card = (x, y) => ({ x, y, text: 'Walks before the town wakes' });
 TH.v = { cards: { 'S:1:0': card(0, 0), 'S:2:0': card(300, 0) }, groups: [], discarded: [], picks: {} };
 const g = thMakeGroup(TH.v, ['S:2:0'], 'Early walks');
-TH.live = true; TH.mode = 'pets'; TH.sids = { 'S:1:0': 'S1' };
+TH.live = true; TH.mode = 'pets'; TH.sids = { 'S:1:0': 'ES1' };
 TH.meta = { id: 'v1', name: 'Board 1' }; TH.boards = [{ id: 'v1', name: 'Board 1' }]; TH.chosen = null;
 TH.guidance = [{ heading: 'Grouping', lines: ['Group by meaning.'] }];
 const screen = () => {
@@ -394,19 +394,19 @@ console.log(JSON.stringify(out));
     check("100: in node, unticking asks nothing and hides the provider, the key, the PETs model and the agents' block at once",
           out["unticked"] == {"box": False, "card": False, "wraps": [True, True, True]}, str(out["unticked"]))
     off, on = out["off"], out["on"]
-    check("100: in node, with it off the PETs and GETs screens show no AI tab, title, review, revise, short id or AI board",
+    check("100: in node, with it off the PETs and GETs screens show no AI tab, title, review, revise or AI board, and the statement's ES id all the same",
           off["tabs"] == ["inspector", "guidance", "history"] and off["getsTabs"] == ["inspector", "guidance", "history"]
-          and off["names"] == "" and off["sid"] == ""
+          and off["names"] == "" and "ES1" in off["sid"]
           and "New AI board" not in off["menu"] and SPARKLES not in off["menu"] and "New board" in off["menu"],
           str({k: off[k] for k in ("tabs", "getsTabs", "names", "sid")}))
     check("100: in node, Guidance shows its lines and no foot naming a file, with the switch off",
           "Group by meaning." in off["guide"] and ".md" not in off["guide"], off["guide"])
-    check("100: in node, with it on the titles and the short id show, the titles with the sparkles, and no AI tab or AI "
+    check("100: in node, with it on the titles and the ES id show, the titles with the sparkles, and no AI tab or AI "
           "board since aiout",
           on["tabs"] == ["inspector", "guidance", "history"]
           and on["getsTabs"] == ["inspector", "guidance", "history"]
           and "AI suggest PET titles" in on["names"] and SPARKLES in on["names"]
-          and "S1" in on["sid"] and "New AI board" not in on["menu"] and SPARKLES not in on["menu"]
+          and "ES1" in on["sid"] and "New AI board" not in on["menu"] and SPARKLES not in on["menu"]
           and "Group by meaning." in on["guide"] and ".md" not in on["guide"],
           on["guide"])
     check("100: in node, the switch turned off leaves the sidebar on the tab it shows, none being the AI's",

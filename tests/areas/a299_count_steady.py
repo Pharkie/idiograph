@@ -52,7 +52,7 @@ for (const name of ['keepNote', 'closeEditor', 'closeTimeEdit', 'closeRowMenu', 
   'findSheetDrawn', 'resetAI', 'loadAudio', 'markListening', 'growNotes', 'drawAct', 'drawRoundBar', 'drawRoundMarks',
   'clockRound', 'drawClock', 'clockTitle', 'centreCurrent', 'focusEntry', 'loadExamples', 'growPairs', 'drawWordCount',
   'runNudges', 'markKeyQuotes', 'undoPush', 'say', 'flashCount', 'closeLeftRounds', 'awayReset', 'clearPending',
-  'drawProgress', 'drawToPair', 'afterCommit', 'showStale', 'growField', 'pairCount', 'repaintRow', 'pairsFoldDraw',
+  'drawProgress', 'drawToPair', 'drawStep', 'pairOrdinals', 'afterCommit', 'showStale', 'growField', 'pairCount', 'repaintRow', 'pairsFoldDraw',
   'requestAnimationFrame']) globalThis[name] = noop;
 const findOpen = () => false;
 // no quote being built across her passages, nor any quote running on into the next (quotespan, area 301)

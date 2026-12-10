@@ -172,7 +172,7 @@ own column beside the transcript, as in the book's Box 5.4.
 ### Experiential statement
 
 An experiential statement says, in a few words, what a passage shows about the participant's experience. Each
-passage can have any number. Statements are what PETs are made from.
+passage can have any number. Statements are what PETs are made from. Each saved statement carries its number, ES23, at the bottom left of its box, counted down the participant's transcript, and the same number names it to an agent and in the Inspector. The up and down arrows at the foot of the card go to the previous and the next passage that has a statement, saving what you have typed first.
 
 ### Quote
 
@@ -383,7 +383,7 @@ which the theme table shows.
 
 [Rounds](#rounds) are the author's own pace and not a step of IPA. They are off in a new project. The nudges
 under a statement are off in a new project too. When on, the length nudge speaks past 15 words, which you can
-change in Project settings. Stacks and close pairs come from the author's practice of keeping one statement
+change in Project settings. The nudges are switched on and off under Configure view on the statements tab. Stacks and close pairs come from the author's practice of keeping one statement
 where a participant repeats a point. One GET per PET is on by default, and the minimum is Smith's band until
 you change it. An interview in two parts is pooled into one participant's PETs.
 
@@ -431,7 +431,7 @@ statements of both sheets.
 
 ### Rounds
 
-Work in rounds, in the statements screen's View, paces the work in stretches of transcript with a daily
+Work in rounds, in the statements screen's Configure view, paces the work in stretches of transcript with a daily
 target. A round is ten minutes of transcript until you change it.
 
 ### Search

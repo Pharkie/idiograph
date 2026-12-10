@@ -391,7 +391,7 @@ def test_project_kind(scratch: Path):
         wb_mod.save_turn(book_one, sheet, wren_rows[0], "Brambles and a shed with no door", "", "")
         wb_mod.save_turn(book_one, sheet, wren_rows[1], "Too many beans", "", "")
         plan = base / "one-plan.json"
-        plan.write_text(json.dumps({"pets": [{"title": "All of it", "members": ["S1", "S2"]}]}), encoding="utf-8")
+        plan.write_text(json.dumps({"pets": [{"title": "All of it", "members": ["ES1", "ES2"]}]}), encoding="utf-8")
         curt = base / "one-curt.json"
         curt.write_text(json.dumps({"projects": [], "interviewer": "Kit", "your_name": "Curt", "corpus": "",
                                     "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")

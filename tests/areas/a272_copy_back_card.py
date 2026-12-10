@@ -62,8 +62,8 @@ def test_copy_back_card(scratch: Path):
         return board_file(book.parent / "Working" / f"{book.stem}.themes.json")
 
     plan = base / "plan.json"
-    plan.write_text(json.dumps({"pets": [{"title": "Cold on the line", "members": ["S1"]},
-                                         {"title": "Up with the kite", "members": ["S2", "S3"]}]}), encoding="utf-8")
+    plan.write_text(json.dumps({"pets": [{"title": "Cold on the line", "members": ["ES1"]},
+                                         {"title": "Up with the kite", "members": ["ES2", "ES3"]}]}), encoding="utf-8")
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         code, _, err = run(config_file, "--root", str(root), "board", "new", "Ysolde", "--from", str(plan),
@@ -77,8 +77,8 @@ def test_copy_back_card(scratch: Path):
         c_book = copy / "P1 - Ysolde" / "P1 - Ysolde - EN & ES.xlsx"
         set_statement(c_book, 7, "Winding in as a return home too soon")
         curt_plan = base / "curt.json"
-        curt_plan.write_text(json.dumps({"pets": [{"title": "The kite as the body's elsewhere", "members": ["S2", "S3"]},
-                                                  {"title": "Cold as contact", "members": ["S1"]}]}), encoding="utf-8")
+        curt_plan.write_text(json.dumps({"pets": [{"title": "The kite as the body's elsewhere", "members": ["ES2", "ES3"]},
+                                                  {"title": "Cold as contact", "members": ["ES1"]}]}), encoding="utf-8")
         code2, _, err2 = run(curt_config, "--root", str(copy), "board", "new", "Ysolde", "--from", str(curt_plan),
                              "--note", "Curt's grouping", "--tool", "Claude Code")
         curt_note = "Grouped by how the cold and the climb feel.\nThe ending kept apart on purpose."

@@ -394,8 +394,8 @@ out.refused = [old, shape, broken, store.has(RETURN_KEY), RETURN_FOR];
     cfg_file = scratch / "loose-cli-config.json"
     cfg_file.write_text(json.dumps({"root": str(croot), "interviewer": "Adam"}), encoding="utf-8")
     spec = scratch / "loose-board.json"
-    spec.write_text(json.dumps({"pets": [{"title": "The stair before light", "members": ["S1", "S2"]}],
-                                "not_placed": {"S3": "An invented reason it fits no PET"}}), encoding="utf-8")
+    spec.write_text(json.dumps({"pets": [{"title": "The stair before light", "members": ["ES1", "ES2"]}],
+                                "not_placed": {"ES3": "An invented reason it fits no PET"}}), encoding="utf-8")
     side = themes_mod.themes_path(ash)
     saved = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:

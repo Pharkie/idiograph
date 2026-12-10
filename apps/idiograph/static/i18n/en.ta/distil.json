@@ -1,5 +1,11 @@
 {
   "distil.share.whole_gets": "Every participant and the themes",
+  "distil.step.next": "Next code, {id} (Cmd + Shift + K)",
+  "distil.step.previous": "Previous code, {id} (Cmd + Shift + J)",
+  "distil.step.next_label": "Next code",
+  "distil.step.previous_label": "Previous code",
+  "distil.step.no_next": "There is no later code",
+  "distil.step.no_previous": "There is no earlier code",
   "distil.share.head.statements": "Codes and notes",
   "distil.copy.p_all": {
     "one": "Its code matches yours.",

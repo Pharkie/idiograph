@@ -114,8 +114,8 @@ def sent_workbook_named(scratch: Path):
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         plan = base / "plan.json"
-        plan.write_text(json.dumps({"pets": [{"title": "Soil carried up", "members": ["S1"]}],
-                                    "not_placed": {"S2": ""}}), encoding="utf-8")
+        plan.write_text(json.dumps({"pets": [{"title": "Soil carried up", "members": ["ES1"]}],
+                                    "not_placed": {"ES2": ""}}), encoding="utf-8")
         for who in ("Wren", "Ashby"):
             code, _, err = run_json("--root", str(root), "board", "new", who, "--from", str(plan), "--note",
                                     "A first board", "--tool", "Claude Code")

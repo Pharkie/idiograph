@@ -1019,6 +1019,23 @@ html[data-edition="preview"] #library:has(> .lib-body > #update-line[hidden]) .u
 }
 /* the saved line and the one filled button kept together at the foot's right, on a line of their own where the
    column is too narrow for the three, so Next always ends the card at its right */
+/* the two small buttons at the foot's left that step to the previous and the next statement, on their own (esnav,
+   10 December 2026) */
+.es-step { display: inline-flex; align-items: center; gap: 6px; }
+/* a statement's own ES number, an outline pill at its box's bottom left, under its quote, none on a statement not yet
+   saved */
+.es-pill {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border: 1.5px solid var(--es);
+  border-radius: var(--r-pill); color: var(--es); font-size: var(--fs-small); font-weight: 700; letter-spacing: .02em;
+  line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.es-pill[hidden] { display: none; }
+/* in the statement's own colour, the badge's and the quote bar's, on a row of its own under the quote, its left edge the
+   badge's */
+.pair > .pair-pill { grid-column: 1 / -1; justify-self: start; margin-top: 10px; }
+.pair > .pair-pill:not([hidden]) { color: var(--es); border-color: var(--es); }
+button.ghost.es-arrow { padding: 5px 7px; }
+button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none; border-color: var(--rule-firm); color: var(--ink-soft); }
 .es-next { margin-left: auto; display: inline-flex; align-items: center; }
 .entry-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
 .entry-hint { font-size: 11.5px; color: var(--ink-faint); }

@@ -133,8 +133,8 @@ def test_boards_come_back(scratch: Path):
         return support.board_file((book.parent / "Working" / f"{book.stem}.themes.json"))
 
     plan = base / "plan.json"
-    plan.write_text(json.dumps({"pets": [{"title": "Cold on the line", "members": ["S1"]},
-                                         {"title": "Up with the kite", "members": ["S2", "S3"]}]}), encoding="utf-8")
+    plan.write_text(json.dumps({"pets": [{"title": "Cold on the line", "members": ["ES1"]},
+                                         {"title": "Up with the kite", "members": ["ES2", "ES3"]}]}), encoding="utf-8")
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         for who in ("Ysolde", "Corran"):
@@ -181,8 +181,8 @@ def test_boards_come_back(scratch: Path):
         c_book = copy / "P1 - Ysolde" / "P1 - Ysolde - EN & ES.xlsx"
         set_statement(c_book, 7, "Winding in as a return home too soon")
         curt_plan = base / "curt.json"
-        curt_plan.write_text(json.dumps({"pets": [{"title": "The kite as the body's elsewhere", "members": ["S2", "S3"]},
-                                                  {"title": "Cold as contact", "members": ["S1"]}]}), encoding="utf-8")
+        curt_plan.write_text(json.dumps({"pets": [{"title": "The kite as the body's elsewhere", "members": ["ES2", "ES3"]},
+                                                  {"title": "Cold as contact", "members": ["ES1"]}]}), encoding="utf-8")
         code, _, err = run("--root", str(copy), "board", "new", "Ysolde", "--from", str(curt_plan), "--note", "Curt's grouping",
                            "--tool", "Claude Code")
         check("260: Curt's board is made in his copy", code == 0, err)

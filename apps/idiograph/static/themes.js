@@ -1963,7 +1963,7 @@ const TH = {
   getsPrint: '',
   beside: null,       // the board open beside this one, read-only, with its own view
   besideAsk: 0,       // the board beside in flight, so a slow answer never lands on a newer one
-  sids: {},           // each statement's short id by its key, S1 on, which the Inspector shows
+  sids: {},           // each statement's short id by its key, ES1 on, which the Inspector shows
   known: {},          // each board's `updated` as this page last saw it, to notice a change made outside
   wbAt: null,         // the case's workbook's time as the stamp last gave it, and its path, for two windows in step
   wbPath: null,
@@ -10042,11 +10042,12 @@ function thNameApply(i, edit) {
 
 /* ── work done outside the page, by an AI agent in a conversation ── */
 
-/* A statement's short id, S1 on, small and faint after its timecode in the Inspector, so he and an
-   agent can name it in a conversation, and so only with AI features on. The command line counts
+/* A statement's short id, ES1 on, small and faint after its timecode in the Inspector, so he and an
+   agent can name it in a conversation, with AI features on or off, since it is also the statement's
+   number on the passage card. The command line counts
    them the same way, sheet by sheet down the transcript, and a server from before them sends none. */
 function thSidHtml(key) {
-  const sid = TH.mode === 'pets' && thAiOn() ? (TH.sids || {})[key] : '';
+  const sid = TH.mode === 'pets' ? (TH.sids || {})[key] : '';
   return sid ? `<span class="th-sid" title="${escAttr(t('themes.sid_tip'))}">${esc(sid)}</span>` : '';
 }
 

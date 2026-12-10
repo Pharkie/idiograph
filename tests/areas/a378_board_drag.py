@@ -297,15 +297,15 @@ def test_board_drag(scratch: Path):
     ids = iter(range(1, N + 1))
     ops, s_i = [], 0
     for p, (title, own, subs) in enumerate(PLAN, start=1):
-        ops.append({"op": "make", "ref": f"p{p}", "title": title, "inside": None, "members": [f"S{next(ids)}" for _ in range(own)]})
+        ops.append({"op": "make", "ref": f"p{p}", "title": title, "inside": None, "members": [f"ES{next(ids)}" for _ in range(own)]})
         for s, size in enumerate(subs, start=1):
             ops.append({"op": "make", "ref": f"p{p}s{s}", "title": SUBS[s_i % len(SUBS)], "inside": f"p{p}",
-                        "members": [f"S{next(ids)}" for _ in range(size)]})
+                        "members": [f"ES{next(ids)}" for _ in range(size)]})
             if s_i % 4 == 1:
                 ops.append({"op": "describe", "label": f"p{p}s{s}", "description": DESCRIBED})
             s_i += 1
-    ops += [{"op": "stack", "items": [f"S{k}"], "under": u}
-            for k, u in zip(range(106, N + 1), ["S5", "S20", "S33", "S48", "S61", "S77", "S90"])]
+    ops += [{"op": "stack", "items": [f"ES{k}"], "under": u}
+            for k, u in zip(range(106, N + 1), ["ES5", "ES20", "ES33", "ES48", "ES61", "ES77", "ES90"])]
     ops.append({"op": "arrange", "way": "grid"})
     spec.write_text(json.dumps({"operations": ops}), encoding="utf-8")
     built = run("board", "apply", "Wren", name, "--ops", str(spec), "--note", "Build", "--tool", "Claude Code")

@@ -140,7 +140,7 @@ def test_agent_api(scratch):
         stranger = next(k for g in before if g not in (None, pet, sub) for k in before[g] if not k.startswith("g"))
         code, out, err = run("board", "apply", "Rowan", "v1",
                              "--ops", ops({"op": "order", "under": sub, "items": [sid.get(stranger, stranger)]}), "--note", "x")
-        code2, _, err2 = run("board", "apply", "Rowan", "v1", "--ops", ops({"op": "order", "under": "g99", "items": ["S1"]}),
+        code2, _, err2 = run("board", "apply", "Rowan", "v1", "--ops", ops({"op": "order", "under": "g99", "items": ["ES1"]}),
                              "--note", "x")
         code3, _, err3 = run("board", "apply", "Rowan", "v1", "--ops", ops({"op": "order", "under": None, "items": []}),
                              "--note", "x")

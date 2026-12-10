@@ -1969,10 +1969,10 @@ def keep_canvas(board: dict, state: dict, at: str | None = None) -> dict:
 
 
 def short_ids(cards: list[dict]) -> dict[str, str]:
-    """Each statement's short id, `S1` on, in the order `read_cards` reads them, sheet by sheet and
+    """Each statement's short id, `ES1` on, in the order `read_cards` reads them, sheet by sheet and
     down each sheet in transcript order, worked out afresh on every read, so the same workbook
     always gives the same ids."""
-    return {c["key"]: f"S{i}" for i, c in enumerate(cards, start=1)}
+    return {c["key"]: f"ES{i}" for i, c in enumerate(cards, start=1)}
 
 
 def ai_reasons(version: dict, cards: dict) -> dict[str, str]:

@@ -39,10 +39,10 @@ def test_board_cap(scratch):
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         settings(3)
-        plan = {"pets": [{"title": "Walks at first light", "members": ["S1", "S2", "S3"]},
-                         {"title": "A dog that sets the hours", "members": ["S4", "S5", "S6"]},
-                         {"title": "The park as a second home", "members": ["S7", "S8", "S9"]},
-                         {"title": "Company on the bad days", "members": ["S10", "S11", "S12"]}]}
+        plan = {"pets": [{"title": "Walks at first light", "members": ["ES1", "ES2", "ES3"]},
+                         {"title": "A dog that sets the hours", "members": ["ES4", "ES5", "ES6"]},
+                         {"title": "The park as a second home", "members": ["ES7", "ES8", "ES9"]},
+                         {"title": "Company on the bad days", "members": ["ES10", "ES11", "ES12"]}]}
         source = scratch / "a218-plan.json"
         source.write_text(json.dumps(plan), encoding="utf-8")
         before = book.read_bytes()

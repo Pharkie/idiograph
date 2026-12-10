@@ -153,7 +153,7 @@ def test_agent_words_marked(scratch: Path):
     version = got["turn_show"]["structuredContent"]["turns"][0].get("version")
     back = call("turn_write", case="Juno", sheet="Initial", row=3, pairs=pairs, request="Keep it as it is",
                 dry_run=True, **({"version": version} if version else {}))
-    plan = [{"title": {MARK: "A house never empty"}, "note": {MARK: "His reading."}, "members": ["S1", "S2"]}]
+    plan = [{"title": {MARK: "A house never empty"}, "note": {MARK: "His reading."}, "members": ["ES1", "ES2"]}]
     spec = scratch / "words-marked-274-plan.json"
     spec.write_text(json.dumps({"pets": plan}), encoding="utf-8")
     code, made, err = answer("board", "new", "Juno", "--from", str(spec), "--dry-run", "--note", "A board")

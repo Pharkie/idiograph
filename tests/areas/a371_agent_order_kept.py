@@ -222,15 +222,15 @@ def test_agent_order_kept(scratch: Path):
                                        "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
     plan = base / "plan.json"
     plan.write_text(json.dumps({"pets": [
-        {"title": "Afraid, then not", "members": ["S1", "S2"],
-         "subs": [{"title": "The first sting", "members": ["S3", "S4"]},
-                  {"title": "Smoke and lids", "members": ["S5", "S6"]}]},
-        {"title": "Learning by losing", "members": ["S7"],
-         "subs": [{"title": "The dead colony", "members": ["S8", "S9", "S10"]},
-                  {"title": "The lost queen", "members": ["S11"]}]},
-        {"title": "A place of her own", "members": ["S12", "S13"],
-         "subs": [{"title": "Out in the garden", "members": ["S14"]},
-                  {"title": "Telling the bees", "members": ["S15", "S16"]}]}],
+        {"title": "Afraid, then not", "members": ["ES1", "ES2"],
+         "subs": [{"title": "The first sting", "members": ["ES3", "ES4"]},
+                  {"title": "Smoke and lids", "members": ["ES5", "ES6"]}]},
+        {"title": "Learning by losing", "members": ["ES7"],
+         "subs": [{"title": "The dead colony", "members": ["ES8", "ES9", "ES10"]},
+                  {"title": "The lost queen", "members": ["ES11"]}]},
+        {"title": "A place of her own", "members": ["ES12", "ES13"],
+         "subs": [{"title": "Out in the garden", "members": ["ES14"]},
+                  {"title": "Telling the bees", "members": ["ES15", "ES16"]}]}],
         "not_placed": {}}), encoding="utf-8")
 
     def run(root, *args):

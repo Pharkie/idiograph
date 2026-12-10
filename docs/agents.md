@@ -207,8 +207,8 @@ guide and the schemas, which hold nothing of a project, are read as ever.
 A participant goes by its pseudonym, `Rowan` or `P4 - Alder`, and where a folder renamed outside the app no
 longer shares that name, by the folder's whole label as the app shows it, `P4 - Alder`, or `P4`. `participant
 rename` is refused where the folder's label no longer gives the participant's name. Never write a participant's folder's second part
-anywhere. A statement goes by its short id, `S12`, or its key, `Initial:12:0` (sheet, row, line),
-and every answer pairs the two. Short ids run S1 on, sheet by sheet down the transcript, and the
+anywhere. A statement goes by its short id, `ES12`, or its key, `Initial:12:0` (sheet, row, line),
+and every answer pairs the two. Short ids run ES1 on, sheet by sheet down the transcript, and the
 app's Inspector shows the same id after a statement's timecode, so they can name one to you. A label
 goes by its id, `g3` on a PETs board and `G2` on a GETs board, a quote by its key, the same
 shape as a statement's, and a board by its id, `v4`, or its name, `Board 2`, or a name from before, `AI board 2`.
@@ -815,7 +815,7 @@ key, `T2/es/Midsummer:5:0`, or by its id or its key as `statements` gives them, 
 timepoint's ids its own, or `participant` on GETs and LGETs, and on LGETs `timepoint` too for an id.
 
 ```
-[{"op": "bring_in", "statement": "S12", "timepoint": "T2", "to": "G1"}]
+[{"op": "bring_in", "statement": "ES12", "timepoint": "T2", "to": "G1"}]
 idiograph gets apply b1 --lpets Wren --ops bring.json --dry-run
 idiograph gets apply b1 --lpets Wren --ops bring.json --note "their words" --tool "Claude Code"
 ```
@@ -1704,16 +1704,16 @@ idiograph board new Rowan --from board.json --note "Make one board from boards 2
 ```
 {"pets": [{"title": "Mornings arranged round her fear", "note": "Their reason for the PET",
            "description": "Their description, on their word",
-           "members": ["S7", "S9"], "picks": ["Initial:9:0"],
-           "subs": [{"title": "The watch that has not stopped", "members": ["S12", "S13"],
-                     "groups": [{"title": "Checking the clock at night", "members": ["S14", "S15"],
-                                 "groups": [{"title": "The alarm set twice", "members": ["S16"]}]}]}]}],
- "not_placed": {"S1": "Why it fits no PET"},
- "stacked": {"S7": ["S8", "S10"]}}
+           "members": ["ES7", "ES9"], "picks": ["Initial:9:0"],
+           "subs": [{"title": "The watch that has not stopped", "members": ["ES12", "ES13"],
+                     "groups": [{"title": "Checking the clock at night", "members": ["ES14", "ES15"],
+                                 "groups": [{"title": "The alarm set twice", "members": ["ES16"]}]}]}]}],
+ "not_placed": {"ES1": "Why it fits no PET"},
+ "stacked": {"ES7": ["ES8", "ES10"]}}
 ```
 
-`stacked` puts statements under a better one, each top to the statements under it: S8 and S10 under
-S7, which stands for them in the PETs table and the exports (see Stacks, below). A top is placed or
+`stacked` puts statements under a better one, each top to the statements under it: ES8 and ES10 under
+ES7, which stands for them in the PETs table and the exports (see Stacks, below). A top is placed or
 unplaced, and a statement under one is in no label and not under `not_placed`. A board that keeps
 another's layout keeps that board's stacks too, each with its top, for every statement the structure
 names nowhere.
@@ -1777,13 +1777,13 @@ idiograph board apply Rowan v2 --ops change.json --note "Retitle the lonely year
   {"op": "retitle", "label": "g2", "title": "A lonely year she filled"},
   {"op": "note", "label": "g2", "note": "Their reason"},
   {"op": "describe", "label": "g2", "description": "The best company he had, in a flat he could no longer leave"},
-  {"op": "move", "items": ["S4", "S5"], "to": "g1"},
-  {"op": "move", "items": ["S8"], "to": null, "reason": "Why it fits no PET"},
-  {"op": "make", "ref": "new1", "title": "A new PET", "inside": null, "members": ["S1", "S2"]},
+  {"op": "move", "items": ["ES4", "ES5"], "to": "g1"},
+  {"op": "move", "items": ["ES8"], "to": null, "reason": "Why it fits no PET"},
+  {"op": "make", "ref": "new1", "title": "A new PET", "inside": null, "members": ["ES1", "ES2"]},
   {"op": "merge", "label": "g4", "into": "g2"},
   {"op": "apart", "label": "g5", "to": "parent"},
   {"op": "pick", "label": "g1", "quotes": ["Initial:9:0"]},
-  {"op": "order", "under": "g1", "items": ["S9", "g6", "S7"]},
+  {"op": "order", "under": "g1", "items": ["ES9", "g6", "ES7"]},
   {"op": "order", "under": null, "items": ["g3", "g1", "g2"]}]}
 ```
 
@@ -1845,19 +1845,19 @@ canvas does:
 
 ```
 {"operations": [
-  {"op": "stack", "items": ["S79", "S80"], "under": "S77"},
-  {"op": "unstack", "items": ["S80"]},
-  {"op": "top", "item": "S79"}]}
+  {"op": "stack", "items": ["ES79", "ES80"], "under": "ES77"},
+  {"op": "unstack", "items": ["ES80"]},
+  {"op": "top", "item": "ES79"}]}
 ```
 
-`stack` stacks S79 and S80 under S77, each out of its label, Unplaced or another stack, a top
+`stack` stacks ES79 and ES80 under ES77, each out of its label, Unplaced or another stack, a top
 stacked bringing its own stack with it, so a stack is one level deep. `under` is never a statement
 stacked under another, nor one set aside. `unstack` takes one out again straight after its top in the label's reading order (several from one stack in the order they held), in its top's
 label, or in Unplaced when the top is in none. `top` puts one on top of the stack it is in, in its
 top's place, the old top first under it. They run after the other operations, on the board they leave,
 and before an order. A statement stacked loses the reason it carried in Unplaced. `board show` gives
 each top `stacked`, the statements under it with their ids, and its text lists each under its top,
-"Stacked under it: S79". `board list` counts the stacked statements apart, and a stacked statement is
+"Stacked under it: ES79". `board list` counts the stacked statements apart, and a stacked statement is
 in no label, so `move` cannot name one: `unstack` it first.
 
 **Cards missing from the workbook** (20 October). A card whose statement is no longer in the workbook,
@@ -1885,18 +1885,18 @@ for that one look and changes nothing. Its JSON carries `close`:
 
 ```
 "close": {"within_s": 60,
-  "pairs": [{"items": ["S11", "S12"], "keys": ["Initial:12:0", "Initial:13:0"], "sheet": "Initial",
+  "pairs": [{"items": ["ES11", "ES12"], "keys": ["Initial:12:0", "Initial:13:0"], "sheet": "Initial",
              "gap": 12, "unit": "s", "words": "12 s apart", "group": "g1", "label": "Being trusted"}],
-  "not_same": [{"items": ["S30", "S31"], "keys": ["Initial:40:0", "Initial:41:0"]}]}
+  "not_same": [{"items": ["ES30", "ES31"], "keys": ["Initial:40:0", "Initial:41:0"]}]}
 ```
 
 and each statement of a pair in the tree carries `close`, its partner and the gap. Its text says
-"Close to S12, 12 s apart" under each, and "Close pairs: 2, within 1 minute in one group (1 marked Not
+"Close to ES12, 12 s apart" under each, and "Close pairs: 2, within 1 minute in one group (1 marked Not
 the same)" at the end. A pair already stacked is no pair. Read both statements and their turns, stack
 the weaker under the better (`stack`, above), or, when they say different things, mark them:
 
 ```
-{"operations": [{"op": "not_same", "items": ["S30", "S31"]}]}
+{"operations": [{"op": "not_same", "items": ["ES30", "ES31"]}]}
 ```
 
 `not_same` keeps the pair with the board, so the canvas no longer links them, and `show_again` takes the
@@ -1905,8 +1905,8 @@ History. A pair marked twice, or shown again unmarked, is refused with nothing w
 
 Before stacks the PhD session parked such statements in Unplaced with the reason "Folded under
 Sxx". To lift them into stacks, read `board show --json`, take each statement in `unplaced` whose
-`reason` reads "Folded under S77", group them by the id the reason names, and run one `stack` for each
-top, `{"op": "stack", "items": [...], "under": "S77"}`, dry run first, with their request. Their reasons
+`reason` reads "Folded under ES77", group them by the id the reason names, and run one `stack` for each
+top, `{"op": "stack", "items": [...], "under": "ES77"}`, dry run first, with their request. Their reasons
 go with them.
 
 A label changes level in place with `move` and `make`, as the canvas changes one by a drag. A move to
@@ -1967,8 +1967,8 @@ sidebar does, only when they ask, with a dry run and one step in History:
 
 ```
 {"operations": [
-  {"op": "set_aside", "items": ["S12"]},
-  {"op": "put_back", "items": ["S12"]},
+  {"op": "set_aside", "items": ["ES12"]},
+  {"op": "put_back", "items": ["ES12"]},
   {"op": "put_all_on"}]}
 ```
 
@@ -1978,7 +1978,7 @@ waiting in Unplaced on the canvas as one pile, in no PET yet. `discard` and `bin
 answer as `set_aside`, and `unbin`, `restore` and `undiscard` as `put_back`, so nothing that knew them
 breaks. A `move` to null sends a statement to wait in Unplaced, out of its PET or, when it lies loose
 on the canvas, off the canvas, as Back to Unplaced does there (30 October). The answer names only what
-each move took out, and a statement named that waits there already is said to, "Left S9 waiting in Not
+each move took out, and a statement named that waits there already is said to, "Left ES9 waiting in Not
 placed, as it was already". They run after the other operations and
 before an order. `board fresh <case> --start empty|canvas`, `board_fresh` through MCP, makes a new board
 with no PETs, as New board in the board menu does, every statement waiting in the sidebar with `empty`,
@@ -1999,8 +1999,8 @@ History:
 {"operations": [
   {"op": "arrange", "label": "g2", "way": "grid"},
   {"op": "arrange", "way": "grid"},
-  {"op": "align", "items": ["S20", "S21", "S22"], "to": "left"},
-  {"op": "spread", "items": ["S20", "S21", "S22"], "to": "down"}]}
+  {"op": "align", "items": ["ES20", "ES21", "ES22"], "to": "left"},
+  {"op": "spread", "items": ["ES20", "ES21", "ES22"], "to": "down"}]}
 ```
 
 `arrange` tidies a label's cards as Auto-arrange does, `way` `grid` (the default, give it), `column`, one above

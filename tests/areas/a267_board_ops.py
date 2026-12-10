@@ -85,8 +85,8 @@ def test_board_ops(scratch: Path):
     config_file.write_text(json.dumps({"projects": [], "interviewer": "Interviewer", "corpus": "",
                                        "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
     plan = base / "plan.json"
-    plan.write_text(json.dumps({"pets": [{"title": "Dawn at the plot", "members": ["S1"],
-                                          "subs": [{"title": "The first frost", "members": ["S2", "S3"]}]}]}),
+    plan.write_text(json.dumps({"pets": [{"title": "Dawn at the plot", "members": ["ES1"],
+                                          "subs": [{"title": "The first frost", "members": ["ES2", "ES3"]}]}]}),
                     encoding="utf-8")
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
 

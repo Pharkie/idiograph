@@ -8225,6 +8225,7 @@ function drawTurn(opts) {
   $('saved').classList.remove('on');
   growNotes();
   drawAct();
+  drawStep();
 
   const rnd = S.data.rounds.find((r) => r.number === row.round);
   const inRound = rnd ? rnd.stops.findIndex((s) => `${s.sheet}:${s.row}` === row.key) + 1 : 0;
@@ -8343,6 +8344,69 @@ function stepTo(from, delta) {
   let k = from + delta;
   while (k >= 0 && k < S.stops.length && S.flat[S.stops[k]].other) k += delta;
   return k;
+}
+
+/* The card's place among the statements (esnav, 10 December 2026). A passage's statements' ES ids are the server's
+   (`numbers`, from `themes.short_ids`, the one numbering of the Inspector, the command line and the MCP server, read again
+   with every save so they renumber where a statement is added or deleted), never a count of this page's. */
+const stmtIds = (row) => ((S.data && S.data.numbers && S.data.numbers[row.key]) || []);
+
+/* the position in the stops of the next passage, or the previous with a negative `delta`, that holds a saved statement,
+   past passages with none and other speakers' turns, or -1 */
+function stmtStop(delta) {
+  for (let k = S.at + delta; k >= 0 && k < S.stops.length; k += delta) {
+    const row = S.flat[S.stops[k]];
+    if (!row.other && stmtIds(row).length) return k;
+  }
+  return -1;
+}
+
+/* Each saved statement's box carries its own ES number, in the order the passage holds its statements: a box takes its
+   ordinal among the passage's filled statements as the boxes were drawn or last saved (`pairOrdinals`), and a statement
+   added and not yet saved has none, so no pill */
+function pairOrdinals() {
+  let n = 0;
+  for (const el of pairEls()) el.dataset.ord = el.querySelector('.pair-es').value.trim() ? String(n++) : '';
+}
+
+function drawPills(row) {
+  const ids = stmtIds(row);
+  for (const el of pairEls()) {
+    const pill = el.querySelector('.pair-pill');
+    if (!pill) continue;
+    const id = el.dataset.ord === '' || el.dataset.ord === undefined ? '' : ids[Number(el.dataset.ord)] || '';
+    pill.hidden = !id;
+    pill.textContent = id;
+  }
+}
+
+/* The two arrows at the foot's left, each saying where it goes, disabled at the first and the last statement, and the
+   pills of the passage's statements */
+function drawStep() {
+  const row = current();
+  if (!row || !$('es-up')) return;
+  drawPills(row);
+  const before = stmtStop(-1);
+  const after = stmtStop(1);
+  const up = $('es-up');
+  const down = $('es-down');
+  up.disabled = before < 0;
+  down.disabled = after < 0;
+  const prevIds = before < 0 ? [] : stmtIds(S.flat[S.stops[before]]);
+  const nextIds = after < 0 ? [] : stmtIds(S.flat[S.stops[after]]);
+  up.title = keyName(before < 0 ? t('distil.step.no_previous') : t('distil.step.previous', { id: prevIds[prevIds.length - 1] }));
+  down.title = keyName(after < 0 ? t('distil.step.no_next') : t('distil.step.next', { id: nextIds[0] }));
+  up.setAttribute('aria-label', t('distil.step.previous_label'));
+  down.setAttribute('aria-label', t('distil.step.next_label'));
+}
+
+/* An arrow, or its key, goes to the previous or the next passage that holds a statement. It goes through `goTo`, so
+   words typed or changed on the card are saved first by the save Next makes, and a card with nothing typed and nothing
+   stored moves without deciding or skipping the passage. */
+function stepStatement(delta) {
+  if (!S.data || $('work').hidden) return Promise.resolve();
+  const k = stmtStop(delta);
+  return k < 0 ? Promise.resolve() : goTo(k);
 }
 
 const move = (delta) => { let k = S.at + delta; while (k >= 0 && k < S.stops.length && S.flat[S.stops[k]].other) k += delta; return goTo(k, { count: delta > 0 }); };
@@ -9482,6 +9546,9 @@ async function commit(row, advance) {
     row.unpaired = !!data.unpaired;
     row.en = $('en').value;
     S.data.progress = data.progress;
+    // the ES ids of every statement as the save leaves them, renumbered where one was added or deleted
+    if (data.numbers) S.data.numbers = data.numbers;
+    pairOrdinals();
     S.dirty = false;
     // the code list read again, for the suggestions' counts and a name typed as New code (codes.js)
     if (typeof cxCodesRead === 'function' && tMethodNow() === 'ta') cxCodesRead(S.data.path);
@@ -9497,6 +9564,7 @@ async function commit(row, advance) {
     if (failed.length) say(failed.join(' '), 9000);
     drawProgress();
     drawAct();
+    drawStep();
     drawToPair();
     if (advance) afterCommit(row);
   } catch (err) {
@@ -10027,7 +10095,9 @@ function pairHtml(id) {
     + `<button type="button" class="pair-remove del-bin" data-remove="${id}" title="${escAttr(t('distil.pair.remove'))}" aria-label="${escAttr(t('distil.pair.remove'))}">`
     + '<svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" '
     + 'stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6.5h16M9.5 6.5V4.2h5v2.3M6.2 6.5l.9 13.3h9.8l.9-13.3M10 10.5v6M14 10.5v6"/></svg>'
-    + '</button></div></div>';
+    + '</button></div>'
+    // and the statement's own ES number on a short row of its own at the box's foot, left, once it is saved (esnav)
+    + '<span class="es-pill pair-pill" hidden></span></div>';
 }
 
 /* After any change to the pairs: each pair's number, numbered by place, each statement's name, the craft
@@ -10090,9 +10160,12 @@ function growPairs() {
 function drawPairs(list) {
   const pairs = list && list.length ? list : [{ es: '', kq: '' }];
   $('pairs').innerHTML = pairs.map(() => pairHtml(`p${++pairSeq}`)).join('');
+  // each box's place among the passage's filled statements, for its ES pill (see `drawPills`)
+  let ordinal = 0;
   pairEls().forEach((el, i) => {
     el.querySelector('.pair-es').value = pairs[i].es || '';
     el.querySelector('.pair-kq').value = pairs[i].kq || '';
+    el.dataset.ord = (pairs[i].es || '').trim() ? String(ordinal++) : '';
   });
   pairsDrawn();
 }
@@ -13474,6 +13547,8 @@ function esToolsBoot() {
   $('es-find').onclick = () => openFind();
   $('es-prev').onclick = () => { if (S.data && !$('work').hidden) move(-1); };
   $('es-next').onclick = () => { if (S.data && !$('work').hidden) move(1); };
+  $('es-up').onclick = () => { stepStatement(-1); };
+  $('es-down').onclick = () => { stepStatement(1); };
   $('es-undo').onclick = () => esUndoTool(true);
   $('es-redo').onclick = () => esUndoTool(false);
   $('es-palette-grip').addEventListener('pointerdown', (e) => thPaletteGrab(e, ES_TOOLS));
@@ -15258,6 +15333,10 @@ function distilKeys(e) {
     return;
   }
   if (MOD(e) && e.key === 'Enter') { e.preventDefault(); pressAct(); return; }
+  // the previous and the next statement, on the passage's keys with Shift added
+  if (MOD(e) && e.shiftKey && !e.altKey && !$('work').hidden && (e.code === 'KeyJ' || e.code === 'KeyK')) {
+    e.preventDefault(); stepStatement(e.code === 'KeyJ' ? -1 : 1); return;
+  }
   if (MOD(e) && (e.key === 'j' || e.key === 'J')) { e.preventDefault(); move(-1); return; }
   if (MOD(e) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); move(1); return; }
   // find and replace, from anywhere on the turn screen, the fields included (item 139)

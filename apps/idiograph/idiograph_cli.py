@@ -161,7 +161,7 @@ def __getattr__(name: str) -> str:
 
 HERE = boot.ROOT
 GUIDE = boot.resource("docs/agents.md")
-SID = re.compile(r"^[Ss](\d+)$")
+SID = re.compile(r"^[Ee][Ss](\d+)$")
 NOT_PLACED = "Unplaced"
 # what the bin held is Set aside since 20 October (Adam, way A), the data key `discarded` kept
 BIN = themes.SET_ASIDE
@@ -408,11 +408,11 @@ def ids_of(read: dict) -> tuple[dict, dict]:
 
 
 def statement_key(name, read: dict, keys: dict) -> str | None:
-    """A statement named by its short id, `S12`, or by its key, `Initial:12:0`, as the key, or None."""
+    """A statement named by its short id, `ES12`, or by its key, `Initial:12:0`, as the key, or None."""
     text = str(name or "").strip()
     m = SID.match(text)
     if m:
-        return keys.get(f"S{int(m.group(1))}")
+        return keys.get(f"ES{int(m.group(1))}")
     live = {c["key"] for c in read["cards"]}
     return text if text in live else None
 
@@ -3377,7 +3377,7 @@ def cmd_board_compare(p: Project, args) -> tuple:
 
 
 def as_reasons(value, read: dict, keys: dict, problems: list) -> dict[str, str]:
-    """The statements left out on purpose, `{"S9": "why"}` or `[{"id": "S9", "reason": "why"}]`,
+    """The statements left out on purpose, `{"ES9": "why"}` or `[{"id": "ES9", "reason": "why"}]`,
     as their keys with their reasons."""
     items = []
     if isinstance(value, dict):
@@ -3494,7 +3494,7 @@ def build_board(spec, read: dict, sids: dict, keys: dict) -> dict:
 
 
 def as_stacks(value, read: dict, sids: dict, keys: dict, seen: dict, reasons: dict, problems: list) -> dict[str, list[str]]:
-    """A new board's stacks, `{"S77": ["S79", "S80"]}`, each top a statement placed or unplaced and
+    """A new board's stacks, `{"ES77": ["ES79", "ES80"]}`, each top a statement placed or unplaced and
     each statement under it in no label, not under not_placed and under one top alone, as their keys,
     every problem a line."""
     if value is None:
@@ -4492,7 +4492,7 @@ def name_ids(ops: list, read: dict, keys: dict) -> list:
     def one(value):
         if isinstance(value, str):
             m = SID.match(value.strip())
-            return keys.get(f"S{int(m.group(1))}", value) if m else value
+            return keys.get(f"ES{int(m.group(1))}", value) if m else value
         return value
 
     out = []
@@ -4630,7 +4630,7 @@ def is_stack(op) -> bool:
 
 
 def listed(words: list[str]) -> str:
-    """Words in a line, "S1, S2 and S3", as the run's language joins a list (`formats.list_words`)."""
+    """Words in a line, "ES1, ES2 and ES3", as the run's language joins a list (`formats.list_words`)."""
     return formats.list_words(words)
 
 
@@ -4790,11 +4790,11 @@ def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, prob
     others left, through `themes.stack_onto`, `themes.take_out` and `themes.make_top`: the board
     afterwards and what each did, said plainly, a line in `problems` for each that cannot stand.
 
-    `{"op": "stack", "items": ["S79", "S80"], "under": "S77"}` stacks S79 and S80 under S77, which
-    then stands for them, `{"op": "unstack", "items": ["S79"]}` takes S79 out again straight after its top in the label's order,
-    and `{"op": "top", "item": "S79"}` puts S79 on top of the stack it is in. `{"op": "not_same", "items":
-    ["S11", "S12"]}` marks a close pair Not the same, kept with the board, and `{"op": "show_again", "items":
-    ["S11", "S12"]}` takes the mark off, so the board marks the pair again while it stays close."""
+    `{"op": "stack", "items": ["ES79", "ES80"], "under": "ES77"}` stacks ES79 and ES80 under ES77, which
+    then stands for them, `{"op": "unstack", "items": ["ES79"]}` takes ES79 out again straight after its top in the label's order,
+    and `{"op": "top", "item": "ES79"}` puts ES79 on top of the stack it is in. `{"op": "not_same", "items":
+    ["ES11", "ES12"]}` marks a close pair Not the same, kept with the board, and `{"op": "show_again", "items":
+    ["ES11", "ES12"]}` takes the mark off, so the board marks the pair again while it stays close."""
     said = []
     name = lambda k: sids.get(k, k)
     for n, op in ops:
@@ -5348,7 +5348,7 @@ def gets_guard(p: Project) -> None:
 
 # A statement brought onto a GETs, LPETs or LGETs board from the Participants panel, as a row dragged onto the canvas
 # brings its card (lpetadd, 11 November 2026, found by a data run on a participant's LPETs): `{"op": "bring_in",
-# "statement": "S12", "timepoint": "T2", "to": "G1"}`, the statement alone, never its PET's other statements, into a
+# "statement": "ES12", "timepoint": "T2", "to": "G1"}`, the statement alone, never its PET's other statements, into a
 # label or, with no `to`, onto the board in none. It runs first, so the change's other operations can name its card
 BRING_IN = ("bring_in", "bring")
 
@@ -5506,7 +5506,7 @@ def bring_ins(p: Project, ops: list, kept: dict, data: dict) -> list[dict]:
                     # its id as `statements` gives it at that timepoint, read from the workbook as it stands
                     with themes.scoped(at):
                         read = themes.read_cards(Path(entry["workbook"]))
-                    ident = ids_of(read)[1].get(f"S{int(SID.match(said).group(1))}") or said
+                    ident = ids_of(read)[1].get(f"ES{int(SID.match(said).group(1))}") or said
         except cli.Refused as exc:
             problems += [x for x in exc.lines if x != i18n.t("cli.said.nothing_was_written")]
             continue
@@ -9350,7 +9350,7 @@ def arguments(sub, common, writes) -> None:
     x.add_argument("case")
     x.add_argument("board", nargs="?", help="the PETs board, by its id or name, which the LPETs' copy should come from")
     x.add_argument("--pet", default=None, help="one PET or sub-theme alone, by its id, g3, or its title")
-    x.add_argument("--statement", default=None, help="one statement alone, by its id, S12, or its key")
+    x.add_argument("--statement", default=None, help="one statement alone, by its id, ES12, or its key")
     x = board.add_parser("compare", parents=[common])
     x.add_argument("case")
     x.add_argument("boards", nargs="*")

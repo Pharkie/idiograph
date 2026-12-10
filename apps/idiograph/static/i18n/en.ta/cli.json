@@ -30,8 +30,8 @@
   "cli.statements_progress": "Coding in progress.",
   "cli.statement_length": "Code length: {n} words.",
   "cli.statements_head": {
-    "one": "{case}: {n} code, short ids S1 to S{n}",
-    "other": "{case}: {n} codes, short ids S1 to S{n}"
+    "one": "{case}: {n} code, short ids ES1 to ES{n}",
+    "other": "{case}: {n} codes, short ids ES1 to ES{n}"
   },
   "cli.no_statements": "{case}: no codes yet",
   "cli.quote_alone": "Extract {ref}, with no code: {text}",
@@ -156,7 +156,7 @@
   "cli.bring_in.unit_get": "theme",
   "cli.bring_in.into": "brought in {whose} code '{text}' into '{label}'",
   "cli.bring_in.loose": "brought in {whose} code '{text}' onto the board in no {unit}",
-  "cli.bring_in.no_statement": "Operation {n} brings in no code. Give \"statement\" as its card's key from gets show, or as its id or key from statements, such as S12, with its \"participant\".",
+  "cli.bring_in.no_statement": "Operation {n} brings in no code. Give \"statement\" as its card's key from gets show, or as its id or key from statements, such as ES12, with its \"participant\".",
   "cli.bring_in.not_a_statement": "Operation {n} names {statement}, which is not one of {whose} codes.",
   "cli.gets_show.shown_twice": "Shown twice ({n}), an extract's card whose code's card is on the board too:",
   "cli.turn_skip.nothing": "Nothing to mark on {where}: every passage named is decided with no code already.",

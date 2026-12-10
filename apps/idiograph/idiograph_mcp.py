@@ -18,8 +18,8 @@ OPERATIONS = {
     "description": (
         "The board's operations, run in order, each on the board the ones before it left: "
         '{"op": "retitle", "label": "g2", "title": "..."}, {"op": "note", "label": "g2", "note": "..."}, '
-        '{"op": "move", "items": ["S4"], "to": "g1"}, or "to": null with a "reason" to leave statements in '
-        'Unplaced, {"op": "make", "ref": "new1", "title": "...", "inside": null, "members": ["S1"]}, '
+        '{"op": "move", "items": ["ES4"], "to": "g1"}, or "to": null with a "reason" to leave statements in '
+        'Unplaced, {"op": "make", "ref": "new1", "title": "...", "inside": null, "members": ["ES1"]}, '
         "or with no members an empty label to fill, a new PET with inside null, or a group inside a label, "
         '{"op": "merge", "label": "g4", "into": "g2"}, {"op": "apart", "label": "g5", "to": "parent"} and '
         '{"op": "pick", "label": "g1", "quotes": ["Initial:9:0"]}. A note given empty, "note": "", takes the '
@@ -27,7 +27,7 @@ OPERATIONS = {
         '{"op": "describe", "label": "g2", "description": "..."} writes the description under a PET\'s, sub-PET\'s '
         "or GET's title. It is the longer line the researcher reads as a secondary heading, in their own words, "
         'and is written only on their word. "description": "" takes it off. '
-        '{"op": "order", "under": "g1", "items": ["S9", "g6", "S7"]} sets the order the canvas, the PETs table '
+        '{"op": "order", "under": "g1", "items": ["ES9", "g6", "ES7"]} sets the order the canvas, the PETs table '
         "and the exports read under a label, its statements and the labels directly in it, those not named after "
         'them as they read, and "under": null orders the PETs, or on a GETs board the GETs. An order runs after '
         "the other operations, on the board they leave, each item taking the place of the one that read there "
@@ -35,15 +35,15 @@ OPERATIONS = {
         "labels for members lifts a sub-theme's groups to sub-themes of a new PET, and a move into a label nests "
         "one there. A change that moves only labels keeps the layout as the canvas does. A later operation names "
         "a label a make made by its ref. On a PETs board, a stack: "
-        '{"op": "stack", "items": ["S79", "S80"], "under": "S77"} stacks S79 and S80 under S77, which then '
+        '{"op": "stack", "items": ["ES79", "ES80"], "under": "ES77"} stacks ES79 and ES80 under ES77, which then '
         "stands for them in the PETs table and the exports, one point said several ways close together in the "
-        'transcript kept under the statement that says it best, {"op": "unstack", "items": ["S79"]} takes one out '
-        'again straight after its top, in its top\'s label, and {"op": "top", "item": "S79"} puts one on top of the stack it '
+        'transcript kept under the statement that says it best, {"op": "unstack", "items": ["ES79"]} takes one out '
+        'again straight after its top, in its top\'s label, and {"op": "top", "item": "ES79"} puts one on top of the stack it '
         "is in, in its top's place. A stack is one level deep. A close pair that says different things: "
-        '{"op": "not_same", "items": ["S11", "S12"]} marks it Not the same, so the board no longer links the two, and '
-        '{"op": "show_again", "items": ["S11", "S12"]} takes that off. The sidebar, only when the researcher asks: '
-        '{"op": "set_aside", "items": ["S5"]} sets statements aside, as X does on the canvas, a top taking its stack, '
-        '{"op": "put_back", "items": ["S5"]} puts them back to wait in Unplaced, and {"op": "put_all_on"} puts every '
+        '{"op": "not_same", "items": ["ES11", "ES12"]} marks it Not the same, so the board no longer links the two, and '
+        '{"op": "show_again", "items": ["ES11", "ES12"]} takes that off. The sidebar, only when the researcher asks: '
+        '{"op": "set_aside", "items": ["ES5"]} sets statements aside, as X does on the canvas, a top taking its stack, '
+        '{"op": "put_back", "items": ["ES5"]} puts them back to wait in Unplaced, and {"op": "put_all_on"} puts every '
         "statement waiting in Unplaced on the canvas as one pile, in no PET yet. The bin's old names, discard and "
         "bin, answer as set_aside. These run after the others and before an order. "
         "A card whose statement is no longer in the workbook, which board_show marks so: "
@@ -91,7 +91,7 @@ TOOLS = [
          "own mark in `complete`."),
     mcp.SEARCH,
     mcp.tool("statements", "A participant's statements", ("statements", None),
-         "Every statement of a participant with its short id, S1 on in transcript order, and its key, sheet and "
+         "Every statement of a participant with its short id, ES1 on in transcript order, and its key, sheet and "
          "timecode, the words of its passage, the passage's quotes and exploratory notes, and where each board "
          "places it.", {"case": mcp.CASE}, ["case"]),
     mcp.tool("board_list", "A participant's boards", ("board", "list"),
@@ -124,10 +124,10 @@ TOOLS = [
          "a quote of a passage with a statement under its label, and every label needs a title. A statement that fits no PET goes under not_placed with its reason, and a new board sets nothing aside.",
          {"case": mcp.CASE, "pets": {"type": "array", "items": PET, "description": "The PETs, in order."},
           "not_placed": {"type": ["object", "array"],
-                         "description": 'The statements left out on purpose, {"S9": "why it fits no PET"}.'},
+                         "description": 'The statements left out on purpose, {"ES9": "why it fits no PET"}.'},
           "stacked": {"type": "object",
                       "description": 'Statements stacked under a better one, each top to those under it, '
-                                     '{"S77": ["S79", "S80"]}. A top is placed or unplaced, and a statement '
+                                     '{"ES77": ["ES79", "ES80"]}. A top is placed or unplaced, and a statement '
                                      "under one is in no label and not under not_placed."},
           "note": {"type": "string", "description": "A note on the whole board, for the researcher to read."},
           "layout": {"type": "string", "description": "The board whose layout the new one keeps for every label and "
@@ -162,8 +162,8 @@ TOOLS = [
          '(the default), column or row, and {"op": "arrange", "way": "grid"} with no label the whole board as '
          "Auto-arrange with nothing selected does, the PETs side by side in rows, every place in the order it reads. "
          "Finish a board you built with it, unless the researcher laid the board out. "
-         '{"op": "align", "items": ["S4", "S5"], "to": "left"} lines cards up, to left, centre, right, '
-         'top, middle or bottom. {"op": "spread", "items": ["S4", "S5", "S6"], "to": "across"} spreads three or more '
+         '{"op": "align", "items": ["ES4", "ES5"], "to": "left"} lines cards up, to left, centre, right, '
+         'top, middle or bottom. {"op": "spread", "items": ["ES4", "ES5", "ES6"], "to": "across"} spreads three or more '
          "evenly, across or down. Change one of the researcher's boards only when they ask.",
          {"case": mcp.CASE, "board": dict(mcp.TEXT, description="The board by its id or its name."), "operations": OPERATIONS,
           "version": BOARD_VERSION},
@@ -304,7 +304,7 @@ TOOLS = [
          "every PET and sub-theme card in no GET and not set aside goes in a row for its participant, below the "
          "GETs, which stay where they are, each PET with its sub-themes beside it. It runs after the other "
          'operations. {"op": "arrange", "label": "G2", "way": "column"}, align and spread work as on a PETs board, '
-         'on cards by their keys. {"op": "bring_in", "statement": "S12", "timepoint": "T2", "to": "G1"} does what '
+         'on cards by their keys. {"op": "bring_in", "statement": "ES12", "timepoint": "T2", "to": "G1"} does what '
          "dragging a statement's row from the Participants panel does: that one statement's card comes onto the "
          "board, never its PET's other statements, into the GET or LPET to names by its id or title, or with no to "
          "onto the canvas in none. Name the statement by its card's key, T2/es/Midsummer:5:0, or by its id or key as "
@@ -718,7 +718,7 @@ TOOLS = [
          {"case": mcp.CASE, "board": dict(mcp.TEXT, description="The PETs board, by its id, v4, or its name. Left "
                                                                  "out, the one the LPETs' copy came from."),
           "pet": dict(mcp.TEXT, description="One PET or sub-theme alone, by its id, g3, or its title."),
-          "statement": dict(mcp.TEXT, description="One statement alone, by its id, S12, or its key.")}, ["case"]),
+          "statement": dict(mcp.TEXT, description="One statement alone, by its id, ES12, or its key.")}, ["case"]),
     mcp.tool("codes_list", "The code list", ("codes", "list"),
          "In a thematic analysis project, the code list as the Code list tab shows it: every code by name, its id, "
          "its description, how many extracts and participants it has, and its extracts by participant, each with its "

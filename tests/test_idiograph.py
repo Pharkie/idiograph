@@ -477,6 +477,7 @@ AREAS = {
     "a450_updates_worker": "shared",
     "a451_updates_email": "idiograph",
     "a452_updates_mail": "shared",
+    "a453_es_ids": "idiograph",
 }
 
 

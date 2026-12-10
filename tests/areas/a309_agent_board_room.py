@@ -54,7 +54,7 @@ TALK = [
      ["Capsizing on purpose until it stopped frightening"], [""]),
     ("Now on a Saturday I'm the one showing the new ones how to right the boat.", ["Showing the new ones"], [""]),
 ]
-# the statement reworded, S3 at the head of its sub-PET's column, its card from one line to four, with a long quote
+# the statement reworded, ES3 at the head of its sub-PET's column, its card from one line to four, with a long quote
 LONG = ("The only adult at the club among teenagers who had sailed since they could walk, and she the one who looked "
         "lost to all of them")
 LONG_QUOTE = '"Nobody at the club was my age. They were all teenagers who had sailed since they could walk."'
@@ -228,12 +228,12 @@ def test_agent_board_room(scratch: Path):
                                        "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
     plan = base / "plan.json"
     plan.write_text(json.dumps({
-        "pets": [{"title": "Afraid of the water, then not", "members": ["S1", "S12"],
-                  "subs": [{"title": "Out of place at the club", "members": ["S3", "S4", "S11"]},
-                           {"title": "The wind as a teacher", "members": ["S7", "S8"]}]},
-                 {"title": "A skill she made her own", "members": ["S5", "S6", "S13"],
-                  "subs": [{"title": "Alone on the water", "members": ["S9", "S10"]}]}],
-        "not_placed": {"S2": "A moment of the first day, apart from the rest"}}), encoding="utf-8")
+        "pets": [{"title": "Afraid of the water, then not", "members": ["ES1", "ES12"],
+                  "subs": [{"title": "Out of place at the club", "members": ["ES3", "ES4", "ES11"]},
+                           {"title": "The wind as a teacher", "members": ["ES7", "ES8"]}]},
+                 {"title": "A skill she made her own", "members": ["ES5", "ES6", "ES13"],
+                  "subs": [{"title": "Alone on the water", "members": ["ES9", "ES10"]}]}],
+        "not_placed": {"ES2": "A moment of the first day, apart from the rest"}}), encoding="utf-8")
 
     def run(root, *args):
         return cli.run(["--config", str(config_file), "--root", str(root), *args])
@@ -266,15 +266,15 @@ def test_agent_board_room(scratch: Path):
         spec.write_text(json.dumps({"pairs": [
             {"key": "Initial:5:0", "statement": LONG, "quote": LONG_QUOTE},
             {"key": "Initial:5:1", "statement": TALK[1][1][1], "quote": ""}]}), encoding="utf-8")
-        return run(root, "turn", "write", "Wren", "Initial", "5", "--from", str(spec), "--note", "Say S3 more fully",
+        return run(root, "turn", "write", "Wren", "Initial", "5", "--from", str(spec), "--note", "Say ES3 more fully",
                    "--tool", "Claude Code")
 
     changes = {
-        "move": lambda r: apply(r, [{"op": "move", "items": ["S13"], "to": club}], "Put S13 in with the club"),
-        "order": lambda r: apply(r, [{"op": "order", "under": club, "items": ["S11", "S4", "S3"]}], "Reverse the club"),
-        "stack": lambda r: apply(r, [{"op": "stack", "items": ["S4"], "under": "S3"}], "S4 under S3"),
-        "unstack": lambda r: apply(r, [{"op": "stack", "items": ["S4", "S11"], "under": "S3"},
-                                       {"op": "unstack", "items": ["S11"]}], "Stack and take one out"),
+        "move": lambda r: apply(r, [{"op": "move", "items": ["ES13"], "to": club}], "Put ES13 in with the club"),
+        "order": lambda r: apply(r, [{"op": "order", "under": club, "items": ["ES11", "ES4", "ES3"]}], "Reverse the club"),
+        "stack": lambda r: apply(r, [{"op": "stack", "items": ["ES4"], "under": "ES3"}], "ES4 under ES3"),
+        "unstack": lambda r: apply(r, [{"op": "stack", "items": ["ES4", "ES11"], "under": "ES3"},
+                                       {"op": "unstack", "items": ["ES11"]}], "Stack and take one out"),
         "put_all_on": lambda r: apply(r, [{"op": "put_all_on"}], "Everything on the board"),
         "reword": turn_ops,
     }
@@ -299,12 +299,12 @@ def test_agent_board_room(scratch: Path):
 
     # the reword: the card stands taller and the card under it moved down under it, the sub-PET's order kept
     reworded = server_said["reword"]["board"]
-    s3, s4 = sids["S3"], sids["S4"]
+    s3, s4 = sids["ES3"], sids["ES4"]
     grown = themes.card_height(reworded["cards"][s3]["text"]) - themes.card_height(kept["cards"][s3]["text"])
     order_then = themes.theme_order(themes.normalise(kept), club)
     order_now = themes.theme_order(themes.normalise(reworded), club)
-    check("309: turn write rewording S3 longer gives its card the words on the board, the card under it moved down by as "
-          "much as it grew, S3 where it stood, and the sub-PET reads in the same order",
+    check("309: turn write rewording ES3 longer gives its card the words on the board, the card under it moved down by as "
+          "much as it grew, ES3 where it stood, and the sub-PET reads in the same order",
           grown >= 40 and reworded["cards"][s3]["text"] == LONG
           and (reworded["cards"][s3]["x"], reworded["cards"][s3]["y"]) == (kept["cards"][s3]["x"], kept["cards"][s3]["y"])
           and reworded["cards"][s4]["y"] - kept["cards"][s4]["y"] >= grown and order_now == order_then,

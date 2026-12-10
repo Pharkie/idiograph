@@ -248,7 +248,7 @@ console.log(JSON.stringify(out));
         stored = themes_mod.load(books["Isla"])
         ops = scratch / "toolbar-239-ops.json"
         ops.write_text(json.dumps({"operations": [{"op": "arrange", "label": "g1", "way": "column"},
-                                                  {"op": "align", "items": ["S1", "S2"], "to": "right"}]}), encoding="utf-8")
+                                                  {"op": "align", "items": ["ES1", "ES2"], "to": "right"}]}), encoding="utf-8")
         run = lambda *a: cli.run(["--root", str(root), "--config", str(cfg_file), "board", "apply", "Isla", "v1", "--ops", str(ops), *a])
         dry = run("--dry-run")
         unchanged = themes_mod.load(books["Isla"]) == stored
@@ -257,8 +257,8 @@ console.log(JSON.stringify(out));
         xs = [now["cards"][k]["x"] for k in keys[0:4]]
         rights = {now["cards"][k]["x"] for k in keys[0:2]}
         bad = scratch / "toolbar-239-bad.json"
-        bad.write_text(json.dumps({"operations": [{"op": "align", "items": ["S1", "S2"], "to": "sideways"},
-                                                  {"op": "spread", "items": ["S1", "S2"], "to": "across"}]}), encoding="utf-8")
+        bad.write_text(json.dumps({"operations": [{"op": "align", "items": ["ES1", "ES2"], "to": "sideways"},
+                                                  {"op": "spread", "items": ["ES1", "ES2"], "to": "across"}]}), encoding="utf-8")
         before_bad = themes_mod.load(books["Isla"])
         wrong = cli.run(["--root", str(root), "--config", str(cfg_file), "board", "apply", "Isla", "v1", "--ops", str(bad), "--note", "x"])
         check("239: board apply arranges a label's cards a way and aligns cards, its dry run writing nothing, the change "

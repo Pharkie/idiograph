@@ -152,14 +152,14 @@ def plan_ops(described: bool = False):
     ops, pets, named = [], [], {}
     s_i = 0
     for p, (title, own, subs) in enumerate(PLAN, start=1):
-        members = [f"S{next(n)}" for _ in range(own)]
+        members = [f"ES{next(n)}" for _ in range(own)]
         ops.append({"op": "make", "ref": f"p{p}", "title": title, "inside": None, "members": members})
         named[title] = list(members)
         pet = {"title": title, "members": members, "subs": []}
         for s, size in enumerate(subs, start=1):
             sub = SUBS[s_i % len(SUBS)]
             s_i += 1
-            kids = [f"S{next(n)}" for _ in range(size)]
+            kids = [f"ES{next(n)}" for _ in range(size)]
             ops.append({"op": "make", "ref": f"p{p}s{s}", "title": sub, "inside": f"p{p}", "members": kids})
             if described and s % 2:
                 ops.append({"op": "describe", "label": f"p{p}s{s}", "description": DESCRIBED})
@@ -243,7 +243,7 @@ def test_board_grid(scratch: Path):
 
     def sids_of(root) -> dict:
         read = themes.read_cards(next((root / "P1 - Tamsin").glob("* - EN & ES.xlsx")))
-        return {c["key"]: f"S{i}" for i, c in enumerate(read["cards"], start=1)}
+        return {c["key"]: f"ES{i}" for i, c in enumerate(read["cards"], start=1)}
 
     def wide(s: dict) -> bool:
         return 0.75 <= s["aspect"] <= 2 and s["longest"] <= 5

@@ -304,7 +304,7 @@ def test_passage_replace(scratch):
     # a board on each participant, its PET holding both statements of the passage and its quote picked
     for book, name in ((perrin, "Perrin"), (wynn, "Wynn")):
         spec = scratch / f"passage-replace-261-{name}.json"
-        spec.write_text(json.dumps({"pets": [{"title": "Belonging to the club", "members": ["S1", "S2"],
+        spec.write_text(json.dumps({"pets": [{"title": "Belonging to the club", "members": ["ES1", "ES2"],
                                               "picks": ["Initial:3:0"]}]}), encoding="utf-8")
         code, _, err, _ = run("board", "new", name, "--from", str(spec), "--note", "A board to try", "--tool", "Claude Code")
         check(f"261: a board on {name} to follow the words", code == 0, err)

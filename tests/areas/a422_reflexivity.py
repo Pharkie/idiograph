@@ -285,8 +285,8 @@ def test_reflexivity(scratch: Path):
         opened = as_page(routes.open_copy, sent_kites, kite_copies, from_name="Curt")
         kite_copy = Path(opened.get("project", {}).get("root") or opened.get("folder") or "")
         plan = base / "kite-plan.json"
-        plan.write_text(json.dumps({"pets": [{"title": "Cold on the line", "members": ["S1"]},
-                                             {"title": "Up with the kite", "members": ["S2", "S3"]}]}), encoding="utf-8")
+        plan.write_text(json.dumps({"pets": [{"title": "Cold on the line", "members": ["ES1"]},
+                                             {"title": "Up with the kite", "members": ["ES2", "ES3"]}]}), encoding="utf-8")
         code, out, err = run("board", "new", "Ysolde", "--from", str(plan), "--note", "Curt's board", root=kite_copy)
         as_page(routes.api_project, {"root": str(kite_copy), "reflexivity": "The second analyst's own statement."})
         kites_back = base / "kites-back.idiograph"

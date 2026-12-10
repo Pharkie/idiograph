@@ -113,8 +113,8 @@ def test_send_boards_row(scratch: Path):
     out_dir = base / "out"
     out_dir.mkdir()
     plan = base / "plan.json"
-    plan.write_text(json.dumps({"pets": [{"title": "Smoke and patience", "members": ["S1"]}],
-                                "not_placed": {"S2": ""}}), encoding="utf-8")
+    plan.write_text(json.dumps({"pets": [{"title": "Smoke and patience", "members": ["ES1"]}],
+                                "not_placed": {"ES2": ""}}), encoding="utf-8")
 
     def board(*args):
         code, _, err = cli.run(["--config", str(config_file), "--root", str(root), "board", *args, "--tool", "Claude Code"])

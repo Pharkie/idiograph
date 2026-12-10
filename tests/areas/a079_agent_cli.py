@@ -153,10 +153,10 @@ def test_agent_cli(scratch):
         rows = data["statements"]
         binned = next(r for r in rows if any(b["where"] == idiograph_cli.BIN for b in r["boards"]))
         check("79: statements gives every statement its short id in sheet and transcript order, with its key, its turn, quotes and notes",
-              code == 0 and [r["id"] for r in rows] == [f"S{i}" for i in range(1, len(read["cards"]) + 1)]
+              code == 0 and [r["id"] for r in rows] == [f"ES{i}" for i in range(1, len(read["cards"]) + 1)]
               and [r["key"] for r in rows] == [c["key"] for c in read["cards"]]
               and rows[0]["turn"].startswith("Yeah. Erm.") and rows[0]["quotes"][0]["key"] == "Initial:3:0"
-              and rows[0]["notes"] and "S1 Initial:3:0  Slipping between is and was" in text
+              and rows[0]["notes"] and "ES1 Initial:3:0  Slipping between is and was" in text
               and "  Turn: Yeah. Erm." in text and "  Quote Initial:3:0:" in text)
         check("79: and where each board places it, the labels over it, Unplaced or the bin",
               rows[1]["boards"][0]["where"] == "Company in a lonely year, and a world closing in"
@@ -172,18 +172,18 @@ def test_agent_cli(scratch):
               and "   g6 Still listening for other dogs (4 statements)" in by_id[1]
               and "   Picked Initial:9:0: \"this is all right, this is ours\"" in by_id[1]
               and "\nUnplaced (2)\n" in by_id[1] and "\nSet aside (1)\n" in by_id[1]
-              and shown["id"] == "v1" and shown["themes"][0]["statements"][0]["id"] == "S7"
+              and shown["id"] == "v1" and shown["themes"][0]["statements"][0]["id"] == "ES7"
               and shown["discarded"][0]["key"] == "Initial:7:1")
 
         # \u2500\u2500 C. a new board from a plain structure, the dry run first, then for real
-        keys = {c["key"]: f"S{i}" for i, c in enumerate(read["cards"], start=1)}
+        keys = {c["key"]: f"ES{i}" for i, c in enumerate(read["cards"], start=1)}
         plan = {"pets": [
             {"title": "Mornings and nights arranged round her fear", "note": "The timetable as he lived it.",
-             "members": ["S7", "S9", "Initial:9:1", "S11"], "picks": ["Initial:9:0"],
-             "subs": [{"title": "The watch that has not stopped", "members": ["S12", "S13"]}]},
-            {"title": "A lonely year she filled", "members": ["S2", "S3", "S4", "S5", "S6"]},
-            {"title": "A flat that could not hold her", "members": ["S20", "S21", "S22"]}],
-            "not_placed": {"S1": "Tense more than an experience, for him to weigh", "S8": ""}}
+             "members": ["ES7", "ES9", "Initial:9:1", "ES11"], "picks": ["Initial:9:0"],
+             "subs": [{"title": "The watch that has not stopped", "members": ["ES12", "ES13"]}]},
+            {"title": "A lonely year she filled", "members": ["ES2", "ES3", "ES4", "ES5", "ES6"]},
+            {"title": "A flat that could not hold her", "members": ["ES20", "ES21", "ES22"]}],
+            "not_placed": {"ES1": "Tense more than an experience, for him to weigh", "ES8": ""}}
         source = spec("plan", plan)
         before = files(root)
         code, text, _ = run("board", "new", "Rowan", "--from", source, "--dry-run")
@@ -228,15 +228,15 @@ def test_agent_cli(scratch):
 
         # \u2500\u2500 D. validation: every problem one line, and nothing written
         before = files(root)
-        bad = {"pets": [{"title": "A", "members": ["S999", "S7"], "picks": ["Initial:13:0"]},
-                        {"title": "", "members": ["S7", "S30"]},
-                        {"title": "C", "members": ["S40"], "subs": [{"title": "D", "members": ["S41"], "subs": []}]}],
-               "discarded": ["S5"]}
+        bad = {"pets": [{"title": "A", "members": ["ES999", "ES7"], "picks": ["Initial:13:0"]},
+                        {"title": "", "members": ["ES7", "ES30"]},
+                        {"title": "C", "members": ["ES40"], "subs": [{"title": "D", "members": ["ES41"], "subs": []}]}],
+               "discarded": ["ES5"]}
         code, _, err = run("board", "new", "Rowan", "--from", spec("bad", bad), "--note", "x")
         lines = err.strip().splitlines()
         check("79: an unknown id, a statement twice, a missing title, a sub in a sub and the bin each refused in a line, a pick outside its label dropped (area 196)",
-              code == 1 and idiograph_cli.NEVER_BIN in lines and "S999 in 'A' is not a statement of this participant." in lines
-              and "S7 Initial:7:0 is placed twice, in 'A' and in PET 2." in lines and "PET 2 has no title." in lines
+              code == 1 and idiograph_cli.NEVER_BIN in lines and "ES999 in 'A' is not a statement of this participant." in lines
+              and "ES7 Initial:7:0 is placed twice, in 'A' and in PET 2." in lines and "PET 2 has no title." in lines
               and not any("Initial:13:0" in line for line in lines)
               and "'D' is a sub-theme, and a sub-theme holds statements and groups, not sub-themes." in lines
               and files(root) == before, err)
@@ -248,9 +248,9 @@ def test_agent_cli(scratch):
         ops = {"request": "Give the tense and the joke a PET, and move the sock into the timetable",
                "operations": [{"op": "retitle", "label": lonely, "title": "A lonely year she filled, and a world that shrank"},
                               {"op": "make", "ref": "new1", "title": "Is and was, and the joke that was not one",
-                               "inside": None, "members": ["S1", "Initial:7:1"]},
-                              {"op": "move", "items": ["S46"], "to": mornings},
-                              {"op": "move", "items": ["S30"], "to": None, "reason": "It answers no part of the question"}]}
+                               "inside": None, "members": ["ES1", "Initial:7:1"]},
+                              {"op": "move", "items": ["ES46"], "to": mornings},
+                              {"op": "move", "items": ["ES30"], "to": None, "reason": "It answers no part of the question"}]}
         change = spec("ops", ops)
         before = files(root)
         code, text, _ = run("board", "apply", "Rowan", ai_board, "--ops", change, "--dry-run")
@@ -271,7 +271,7 @@ def test_agent_cli(scratch):
               "A lonely year she filled, and a world that shrank" in ga
               and sorted(ga["Is and was, and the joke that was not one"]["members"]) == ["Initial:3:0", "Initial:7:1"]
               and "Initial:39:1" in ga["Mornings and nights arranged round her fear"]["members"]
-              and after["ai"]["discarded"].get("Initial:33:2" if keys.get("Initial:33:2") == "S30" else read["cards"][29]["key"])
+              and after["ai"]["discarded"].get("Initial:33:2" if keys.get("Initial:33:2") == "ES30" else read["cards"][29]["key"])
               == "It answers no part of the question"
               and "Initial:3:0" not in after["ai"]["discarded"] and after["discarded"] == [])
         normal = themes_mod.normalise(after)
@@ -289,16 +289,16 @@ def test_agent_cli(scratch):
         before = files(root)
         refusals = spec("refusals", {"request": "x", "operations": [
             {"op": "retitle", "label": lonely, "title": "Fine"},
-            {"op": "move", "items": ["S2"], "to": "g99"},
-            {"op": "delete", "items": ["S3"]},
-            {"op": "make", "title": "", "inside": None, "members": ["S4"]}]})
+            {"op": "move", "items": ["ES2"], "to": "g99"},
+            {"op": "delete", "items": ["ES3"]},
+            {"op": "make", "title": "", "inside": None, "members": ["ES4"]}]})
         code, _, err = run("board", "apply", "Rowan", ai_board, "--ops", refusals)
         lines = err.strip().splitlines()
         check("79: one operation that cannot stand refuses the whole change, a line for each, and nothing is written",
               code == 1 and "Operation 4 makes a label with no title." in lines
               and f"Operation 3: {idiograph_cli.NO_DELETE}" in lines and lines[-1] == "Nothing was written." and files(root) == before, err)
         code, _, err = run("board", "apply", "Rowan", ai_board, "--ops", spec("label", {"request": "x", "operations": [
-            {"op": "move", "items": ["S2"], "to": "g99"}]}))
+            {"op": "move", "items": ["ES2"], "to": "g99"}]}))
         code_bin, _, err_bin = run("board", "apply", "Rowan", "v1", "--ops", spec("bin", {"request": "x", "operations": [
             {"op": "move", "items": ["Initial:7:1"], "to": "g1"}]}))
         check("79: no operation reaches the bin: a statement in it is not on the board for any operation",

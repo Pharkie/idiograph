@@ -40,8 +40,8 @@ def test_pets_complete_op(scratch: Path):
     config_file.write_text(json.dumps({"projects": [], "interviewer": "Interviewer", "corpus": "",
                                        "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
     plan = base / "plan.json"
-    plan.write_text(json.dumps({"pets": [{"title": "The wall at first light", "members": ["S1"],
-                                          "subs": [{"title": "Hands in the cold", "members": ["S2", "S3"]}]}]}),
+    plan.write_text(json.dumps({"pets": [{"title": "The wall at first light", "members": ["ES1"],
+                                          "subs": [{"title": "Hands in the cold", "members": ["ES2", "ES3"]}]}]}),
                     encoding="utf-8")
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
 

@@ -174,7 +174,7 @@ def test_copy_back_whole(scratch: Path):
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         code, _, err = run(config_file, "--root", str(root), "board", "new", "Orwin",
-                           "--from", str(plan("his", [("At the float", ["S1"])])), "--note", "His board", "--tool", "Claude Code")
+                           "--from", str(plan("his", [("At the float", ["ES1"])])), "--note", "His board", "--tool", "Claude Code")
         check("334: his own board for the fixture", code == 0, err)
         sent = out_dir / "Night fishing.idiograph"
         code, _, err = run(config_file, "--root", str(root), "project", "send", "--to", str(sent), "--participant", "Orwin", "--blind")
@@ -185,9 +185,9 @@ def test_copy_back_whole(scratch: Path):
         copy = curt_into / "Night fishing"
         c_book = copy / "P1 - Orwin" / "P1 - Orwin - EN & ES.xlsx"
         set_statements(c_book, 7, ["Leaving the night as waking from it", "Hearing the reel click as a clock"])
-        boards = [("R2 Initial Grouping", [("Narrowing to the float", ["S1", "S2"]), ("Waking from the night", ["S3", "S4", "S5"])]),
-                  ("R1 Clusters", [("Everything at once", ["S1", "S2", "S3", "S4", "S5", "S6"])]),
-                  ("R2 Second pass", [("All watching", ["S1", "S2", "S3"]), ("Cold and dawn", ["S4", "S6"])])]
+        boards = [("R2 Initial Grouping", [("Narrowing to the float", ["ES1", "ES2"]), ("Waking from the night", ["ES3", "ES4", "ES5"])]),
+                  ("R1 Clusters", [("Everything at once", ["ES1", "ES2", "ES3", "ES4", "ES5", "ES6"])]),
+                  ("R2 Second pass", [("All watching", ["ES1", "ES2", "ES3"]), ("Cold and dawn", ["ES4", "ES6"])])]
         made = []
         for i, (name, pets) in enumerate(boards, start=1):
             made.append(run(curt_config, "--root", str(copy), "board", "new", "Orwin", "--from", str(plan(f"curt{i}", pets)),

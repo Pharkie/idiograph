@@ -359,7 +359,7 @@ def drive(scratch: Path, url: str):
 
         # 8. the member's own board of Marlow, sent to its owner and taken in by the lead's look
         plan = base / "bo-plan.json"
-        plan.write_text(json.dumps({"pets": [{"title": "Listening at the roof", "members": ["S1", "S2"]}]}),
+        plan.write_text(json.dumps({"pets": [{"title": "Listening at the roof", "members": ["ES1", "ES2"]}]}),
                         encoding="utf-8")
         guard_was, wb_mod.WRITE_GUARD = wb_mod.WRITE_GUARD, None
         try:

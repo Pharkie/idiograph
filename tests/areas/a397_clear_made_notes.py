@@ -169,7 +169,7 @@ def test_clear_made_notes(scratch: Path):
               code == 0 and all(now.get(k) == v for k, v in start.items() if k.endswith(".json")), err + json.dumps(undone)[:300])
 
         # ── 4. what an agent writes now carries no note of its making, and keeps its mark
-        (base / "spec.json").write_text(json.dumps({"pets": [{"title": "A lonely year", "members": ["S1", "S2"]}]}), encoding="utf-8")
+        (base / "spec.json").write_text(json.dumps({"pets": [{"title": "A lonely year", "members": ["ES1", "ES2"]}]}), encoding="utf-8")
         code, made, err = run("board", "new", "Rowan", "--from", str(base / "spec.json"), "--note", "A new grouping")
         stored = json.loads(themes.themes_path(book).read_text(encoding="utf-8"))
         board = stored["boards"][-1]

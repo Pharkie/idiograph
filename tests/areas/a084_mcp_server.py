@@ -232,7 +232,7 @@ def test_mcp_server(scratch):
               and [c["case"] for c in support.plain(got["structuredContent"])["cases"]] == ["Juno", "Mabel", "Rowan"])
         ok_st, got = same("statements", ["statements", "Rowan"], case="Rowan")
         check("84: statements, board_list and board_show are the commands of their names on a case named by its pseudonym",
-              ok_st and support.plain(got["structuredContent"])["statements"][0]["id"] == "S1"
+              ok_st and support.plain(got["structuredContent"])["statements"][0]["id"] == "ES1"
               and same("board_list", ["board", "list", "Rowan"], case="Rowan")[0]
               and same("board_show", ["board", "show", "Rowan", "v1"], case="Rowan", board="v1")[0]
               and same("board_show", ["board", "show", "Rowan"], case="Rowan")[0])
@@ -246,11 +246,11 @@ def test_mcp_server(scratch):
               and "idiograph-gets.json is not there yet" in support.unfenced(gets["content"][0]["text"]))
 
         # ── D. a dry run, then a real write, a revision kept, made naming the client
-        plan = [{"title": "A lonely year she filled", "note": "His reading of the year.", "members": ["S2", "S3", "S4"],
-                 "subs": [{"title": "Company on the dark walks", "members": ["S5", "S6"]}]},
-                {"title": "A flat that could not hold her", "members": ["S20", "S21"]}]
+        plan = [{"title": "A lonely year she filled", "note": "His reading of the year.", "members": ["ES2", "ES3", "ES4"],
+                 "subs": [{"title": "Company on the dark walks", "members": ["ES5", "ES6"]}]},
+                {"title": "A flat that could not hold her", "members": ["ES20", "ES21"]}]
         before = files(root)
-        dry = call(srv, "board_new", case="Rowan", pets=plan, not_placed={"S1": "Tense more than experience"},
+        dry = call(srv, "board_new", case="Rowan", pets=plan, not_placed={"ES1": "Tense more than experience"},
                    request="Make a board of two PETs", dry_run=True)
         check("84: board_new with dry_run says what it would make and writes nothing",
               dry["isError"] is False and support.unfenced(dry["content"][0]["text"]).startswith("Dry run, nothing was written. It would make Board 2 on Rowan, from Board 1: 2 PETs")
@@ -258,7 +258,7 @@ def test_mcp_server(scratch):
         loose = call(srv, "board_new", case="Rowan", pets=json.dumps(plan), request="Make a board", dry_run=True)
         check("84: a structure sent as JSON text, as some clients send one, is read as the structure",
               loose["isError"] is False and support.unfenced(loose["content"][0]["text"]).startswith("Dry run") and files(root) == before)
-        made = call(srv, "board_new", case="Rowan", pets=plan, not_placed={"S1": "Tense more than experience"},
+        made = call(srv, "board_new", case="Rowan", pets=plan, not_placed={"ES1": "Tense more than experience"},
                     request="Make a board of two PETs")
         stored = support.board_file(themes_mod.themes_path(rowan))
         board = stored["boards"][-1]
@@ -309,12 +309,12 @@ def test_mcp_server(scratch):
               refused["isError"] is True and support.unfenced(refused["content"][0]["text"]) == idiograph_cli.PRIVATE
               and support.plain(refused["structuredContent"]) == {"error": idiograph_cli.PRIVATE, "lines": [idiograph_cli.PRIVATE]})
         nobody = call(srv, "statements", case="Nobody")
-        stray = call(srv, "board_new", case="Rowan", pets=[{"title": "A PET", "members": ["S999"]}], request="Try", dry_run=True)
-        binned = call(srv, "board_apply", case="Rowan", board="Board 2", operations=[{"op": "delete", "items": ["S2"]}],
+        stray = call(srv, "board_new", case="Rowan", pets=[{"title": "A PET", "members": ["ES999"]}], request="Try", dry_run=True)
+        binned = call(srv, "board_apply", case="Rowan", board="Board 2", operations=[{"op": "delete", "items": ["ES2"]}],
                       request="Delete it")
         check("84: an unknown case, an unknown statement and a delete come back as error results, nothing written",
               nobody["isError"] is True and support.unfenced(nobody["content"][0]["text"]).startswith("No participant called Nobody in this project.")
-              and stray["isError"] is True and "S999 in 'A PET' is not a statement of this participant." in support.unfenced(stray["content"][0]["text"])
+              and stray["isError"] is True and "ES999 in 'A PET' is not a statement of this participant." in support.unfenced(stray["content"][0]["text"])
               and binned["isError"] is True and idiograph_cli.NO_DELETE in support.unfenced(binned["content"][0]["text"]))
         missing = call(srv, "board_show")
         extra = call(srv, "cases", colour="blue")
