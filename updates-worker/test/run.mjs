@@ -652,6 +652,27 @@ check('no answer anywhere allows another origin', cors.every((c) => c === null),
     /^Idiograph relay: 10 hang-ups on \d{1,2} \w{3}$/.test(alerts()[before].body.Content.Simple.Subject.Data)
     && /worker: 10 hang-ups \(clientDisconnected\) on \d{4}/.test(alerts()[before].body.Content.Simple.Body.Text.Data), JSON.stringify(hangMail && hangMail.body.Content.Simple));
 
+  // responseStreamDisconnected is a hang-up too (11 December): 2 send nothing, 10 send one hang-up email
+  e = mk();
+  const rsd = (n) => analytics({ [today]: { w: [['responseStreamDisconnected', n]], d: [['responseStreamDisconnected', n]] } });
+  gqlHandler = rsd(0);
+  await cron(e);
+  before = alerts().length;
+  const sentRsd = [];
+  for (const n of [1, 2, 10]) {
+    minutes(60);
+    gqlHandler = rsd(n);
+    const b = alerts().length;
+    await cron(e);
+    sentRsd.push(alerts().length - b);
+  }
+  const rsdMail = alerts().at(-1);
+  check('responseStreamDisconnected counts as a hang-up: 1 and 2 in a day send nothing, 10 send one hang-up email naming it',
+    JSON.stringify(sentRsd) === '[0,0,1]' && rsdMail && /hang-ups on/.test(rsdMail.body.Content.Simple.Subject.Data)
+    && /worker: 10 hang-ups \(responseStreamDisconnected\) on \d{4}/.test(rsdMail.body.Content.Simple.Body.Text.Data)
+    && /durable objects: 10 hang-ups \(responseStreamDisconnected\)/.test(rsdMail.body.Content.Simple.Body.Text.Data),
+    JSON.stringify(sentRsd) + ' ' + JSON.stringify(rsdMail && rsdMail.body.Content.Simple));
+
   // several incidents in one run make one email
   e = mk();
   gqlHandler = analytics({ [today]: { w: [['success', 5]] } });

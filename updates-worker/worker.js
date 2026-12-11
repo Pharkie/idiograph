@@ -71,6 +71,10 @@ const FROM = 'Idiograph <hello@idiograph.app>';
 const CONFIGURATION_SET = 'idiograph';
 const RELAY_SCRIPT = 'idiograph-relay';
 const RELAY_HANGUPS = 10;          // a day's clientDisconnected from this many is worth an email
+/* The statuses that are hang-ups, not errors: the app went away before or while the relay answered.
+   responseStreamDisconnected since 11 December 2026: a long-open connection (hours, by its wall time) that
+   ended when the other end went away, which Adam was emailed about one by one on 10 and 11 December. */
+const RELAY_HANGUP_STATUSES = new Set(['clientDisconnected', 'responseStreamDisconnected']);
 const RELAY_FAILS = 3;             // analytics queries failing this many runs in a row give one email
 const RELAY_CRON = '5 * * * *';
 const RELAY_LINK = 'https://dash.cloudflare.com/?to=/:account/workers/services/view/idiograph-relay/production';
@@ -673,7 +677,7 @@ export function relayJudge(seen, counts) {
   for (const [key, n] of Object.entries(counts).sort()) {
     const was = seen[key] || 0;
     const [where, status, day] = key.split('|');
-    if (status === 'clientDisconnected') {
+    if (RELAY_HANGUP_STATUSES.has(status)) {
       keep[key] = Math.max(was, n);
       if (n >= RELAY_HANGUPS && was < RELAY_HANGUPS) incidents.push({ key, where, status, day, added: n - was, total: n, hangups: true });
     } else if (n > 0 && (was === 0 || n >= 2 * was)) {
@@ -695,7 +699,7 @@ export function relayEmail(incidents) {
   const subject = errors.length ? `Idiograph relay: errors on ${days}`
     : `Idiograph relay: ${incidents.reduce((n, i) => n + i.total, 0)} hang-ups on ${days}`;
   const lines = incidents.map((i) => (i.hangups
-    ? `${i.where}: ${i.total} hang-ups (clientDisconnected) on ${i.day}`
+    ? `${i.where}: ${i.total} hang-ups (${i.status}) on ${i.day}`
     : `${i.where}: status ${i.status} on ${i.day}, ${i.added} new (${i.total} that day)`));
   return { subject, text: `${lines.join('\n')}\nLook at the Workers page of the dashboard, idiograph-relay: ${RELAY_LINK}\n` };
 }
