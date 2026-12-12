@@ -62,16 +62,15 @@ yesterday and one for today in UTC (a longer range is sampled so coarsely that o
 ten), and counts every status but `success` by where (`worker` or `durable objects`), status and day.
 Each day's window ends at the next day's 00:00:00Z, left out of it (`datetime_lt`), so midnight is counted
 once; today's ends now. The rules are those of the Mac script it replaces, `~/.claude/bin/relay-watch`,
-except the repeat rule for errors:
+except the repeat rule for errors and the silence on hang-ups:
 
 - an email for a new non-success other than a hang-up when its day's count first appears, and
   again only when that day's count has at least doubled since the last email for it (2, then 3 is quiet,
   and 4 emails once more), so an error that keeps happening is quiet, not hourly;
-- an email when a day's hang-ups of one status reach 10 having been below, hang-ups under 10 being taken
-  as seen without a word. A hang-up is `clientDisconnected` (the app hung up before the reply) or, since
-  11 December 2026, `responseStreamDisconnected` (a connection open for minutes or hours that ended when
-  the other end went away). A seen count never goes down, so
-  sampling that reads 10, then 8, then 10 sends one email;
+- no email for hang-ups, whatever their number: `clientDisconnected` (the app hung up before the reply) and
+  `responseStreamDisconnected` (the app's live connection, open for hours, ended and it opened another).
+  They are counted, and shown by the admin check, but nothing about one is for Adam to do (12 December
+  2026). A seen count never goes down, so sampling that reads 10, then 8, then 10 keeps 10;
 - the alert is sent before its counts are kept, and they are kept only when the send went through, so a
   refused or failed send is tried again by the next hourly run;
 - the first run ever is the baseline and sends nothing;

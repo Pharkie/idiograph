@@ -632,46 +632,24 @@ check('no answer anywhere allows another origin', cors.every((c) => c === null),
       || l === `Look at the Workers page of the dashboard, idiograph-relay: https://dash.cloudflare.com/?to=/:account/workers/services/view/idiograph-relay/production`)
     && !text.includes('made-up-account-id') && !text.includes('@') && !text.includes('made-up-analytics-value'), text);
 
-  // hang-ups: 9 none, 10 one, 11 none
+  // hang-ups are counted and never emailed (12 December): clientDisconnected and responseStreamDisconnected, the
+  // Worker's and the Durable Objects', at 1, 10 and 50 in a day
   e = mk();
-  const hang = (n) => analytics({ [today]: { w: [['clientDisconnected', n]] } });
-  gqlHandler = hang(1);
+  const hang = (n) => analytics({ [today]: { w: [['clientDisconnected', n], ['responseStreamDisconnected', n]],
+    d: [['clientDisconnected', n], ['responseStreamDisconnected', n]] } });
+  gqlHandler = hang(0);
   await cron(e);
-  before = alerts().length;
   const sentHang = [];
-  for (const n of [9, 10, 11]) {
+  for (const n of [1, 10, 50]) {
     minutes(60);
     gqlHandler = hang(n);
     const b = alerts().length;
     await cron(e);
     sentHang.push(alerts().length - b);
   }
-  const hangMail = alerts().at(-1) || alerts()[before];
-  check('hang-ups: 9 in a day send nothing, 10 send one email, 11 send none', JSON.stringify(sentHang) === '[0,1,0]', JSON.stringify(sentHang));
-  check('the hang-up email says so in its subject and gives the day\'s total',
-    /^Idiograph relay: 10 hang-ups on \d{1,2} \w{3}$/.test(alerts()[before].body.Content.Simple.Subject.Data)
-    && /worker: 10 hang-ups \(clientDisconnected\) on \d{4}/.test(alerts()[before].body.Content.Simple.Body.Text.Data), JSON.stringify(hangMail && hangMail.body.Content.Simple));
-
-  // responseStreamDisconnected is a hang-up too (11 December): 2 send nothing, 10 send one hang-up email
-  e = mk();
-  const rsd = (n) => analytics({ [today]: { w: [['responseStreamDisconnected', n]], d: [['responseStreamDisconnected', n]] } });
-  gqlHandler = rsd(0);
-  await cron(e);
-  before = alerts().length;
-  const sentRsd = [];
-  for (const n of [1, 2, 10]) {
-    minutes(60);
-    gqlHandler = rsd(n);
-    const b = alerts().length;
-    await cron(e);
-    sentRsd.push(alerts().length - b);
-  }
-  const rsdMail = alerts().at(-1);
-  check('responseStreamDisconnected counts as a hang-up: 1 and 2 in a day send nothing, 10 send one hang-up email naming it',
-    JSON.stringify(sentRsd) === '[0,0,1]' && rsdMail && /hang-ups on/.test(rsdMail.body.Content.Simple.Subject.Data)
-    && /worker: 10 hang-ups \(responseStreamDisconnected\) on \d{4}/.test(rsdMail.body.Content.Simple.Body.Text.Data)
-    && /durable objects: 10 hang-ups \(responseStreamDisconnected\)/.test(rsdMail.body.Content.Simple.Body.Text.Data),
-    JSON.stringify(sentRsd) + ' ' + JSON.stringify(rsdMail && rsdMail.body.Content.Simple));
+  check('hang-ups of either status, the Worker\'s or the Durable Objects\', send no email at 1, 10 or 50 in a day, and their counts are kept',
+    JSON.stringify(sentHang) === '[0,0,0]' && rw(e).find((r) => r.key === `worker|responseStreamDisconnected|${today}`).n === 50
+    && rw(e).find((r) => r.key === `durable objects|clientDisconnected|${today}`).n === 50, JSON.stringify(sentHang));
 
   // several incidents in one run make one email
   e = mk();
@@ -775,7 +753,7 @@ check('no answer anywhere allows another origin', cors.every((c) => c === null),
   check('a refused or thrown send leaves its counts unseen so the next run tries again; the send that goes through keeps them and sends once',
     JSON.stringify(refused) === '[[1,false],[1,false],[1,true],[0,true]]', JSON.stringify(refused));
 
-  // 10, 8, 10 hang-ups send one email
+  // 10, 8, 10 hang-ups keep 10 and send nothing
   e = mk();
   gqlHandler = hang(1);
   await cron(e);
@@ -787,8 +765,8 @@ check('no answer anywhere allows another origin', cors.every((c) => c === null),
     await cron(e);
     wobble.push(alerts().length - b);
   }
-  check('sampling that reads 10, then 8, then 10 hang-ups emails once, since a seen count never goes down',
-    JSON.stringify(wobble) === '[1,0,0]' && rw(e).find((r) => r.key === `worker|clientDisconnected|${today}`).n === 10, JSON.stringify(wobble));
+  check('sampling that reads 10, then 8, then 10 hang-ups sends nothing and keeps 10, since a seen count never goes down',
+    JSON.stringify(wobble) === '[0,0,0]' && rw(e).find((r) => r.key === `worker|clientDisconnected|${today}`).n === 10, JSON.stringify(wobble));
 
   // the window of a past day ends at its next midnight, left out
   e = mk();

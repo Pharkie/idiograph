@@ -70,10 +70,10 @@ const SOURCES = ['site', 'app'];
 const FROM = 'Idiograph <hello@idiograph.app>';
 const CONFIGURATION_SET = 'idiograph';
 const RELAY_SCRIPT = 'idiograph-relay';
-const RELAY_HANGUPS = 10;          // a day's clientDisconnected from this many is worth an email
-/* The statuses that are hang-ups, not errors: the app went away before or while the relay answered.
-   responseStreamDisconnected since 11 December 2026: a long-open connection (hours, by its wall time) that
-   ended when the other end went away, which Adam was emailed about one by one on 10 and 11 December. */
+/* The statuses that are hang-ups, not errors: the app went away before or while the relay answered, or its
+   live connection, open for hours, ended and the app opened another. They are counted and never emailed, since
+   nothing is for Adam to do about one (Adam, 12 December 2026, after emails about them on 10, 11 and 12 December:
+   "either it's fine and I don't need the email or it isn't fine and it needs sorting out"). */
 const RELAY_HANGUP_STATUSES = new Set(['clientDisconnected', 'responseStreamDisconnected']);
 const RELAY_FAILS = 3;             // analytics queries failing this many runs in a row give one email
 const RELAY_CRON = '5 * * * *';
@@ -668,7 +668,7 @@ export async function relayRead(env, now = Date.now(), fetchFn = fetch) {
 }
 
 /* What is new against the seen counts: the lines to email, and the counts to keep. A seen count never
-   goes down. A hang-up count is emailed once, when a day reaches the line. An error's seen count is the
+   goes down. A hang-up count is kept and never emailed. An error's seen count is the
    count at its last email: it emails when the key first appears, and again only when the day's count has
    at least doubled since. Each incident carries its key, so a send that fails can leave it unseen. */
 export function relayJudge(seen, counts) {
@@ -679,10 +679,9 @@ export function relayJudge(seen, counts) {
     const [where, status, day] = key.split('|');
     if (RELAY_HANGUP_STATUSES.has(status)) {
       keep[key] = Math.max(was, n);
-      if (n >= RELAY_HANGUPS && was < RELAY_HANGUPS) incidents.push({ key, where, status, day, added: n - was, total: n, hangups: true });
     } else if (n > 0 && (was === 0 || n >= 2 * was)) {
       keep[key] = n;
-      incidents.push({ key, where, status, day, added: n - was, total: n, hangups: false });
+      incidents.push({ key, where, status, day, added: n - was, total: n });
     } else if (was) {
       keep[key] = was;
     }
@@ -695,12 +694,8 @@ const niceDay = (day) => `${Number(day.slice(8, 10))} ${SHORT_MONTHS[Number(day.
 
 export function relayEmail(incidents) {
   const days = [...new Set(incidents.map((i) => i.day))].sort().map(niceDay).join(' and ');
-  const errors = incidents.filter((i) => !i.hangups);
-  const subject = errors.length ? `Idiograph relay: errors on ${days}`
-    : `Idiograph relay: ${incidents.reduce((n, i) => n + i.total, 0)} hang-ups on ${days}`;
-  const lines = incidents.map((i) => (i.hangups
-    ? `${i.where}: ${i.total} hang-ups (${i.status}) on ${i.day}`
-    : `${i.where}: status ${i.status} on ${i.day}, ${i.added} new (${i.total} that day)`));
+  const subject = `Idiograph relay: errors on ${days}`;
+  const lines = incidents.map((i) => `${i.where}: status ${i.status} on ${i.day}, ${i.added} new (${i.total} that day)`);
   return { subject, text: `${lines.join('\n')}\nLook at the Workers page of the dashboard, idiograph-relay: ${RELAY_LINK}\n` };
 }
 
