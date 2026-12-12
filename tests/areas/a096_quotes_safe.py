@@ -128,7 +128,7 @@ def test_quotes_safe(scratch):
         server_mod.CONFIG_PATH = config_file
         server_mod.ROOT_OVERRIDE = str(root)
         server_mod.STATE_MEMORY = {"recent": []}
-        code, _, err = run("board", "new", "Juno", "--from", spec("board", {"pets": [
+        code, _, err = run("board", "new", "--show", "Juno", "--from", spec("board", {"pets": [
             {"title": "An invented walk", "members": [k15, f"{DEMO_SHEET}:15:1"], "picks": [k15]},
             {"title": "Three invented quotes", "members": k19, "picks": k19}]}), "--note", "An invented board")
         made = themes_mod.current_version(themes_mod.load(book))

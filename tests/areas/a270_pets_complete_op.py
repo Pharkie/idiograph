@@ -73,7 +73,7 @@ def test_pets_complete_op(scratch: Path):
         return {b["id"]: b.get("history") or [] for b in data["boards"]}
 
     try:
-        made = [run(start, "board", "new", "Bram", "--from", str(plan), "--note", "His first board", "--tool", "Claude Code"),
+        made = [run(start, "board", "new", "--show", "Bram", "--from", str(plan), "--note", "His first board", "--tool", "Claude Code"),
                 run(start, "board", "fresh", "Bram", "--note", "A second board", "--tool", "Claude Code")]
         check("270: the fixture's two boards are made, neither marked current",
               all(m[0] == 0 for m in made) and len(themes_of(start)["boards"]) == 2

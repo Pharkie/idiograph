@@ -57,12 +57,12 @@ def test_loose_ends_two(scratch):
     saved = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         cmd = lambda *a: cli.run(["--root", str(croot), "--config", str(cfg_file), *a])
-        code_1, out_1, err_1 = cmd("board", "new", "Fern", "--from", str(spec), "--note", "An invented first request",
+        code_1, out_1, err_1 = cmd("board", "new", "--show", "Fern", "--from", str(spec), "--note", "An invented first request",
                                    "--tool", "Claude Code", "--json")
         first = support.plain(json.loads(out_1)) if code_1 == 0 else {}
-        code_d, out_d, _ = cmd("board", "new", "Fern", "--from", str(spec), "--dry-run", "--json")
+        code_d, out_d, _ = cmd("board", "new", "--show", "Fern", "--from", str(spec), "--dry-run", "--json")
         dry = support.plain(json.loads(out_d)) if code_d == 0 else {}
-        code_2, out_2, err_2 = cmd("board", "new", "Fern", "--from", str(spec), "--note", "An invented second request",
+        code_2, out_2, err_2 = cmd("board", "new", "--show", "Fern", "--from", str(spec), "--note", "An invented second request",
                                    "--tool", "Claude Code", "--json")
         second = support.plain(json.loads(out_2)) if code_2 == 0 else {}
         stored = themes_mod.load(book) or {}
@@ -88,7 +88,7 @@ def test_loose_ends_two(scratch):
               str(said))
         check("97: 7, its name follows the one rule a new board on screen follows, Board N by themes.board_name",
               [b.get("name") for b in boards] == ["Board 1", "Board 2"]
-              and "else themes.proposal_name(themes.boards_of(data))" in inspect.getsource(idiograph_cli.make_board)
+              and "else themes.proposal_name(seeded(themes.boards_of(data), args))" in inspect.getsource(idiograph_cli.make_board)
               and "return board_name(versions)" in inspect.getsource(themes_mod.proposal_name)
               and "made_from = source_of(data)" in inspect.getsource(idiograph_cli.make_board)
               and idiograph_cli.source_of(None) == "all statements" and idiograph_cli.source_of({"boards": [{"id": "v1", "name": "Board 1"},

@@ -243,7 +243,7 @@ def test_gets_ai(scratch):
     spec = scratch / "gets-ai-board.json"
     spec.write_text(json.dumps({"pets": [{"title": "Mornings at the stair", "members": ["ES1", "ES2"]}],
                                 "not_placed": {"ES3": "It fits no PET"}}), encoding="utf-8")
-    code, out, err = cli.run(["--root", str(croot), "--config", str(cfg_file), "board", "new", "Juno", "--from", str(spec),
+    code, out, err = cli.run(["--root", str(croot), "--config", str(cfg_file), "board", "new", "--show", "Juno", "--from", str(spec),
                               "--note", "One board", "--tool", "Claude Code"])
     stored = themes_mod.load(cbook)
     newest = stored["boards"][-1] if stored else {}

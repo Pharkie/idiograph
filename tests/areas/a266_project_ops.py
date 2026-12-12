@@ -138,7 +138,7 @@ def test_project_ops(scratch: Path):
             server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = kept
 
     try:
-        code, _, err = run("--root", str(page), "board", "new", "Tamsin", "--from", str(plan), "--note", "His first board",
+        code, _, err = run("--root", str(page), "board", "new", "--show", "Tamsin", "--from", str(plan), "--note", "His first board",
                            "--tool", "Claude Code")
         code, study, err2 = run_json("--root", str(page), "cases")
         board_id = next((b["id"] for r in study.get("cases", []) if r["case"] == "P1 - Tamsin" for b in r["boards"]), "")

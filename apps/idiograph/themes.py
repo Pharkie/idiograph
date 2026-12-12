@@ -5660,7 +5660,9 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
     names they had when the boards were versions, and so does the route that carries them.
 
     `new` adds an empty board, every card waiting in the sidebar, or with `start` of `canvas` every
-    card on the canvas as a pile in the middle (see `blank_version`), and makes it current. `duplicate`
+    card on the canvas as a pile in the middle (see `blank_version`), and makes it current, unless the
+    body has `keep_canvas` true, as an agent's call does without --show, which leaves the board that was
+    on the canvas there, as it does for `duplicate` and `propose`. `duplicate`
     copies a board, the current one unless `id` names another, under a new name, its sticky notes
     with it, with its own empty note and no history, and makes the copy current. `rename` and `note` change one board's
     name or note. `switch` makes another board current and changes nothing else. `delete` takes one
@@ -5697,12 +5699,17 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
     versions = boards_of(data)
     # a case with no file yet is given the board an open offers first, unless the board proposed is
     # to be its first
-    if not versions and not (op == PROPOSE and body.get("seed") is False):
+    # (an agent's board on a case with no board yet comes beside the empty first board an open offers, which stays
+    # on the canvas, since opening that participant must not show the agent's grouping, unless it asks)
+    if not versions and not (op == PROPOSE and body.get("seed") is False and body.get("keep_canvas") is not True):
         versions = [blank_version(read["cards"])]
     ids = [str(v.get("id")) for v in versions]
     current = str(data.get("current")) if str(data.get("current")) in ids else (ids[0] if ids else "")
     vid = str(body.get("id") or current)
     target = next((v for v in versions if str(v.get("id")) == vid), None)
+    # an agent's new board or copy leaves the board on the canvas where it was (`keep_canvas`, 12 December 2026),
+    # unless it asks for it with --show; the page never sends it, so its New board and Duplicate open the new board
+    kept = current if body.get("keep_canvas") is True and current in ids else ""
     # `choose` with no board named clears the mark, and so needs no board
     clearing = op == "choose" and body.get("id") in (None, "")
     if target is None and op not in ("new", PROPOSE, "complete", "reopen") and not clearing:
@@ -5734,14 +5741,14 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
         if made.get("made"):
             made["made"] = stamp_made(made["made"], made)
         versions.append(made)
-        current = made["id"]
+        current = kept or made["id"]
     elif op == "new":
         start = "canvas" if str(body.get("start") or "") == "canvas" else "empty"
         fresh = blank_version(read["cards"], when, start)
         fresh["id"] = _next_id(versions)
         fresh["name"] = board_name(versions, str(body.get("name") or ""))
         versions.append(fresh)
-        current = fresh["id"]
+        current = kept or fresh["id"]
     elif op == "duplicate":
         copy = json.loads(json.dumps(normalise(target)))
         # a copy is his, made by his press, whatever an agent did to the board it was copied from, and
@@ -5758,7 +5765,7 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
         copy.update(id=_next_id(versions), name=_free_name(versions, name or f"{copy['name']} copy"),
                     note=str(body.get("note") or "").strip(), created=when, updated=when)
         versions.insert(versions.index(target) + 1, copy)
-        current = copy["id"]
+        current = kept or copy["id"]
     elif op == "rename":
         name = " ".join(str(body.get("name") or "").split())
         if not name:

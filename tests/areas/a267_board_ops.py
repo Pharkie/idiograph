@@ -128,9 +128,9 @@ def test_board_ops(scratch: Path):
         return next(b for b in data["boards"] if b["name"] == name)
 
     try:
-        made = [run(start, "board", "new", who, "--from", str(plan), "--note", "His first board", "--tool", "Claude Code")
+        made = [run(start, "board", "new", "--show", who, "--from", str(plan), "--note", "His first board", "--tool", "Claude Code")
                 for who in ("Hazel", "Corin")]
-        made.append(run(start, "board", "fresh", "Hazel", "--note", "A second board", "--tool", "Claude Code"))
+        made.append(run(start, "board", "fresh", "--show", "Hazel", "--note", "A second board", "--tool", "Claude Code"))
         made.append(run(start, "board", "canvas", "Hazel", "Board 1", "--note", "Back to board 1", "--tool", "Claude Code"))
         # the GETs file, made by the page's first act, a revision kept by hand, with one sub-theme's card taken
         # off for Add every sub-theme
@@ -258,7 +258,7 @@ def test_board_ops(scratch: Path):
             twin()
             return a, done
 
-        a, _ = gets_step("fresh", ["gets", "fresh", "--name", "Second try"], {"op": "new", "name": "Second try"})
+        a, _ = gets_step("fresh", ["gets", "fresh", "--show", "--name", "Second try"], {"op": "new", "name": "Second try"})
         second = board_of(a, "Second try")["id"]
         a, _ = gets_step("rename", ["gets", "rename", "Second try", "By the sheds"],
                          {"op": "rename", "id": second, "name": "By the sheds"},
@@ -268,7 +268,7 @@ def test_board_ops(scratch: Path):
         a, _ = gets_step("note", ["gets", "note", "By the sheds", "Grouped by where they stand"],
                          {"op": "note", "id": second, "note": "Grouped by where they stand"},
                          lambda a, p: last(board_of(a, "By the sheds"))["name"] == "Before an agent's change")
-        a, done = gets_step("duplicate", ["gets", "duplicate", "By the sheds", "--name", "Sheds trial"],
+        a, done = gets_step("duplicate", ["gets", "duplicate", "--show", "By the sheds", "--name", "Sheds trial"],
                             {"op": "duplicate", "id": second, "name": "Sheds trial"},
                             lambda a, p: not board_of(a, "Sheds trial").get("note"), drop=("note",))
         trial = board_of(a, "Sheds trial")["id"]

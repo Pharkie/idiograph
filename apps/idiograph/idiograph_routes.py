@@ -6619,6 +6619,11 @@ def put_pairs(book: Path, rows: dict, described: str = "") -> None:
         wb.close()
 
 
+# whether the import going on is an agent's, and leaves each participant's canvas, and the GETs canvas, where it was
+# (agentshow, 12 December 2026): the command line sends `keep_canvas` and the import card never does
+QDPX_KEEP = contextvars.ContextVar("qdpx_keep", default=False)
+
+
 def qdpx_board(book: Path, made: list[dict], groups: list[dict], name: str, note: str, timepoint: int,
                aside: set | None = None, ids: dict | None = None) -> dict | None:
     """The PET draft (ruling 6): a board `name` on a participant's canvas at the timepoint, a PET a
@@ -6694,10 +6699,19 @@ def qdpx_board(book: Path, made: list[dict], groups: list[dict], name: str, note
                 ids[item["code"]] = g["id"]
         version.update(picks={}, quoted={})
         return themes_mod.version_op(book, themes_mod.PROPOSE, {"version": version, "note": note, "seed": False,
-                                                               "name": name}, case_label(book))
+                                                               "name": name, "keep_canvas": QDPX_KEEP.get()}, case_label(book))
 
 
 def qdpx_import(root: Path, path: Path, body: dict, make: bool = False, made: str = "") -> dict:
+    """See `qdpx_import_in`, which does it, with `QDPX_KEEP` set for the agent's import."""
+    token = QDPX_KEEP.set(isinstance(body, dict) and body.get("keep_canvas") is True)
+    try:
+        return qdpx_import_in(root, path, body, make, made)
+    finally:
+        QDPX_KEEP.reset(token)
+
+
+def qdpx_import_in(root: Path, path: Path, body: dict, make: bool = False, made: str = "") -> dict:
     """A REFI-QDA project read for the card and an agent's dry run, or brought in with `make`. The
     one function the card, the command line (`idiograph qdpx`) and the MCP tool (`import_qdpx`) share.
 
@@ -7111,7 +7125,7 @@ def qdpx_lpets(path: Path, pkg: dict, book: Path, cards: dict, back: list, ids: 
             ids[item["code"]] = g["id"]
         side = gets_mod.gets_path(book)
         back.append(("progress", side, side.read_bytes() if side.exists() else None))
-        return gets_mod.propose(book, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_lpets", **qdpx_note(path, pkg)))
+        return gets_mod.propose(book, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_lpets", **qdpx_note(path, pkg)), QDPX_KEEP.get())
 
 
 def qdpx_lgets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -> dict | None:
@@ -7184,7 +7198,7 @@ def qdpx_lgets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) 
                     g["note"] = item["note"]
         side = gets_mod.gets_path(root)
         back.append(("progress", side, side.read_bytes() if side.exists() else None))
-        return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_lgets", **qdpx_note(path, pkg)))
+        return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_lgets", **qdpx_note(path, pkg)), QDPX_KEEP.get())
 
 
 def qdpx_gets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -> dict | None:
@@ -7228,7 +7242,7 @@ def qdpx_gets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -
             g["note"] = item["note"]
     side = gets_mod.gets_path(root)
     back.append(("progress", side, side.read_bytes() if side.exists() else None))
-    return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_gets", **qdpx_note(path, pkg)))
+    return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_gets", **qdpx_note(path, pkg)), QDPX_KEEP.get())
 
 
 def qdpx_themes(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -> dict | None:
@@ -7315,7 +7329,7 @@ def qdpx_themes(root: Path, path: Path, pkg: dict, done: list[dict], back: list)
             g["note"] = item["note"]
     # each code's extracts in one place, as the Themes canvas keeps a code one card
     codes_mod.gather(laid, data)
-    return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_themes", **qdpx_note(path, pkg)))
+    return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_themes", **qdpx_note(path, pkg)), QDPX_KEEP.get())
 
 
 def qdpx_codes(pkg: dict, mapped: dict, asks: dict) -> dict[int, list[tuple[str, str]]]:

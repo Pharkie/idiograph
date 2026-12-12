@@ -238,7 +238,7 @@ def test_qdpx(scratch):
               and dry["groups"] == ["Taking it on", "Other people"], str(dry)[:600])
         code_, _, err = run("qdpx", "Imports/atlas.qdpx", "--sources", "1=Wren")
         check("244: an apply with no request is refused, nothing written", code_ == 1 and "--note" in err and files(root) == before, err)
-        code_, done, err = run("qdpx", "Imports/atlas.qdpx", "--sources", "1=Wren:3", "--pets", "--note",
+        code_, done, err = run("qdpx", "--show", "Imports/atlas.qdpx", "--sources", "1=Wren:3", "--pets", "--note",
                                "Bring in Wren from ATLAS.ti", "--tool", "Claude Code", "--json")
         book = root / "P3 - Wren" / "P3 Wren - EN & ES.xlsx"
         sheet = rows_of(book, "Interview") if book.is_file() else []

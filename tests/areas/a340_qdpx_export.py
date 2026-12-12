@@ -158,7 +158,7 @@ def test_qdpx_export(scratch):
         code, dry, err = run(back, "qdpx", "Imports/trip.qdpx", "--dry-run", "--json")
         names = {s["source"]: s["name"].split(" - ")[0] for s in dry.get("sources", [])}
         spec = ",".join(f"{n}={who}" for n, who in names.items())
-        code, made, err = run(back, "qdpx", "Imports/trip.qdpx", "--sources", spec, "--pets", "--note", "the round trip", "--json")
+        code, made, err = run(back, "qdpx", "Imports/trip.qdpx", "--sources", spec, "--show", "--pets", "--note", "the round trip", "--json")
         return done, dry, (made if not code else {"error": err})
 
     def book_of(root: Path, who: str) -> Path:
@@ -489,7 +489,7 @@ def trip_timepoints(scratch: Path, agents: dict) -> None:
             # each source named "P1 - Fern - Spring", the participant's label and the interview
             spec = ",".join("{}={}:{}:{}".format(n, name.split(" - ")[1], name[1], "T2" if name.endswith("Autumn") else "T1")
                             for n, name in names.items())
-            code3, made, err3 = cli_run(back, "qdpx", "Imports/trip.qdpx", "--sources", spec, "--pets", "--note",
+            code3, made, err3 = cli_run(back, "qdpx", "Imports/trip.qdpx", "--sources", spec, "--show", "--pets", "--note",
                                         "the round trip", "--json")
             return code, done, err, code2, dry, err2, code3, made, err3, names
 

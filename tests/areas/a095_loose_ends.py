@@ -400,11 +400,11 @@ out.refused = [old, shape, broken, store.has(RETURN_KEY), RETURN_FOR];
     saved = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         cmd = lambda *a: cli.run(["--root", str(croot), "--config", str(cfg_file), *a])
-        code_d, out_d, err_d = cmd("board", "new", "Ash", "--from", str(spec), "--dry-run", "--json")
+        code_d, out_d, err_d = cmd("board", "new", "--show", "Ash", "--from", str(spec), "--dry-run", "--json")
         dry = support.plain(json.loads(out_d)) if code_d == 0 else {}
         check("95: 4, the dry run on a case with no themes file names Board 1 and writes nothing",
               code_d == 0 and dry.get("name") == "Board 1" and not side.exists(), flat(out_d + err_d)[:200])
-        code_r, out_r, err_r = cmd("board", "new", "Ash", "--from", str(spec), "--note", "One board", "--tool", "Claude Code",
+        code_r, out_r, err_r = cmd("board", "new", "--show", "Ash", "--from", str(spec), "--note", "One board", "--tool", "Claude Code",
                                    "--json")
         made = support.plain(json.loads(out_r)) if code_r == 0 else {}
         stored = themes_mod.load(ash) or {}
@@ -415,8 +415,8 @@ out.refused = [old, shape, broken, store.has(RETURN_KEY), RETURN_FOR];
               and [b.get("name") for b in boards] == ["Board 1"] and stored.get("current") == "v1"
               and len(boards[0].get("groups") or []) == 1 and made["said"].startswith("Made Board 1 on ")
               and made["said"].endswith("nothing else changed."), flat(made.get("said") or err_r)[:200])
-        code_2, out_2, _ = cmd("board", "new", "Ash", "--from", str(spec), "--dry-run", "--json")
-        code_3, out_3, _ = cmd("board", "new", "Ash", "--from", str(spec), "--note", "Another", "--tool", "Claude Code", "--json")
+        code_2, out_2, _ = cmd("board", "new", "--show", "Ash", "--from", str(spec), "--dry-run", "--json")
+        code_3, out_3, _ = cmd("board", "new", "--show", "Ash", "--from", str(spec), "--note", "Another", "--tool", "Claude Code", "--json")
         check("95: 4, on a case with a file the next board is Board 2, the dry run and the real run agreeing again",
               code_2 == 0 and code_3 == 0 and support.plain(json.loads(out_2))["name"] == support.plain(json.loads(out_3))["name"] == "Board 2"
               and [b.get("name") for b in themes_mod.load(ash)["boards"]] == ["Board 1", "Board 2"])

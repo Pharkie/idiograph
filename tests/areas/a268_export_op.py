@@ -101,7 +101,7 @@ def test_export_op(scratch: Path):
     csv_rel = "P1 - Hollis/Working/P1 - Hollis - All Experiential Statements.csv"
     notes_rel = "P1 - Hollis/Working/P1 - Hollis - Interviewer notes.md"
     try:
-        code, _, err = run("--root", str(page), "board", "new", "Hollis", "--from", str(plan), "--note", "His first board",
+        code, _, err = run("--root", str(page), "board", "new", "--show", "Hollis", "--from", str(plan), "--note", "His first board",
                            "--tool", "Claude Code")
         check("268: his board is made on Hollis's canvas for the fixture", code == 0, err)
         shutil.copytree(page, agent)

@@ -1761,10 +1761,16 @@ idiograph board delete Rowan "Board 6" --note "Drop the trial" --tool "Claude Co
 `canvas` puts a board on the canvas and changes nothing on any board. `rename` keeps the board first
 in its History, as "Renamed from " with its old name and their request. `duplicate` copies a board
 under a new name, its own name and "copy" when you give none, with no History of its own and a note
-that names your tool and their request, puts the copy on the canvas and leaves the board copied as it
-was. `delete` takes a board out and refuses the last one. It has no History to undo it, so a copy of
+that names your tool and their request, and leaves the board copied as it was. `delete` takes a board out and refuses the last one. It has no History to undo it, so a copy of
 the board as it stood, with its History, goes first into the participant's `_Archive/` as JSON, and the
 answer names it. Rename, duplicate or delete one only when they ask.
+
+**A board you make never takes over their canvas.** `board new`, `board import`, `board duplicate`,
+`board fresh`, `gets fresh`, `gets duplicate`, `gets import` and `qdpx --pets` (and their MCP tools) leave the board the researcher has open on
+the canvas, and their Current board, where they were; add `--show` (MCP `show: true`) only when they ask
+to see the new one, since someone who groups blind must not have your grouping put in front of them
+first. On a participant with no board yet, the empty Board 1 an open offers is made first and stays on the canvas, and your board comes beside it as Board 2. The app's own New board and Duplicate, and its own QDPX import, still open the new board. `canvas` is the one op that puts a
+board there, and deleting the board that is on the canvas moves the canvas to the board before it.
 
 A change to a board, as operations:
 
@@ -1982,7 +1988,7 @@ each move took out, and a statement named that waits there already is said to, "
 placed, as it was already". They run after the other operations and
 before an order. `board fresh <case> --start empty|canvas`, `board_fresh` through MCP, makes a new board
 with no PETs, as New board in the board menu does, every statement waiting in the sidebar with `empty`,
-the default, or on the canvas as a pile with `canvas`, and puts it on the canvas. On a participant with no
+the default, or on the canvas as a pile with `canvas`. On a participant with no
 board yet it comes after the Board 1 an open offers, as Board 2, and the answer names it.
 
 A statement written after a board was made, with `turn write` or in the app, has no card in the board's
@@ -2567,7 +2573,7 @@ idiograph gets subs "Board 2" --dry-run
 ```
 
 Each does what its namesake on a PETs board does, through `/api/gets-ops` and `/api/gets-boards`:
-`fresh`, every card in the pile, put on the canvas, `duplicate`, its note naming your tool and their
+`fresh`, every card in the pile, not put on the canvas unless `--show`, `duplicate`, its note naming your tool and their
 request, `rename`, `note`, `canvas`, `current`, `delete`, a copy of the board as it stood going first
 into the `_Archive/` beside the GETs file, the last board refused, `history`, `revision` and `restore`.
 Rename, note and current keep the board first in its History as their PETs namesakes do. `complete`

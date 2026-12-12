@@ -136,8 +136,8 @@ def test_sidebar_not_bin(scratch):
           {s["key"] for s in shown.get("set_aside", [])} == set(v1["discarded"])
           and any(s.get("loose") for s in shown.get("unplaced", [])), ran.stderr[:300])
     out, ran = cli("board", "fresh", "Tamsin", "--start", "canvas", "--note", "A board to try", "--tool", "Claude Code", "--json")
-    now = themes.current_version(themes.load(book))
-    check("221: board fresh --start canvas makes a board with every statement on the canvas, put on the canvas",
+    now = next(b for b in themes.load(book)["boards"] if b["id"] == out.get("id"))
+    check("221: board fresh --start canvas makes a board with every statement on the canvas",
           out.get("start") == "canvas" and all(c.get("loose") for c in now["cards"].values()), (out, ran.stderr[:300]))
     tools = {t["name"]: t for t in mcp_server.TOOLS}
     check("221: MCP has board_fresh", "board_fresh" in tools, sorted(tools)[:5])

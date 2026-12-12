@@ -162,7 +162,7 @@ def test_tables_of_pets(scratch):
         # ── A. the dry run of a table of PETs lists every row's match and writes nothing
         table = str(inputs / "quill pets.xlsx")
         before = state()
-        code_, dry, err = run("board", "import", "Quill", "--timepoint", "T1", "--from", table, "--sheet", "T1 PETs",
+        code_, dry, err = run("board", "import", "--show", "Quill", "--timepoint", "T1", "--from", table, "--sheet", "T1 PETs",
                               "--name", "From Excel (Oct 2025)", "--unmatched", "add", "--dry-run")
         rows = {r["row"]: r for r in dry.get("rows", [])} if code_ == 0 else {}
         counts = dry.get("counts", {}) if code_ == 0 else {}
@@ -179,7 +179,7 @@ def test_tables_of_pets(scratch):
               and rows[6]["how"] == "added" and rows[6]["by"] == "quote" and rows[6]["time"] == "02:40"
               and rows[8]["how"] == "duplicate" and rows[8]["of"] == 4 and rows[2]["how"] == "exact",
               json.dumps({k: (v["how"], v["by"], v.get("of"), v["ratio"]) for k, v in rows.items()}))
-        code_t, text, _e = said("board", "import", "Quill", "--timepoint", "T1", "--from", table, "--sheet", "T1 PETs",
+        code_t, text, _e = said("board", "import", "--show", "Quill", "--timepoint", "T1", "--from", table, "--sheet", "T1 PETs",
                                 "--dry-run")
         check("366: the dry run's lines say each row, and without --unmatched add the row with nothing close is skipped",
               code_t == 0 and "1 skipped" in text and "Row 5: Counting out loud as a private scaffold is close to "
@@ -187,7 +187,7 @@ def test_tables_of_pets(scratch):
               and "word for word" in text and state() == before, text[:900])
 
         # ── B. applied: the passages written as edits with History, then the board as given
-        code_, done, err = run("board", "import", "Quill", "--timepoint", "T1", "--from", table, "--sheet", "T1 PETs",
+        code_, done, err = run("board", "import", "--show", "Quill", "--timepoint", "T1", "--from", table, "--sheet", "T1 PETs",
                                "--name", "From Excel (Oct 2025)", "--unmatched", "add",
                                "--note", "Bring in my October PETs", "--tool", "Claude Code")
         case = wb_mod.read_case(book) if code_ == 0 else {"sheets": []}
@@ -243,14 +243,14 @@ def test_tables_of_pets(scratch):
         check("366: an MCP dry run matches a CSV table at T2", not got.get("isError") and '"exact": 2' in json.dumps(got),
               json.dumps(got)[:400])
         for n, name in ((2, "t2 pets.csv"), (3, "t3 pets.csv")):
-            code_, _x, err = run("board", "import", "Quill", "--timepoint", f"T{n}", "--from", str(inputs / name),
+            code_, _x, err = run("board", "import", "--show", "Quill", "--timepoint", f"T{n}", "--from", str(inputs / name),
                                  "--note", f"My T{n} PETs", "--tool", "Claude Code")
             check(f"366: a CSV table of T{n}'s PETs made into a board", code_ == 0, err[:300])
 
         # ── D. LPETs from a table: the dry run, then the board with its notes and the member proposed
         lpets = str(inputs / "quill lpets.xlsx")
         before = state()
-        code_, ldry, err = run("gets", "import", "--lpets", "Quill", "--from", lpets, "--sheet", "LPETs", "--dry-run")
+        code_, ldry, err = run("gets", "import", "--show", "--lpets", "Quill", "--from", lpets, "--sheet", "LPETs", "--dry-run")
         got_l = {x["title"]: x for x in ldry.get("lpets", [])} if code_ == 0 else {}
         fear, kin = got_l.get("From fear to fluency", {}), got_l.get("The bells as kin", {})
         check("366: the LPETs dry run lists each LPET, one PET proposed by a quote at T1 with why, one LPET named "
@@ -261,9 +261,9 @@ def test_tables_of_pets(scratch):
               and not kin.get("members") and ldry.get("unmatched") == ["The bells as kin"]
               and fear.get("description") == "The body learning the rope until it needs no counting",
               err or json.dumps(ldry)[:600])
-        code_r, _r, err_r = run("gets", "import", "--from", lpets, "--dry-run")
+        code_r, _r, err_r = run("gets", "import", "--show", "--from", lpets, "--dry-run")
         check("366: gets import without --lpets is refused", code_r != 0 and "--lpets" in (err_r + str(_r)), err_r[:200])
-        code_, lmade, err = run("gets", "import", "--lpets", "Quill", "--from", lpets, "--sheet", "LPETs",
+        code_, lmade, err = run("gets", "import", "--show", "--lpets", "Quill", "--from", lpets, "--sheet", "LPETs",
                                 "--note", "Bring in my LPETs", "--tool", "Claude Code")
         code_s, lshow, err_s = run("gets", "show", "--lpets", "Quill", "From Excel")
         themes_l = {t["label"]: t for t in lshow.get("themes", [])} if code_s == 0 else {}
@@ -280,7 +280,7 @@ def test_tables_of_pets(scratch):
         # ── E. a table with no statements column is refused in one line, nothing written
         (inputs / "bad.csv").write_text("PET,Notes\nA theme,some words\n", encoding="utf-8")
         before = state()
-        code_b, _b, err_b = run("board", "import", "Quill", "--from", str(inputs / "bad.csv"), "--note", "x")
+        code_b, _b, err_b = run("board", "import", "--show", "Quill", "--from", str(inputs / "bad.csv"), "--note", "x")
         check("366: a table with no column of statements is refused, nothing written",
               code_b != 0 and "no column of experiential statements" in (err_b + str(_b)) and state() == before, err_b[:300])
         # ── F. the matcher alone: a statement worded further off is the passage's nearest, rewritten, and a row with
@@ -311,10 +311,10 @@ def test_tables_of_pets(scratch):
             'Passing it on,,Becoming the one who teaches others,"0:02\n0:30",which felt absurd and lovely\n'
             "Passing it on,,Rhythm settling into the body now,0:08 & 0:02,\n", encoding="utf-8")
         before = state()
-        code_, two, err = run("board", "import", "Quill", "--timepoint", "T2", "--from", str(inputs / "two times.csv"),
+        code_, two, err = run("board", "import", "--show", "Quill", "--timepoint", "T2", "--from", str(inputs / "two times.csv"),
                               "--dry-run")
         rows = {r["row"]: r for r in two.get("rows", [])} if code_ == 0 else {}
-        code_t, said_two, _e = said("board", "import", "Quill", "--timepoint", "T2", "--from",
+        code_t, said_two, _e = said("board", "import", "--show", "Quill", "--timepoint", "T2", "--from",
                                     str(inputs / "two times.csv"), "--dry-run")
         check("366: a row whose second time finds its statement is fuzzy by its Location, the dry run naming that time",
               code_ == 0 and state() == before and rows[2]["how"] == "fuzzy" and rows[2]["by"] == "location"

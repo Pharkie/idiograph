@@ -173,7 +173,7 @@ def test_copy_back_whole(scratch: Path):
 
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
-        code, _, err = run(config_file, "--root", str(root), "board", "new", "Orwin",
+        code, _, err = run(config_file, "--root", str(root), "board", "new", "--show", "Orwin",
                            "--from", str(plan("his", [("At the float", ["ES1"])])), "--note", "His board", "--tool", "Claude Code")
         check("334: his own board for the fixture", code == 0, err)
         sent = out_dir / "Night fishing.idiograph"
@@ -190,7 +190,7 @@ def test_copy_back_whole(scratch: Path):
                   ("R2 Second pass", [("All watching", ["ES1", "ES2", "ES3"]), ("Cold and dawn", ["ES4", "ES6"])])]
         made = []
         for i, (name, pets) in enumerate(boards, start=1):
-            made.append(run(curt_config, "--root", str(copy), "board", "new", "Orwin", "--from", str(plan(f"curt{i}", pets)),
+            made.append(run(curt_config, "--root", str(copy), "board", "new", "--show", "Orwin", "--from", str(plan(f"curt{i}", pets)),
                             "--note", "Curt's grouping", "--tool", "Claude Code"))
             made.append(run(curt_config, "--root", str(copy), "board", "rename", "Orwin", f"Board {i}", name,
                             "--note", "Curt's name", "--tool", "Claude Code"))

@@ -46,10 +46,10 @@ def test_board_cap(scratch):
         source = scratch / "a218-plan.json"
         source.write_text(json.dumps(plan), encoding="utf-8")
         before = book.read_bytes()
-        code, dry, err = run("board", "new", "Rowan", "--from", str(source), "--dry-run")
+        code, dry, err = run("board", "new", "--show", "Rowan", "--from", str(source), "--dry-run")
         check("218: a dry run of a board of four PETs, with the AI's limit at three, says four and names no cap",
               code == 0 and "4 PETs" in dry and "cap" not in dry.lower() and "past" not in dry, f"{code} {err[:200]} {dry[:300]}")
-        code, made, err = run("board", "new", "Rowan", "--from", str(source), "--note", "Make a board of my four PETs",
+        code, made, err = run("board", "new", "--show", "Rowan", "--from", str(source), "--note", "Make a board of my four PETs",
                               "--tool", "Claude Code")
         stored = json.loads(themes_mod.themes_path(book).read_text(encoding="utf-8"))
         board = stored["boards"][-1]

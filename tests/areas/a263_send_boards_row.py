@@ -120,14 +120,14 @@ def test_send_boards_row(scratch: Path):
         code, _, err = cli.run(["--config", str(config_file), "--root", str(root), "board", *args, "--tool", "Claude Code"])
         return code == 0, err
 
-    made = [board("new", who, "--from", str(plan), "--note", "A first board") for who in ("Hollis", "Petra")]
+    made = [board("new", "--show", who, "--from", str(plan), "--note", "A first board") for who in ("Hollis", "Petra")]
     check("263: a board each for the fixture, through the API", all(ok for ok, _ in made), " ".join(e for _, e in made))
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = config_file, None, {"recent": []}
         routes.add_project(root)
         single = routes.send_list(root)
-        made = [board("new", "Hollis", "--from", str(plan), "--note", "Another board") for _ in range(2)]
+        made = [board("new", "--show", "Hollis", "--from", str(plan), "--note", "Another board") for _ in range(2)]
         made.append(board("current", "Hollis", "Board 2", "--note", "Go with Board 2"))
         check("263: Hollis has three boards, Board 2 the Current board", all(ok for ok, _ in made), " ".join(e for _, e in made))
         (root / "idiograph-gets.json").write_text(json.dumps({

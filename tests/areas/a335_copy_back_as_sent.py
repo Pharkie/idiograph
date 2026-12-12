@@ -128,10 +128,10 @@ def test_copy_back_as_sent(scratch: Path):
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_PATH, server_mod.STATE_MEMORY)
     try:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE = config_file, None
-        made = [run(config_file, "--root", root, "board", "new", "Hollis", "--from",
+        made = [run(config_file, "--root", root, "board", "new", "--show", "Hollis", "--from",
                     plan("his1", [("At the float", ["ES1", "ES2"]), ("Waking", ["ES3", "ES4", "ES5"])]),
                     "--note", "His board", "--tool", "Claude Code"),
-                run(config_file, "--root", root, "board", "new", "Hollis", "--from",
+                run(config_file, "--root", root, "board", "new", "--show", "Hollis", "--from",
                     plan("his2", [("Watching", ["ES1", "ES2", "ES3"]), ("Leaving", ["ES4", "ES5"])]),
                     "--note", "His second", "--tool", "Claude Code")]
         sent = out_dir / "Kite mending.idiograph"
@@ -151,7 +151,7 @@ def test_copy_back_as_sent(scratch: Path):
         made.append(run(curt_config, "--root", copy, "board", "apply", "Hollis", "Board 2", "--ops",
                         ops("move1", [{"op": "move", "items": ["ES5"], "to": group_id(c_book, "Board 2", "Watching")}]),
                         "--note", "One card moved", "--tool", "Claude Code"))
-        made.append(run(curt_config, "--root", copy, "board", "new", "Hollis", "--from",
+        made.append(run(curt_config, "--root", copy, "board", "new", "--show", "Hollis", "--from",
                         plan("curt", [("Cold", ["ES5"]), ("The rest", ["ES1", "ES2", "ES3", "ES4"])]),
                         "--note", "Curt's grouping", "--tool", "Claude Code"))
         made.append(run(curt_config, "--root", copy, "board", "rename", "Hollis", "Board 3", "R2 Grouping",
@@ -342,7 +342,7 @@ def tp_check(scratch: Path, base: Path, routes, server_mod, themes, wb_mod, cli)
                   encoding="utf-8")
     ran = []
     for n in ("1", "2"):
-        ran.append(cli.run(["--config", str(cfg), "--root", str(garden), "board", "new", "Wren", "--timepoint", n,
+        ran.append(cli.run(["--config", str(cfg), "--root", str(garden), "board", "new", "--show", "Wren", "--timepoint", n,
                             "--from", str(p), "--note", "His", "--tool", "Claude Code"]))
     sent, back, into = base / "Kite year.idiograph", base / "Kite year back.idiograph", base / "tp-into"
     into.mkdir()
@@ -350,7 +350,7 @@ def tp_check(scratch: Path, base: Path, routes, server_mod, themes, wb_mod, cli)
     ran.append(cli.run(["--config", str(curt), "project", "open-copy", str(sent), "--into", str(into)]))
     copy = into / "Kite year"
     for n in ("1", "2"):
-        ran.append(cli.run(["--config", str(curt), "--root", str(copy), "board", "new", "Wren", "--timepoint", n,
+        ran.append(cli.run(["--config", str(curt), "--root", str(copy), "board", "new", "--show", "Wren", "--timepoint", n,
                             "--from", str(p2), "--note", "Curt's", "--tool", "Claude Code"]))
     ran.append(cli.run(["--config", str(curt), "--root", str(copy), "project", "send", "--to", str(back)]))
     check("335: a project of two timepoints, his board at each, Curt's Board 2 at each, sent back",

@@ -150,7 +150,7 @@ def test_quote_span(scratch):
             return str(path)
 
         # ── C. the range in the table, its PDF, the Word document and the GETs
-        code, _, err = run("board", "new", "Wren", "--from", spec("board", {"pets": [{"title": "A crowded spring",
+        code, _, err = run("board", "new", "--show", "Wren", "--from", spec("board", {"pets": [{"title": "A crowded spring",
                                                                                        "members": [key]}]}),
                            "--note", "a301")
         page = themes_print.page(book, "Wren")

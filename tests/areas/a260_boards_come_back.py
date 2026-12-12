@@ -138,7 +138,7 @@ def test_boards_come_back(scratch: Path):
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
         for who in ("Ysolde", "Corran"):
-            code, _, err = run("--root", str(root), "board", "new", who, "--from", str(plan), "--note", "His first board",
+            code, _, err = run("--root", str(root), "board", "new", "--show", who, "--from", str(plan), "--note", "His first board",
                                "--tool", "Claude Code")
             check(f"260: his own board is made on {who}'s canvas for the fixture", code == 0, err)
 
@@ -183,7 +183,7 @@ def test_boards_come_back(scratch: Path):
         curt_plan = base / "curt.json"
         curt_plan.write_text(json.dumps({"pets": [{"title": "The kite as the body's elsewhere", "members": ["ES2", "ES3"]},
                                                   {"title": "Cold as contact", "members": ["ES1"]}]}), encoding="utf-8")
-        code, _, err = run("--root", str(copy), "board", "new", "Ysolde", "--from", str(curt_plan), "--note", "Curt's grouping",
+        code, _, err = run("--root", str(copy), "board", "new", "--show", "Ysolde", "--from", str(curt_plan), "--note", "Curt's grouping",
                            "--tool", "Claude Code")
         check("260: Curt's board is made in his copy", code == 0, err)
         code, said, err = run("--root", str(copy), "project", "send", "--to", str(out_dir / "Back from Curt.idiograph"))

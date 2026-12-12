@@ -117,7 +117,7 @@ def sent_workbook_named(scratch: Path):
         plan.write_text(json.dumps({"pets": [{"title": "Soil carried up", "members": ["ES1"]}],
                                     "not_placed": {"ES2": ""}}), encoding="utf-8")
         for who in ("Wren", "Ashby"):
-            code, _, err = run_json("--root", str(root), "board", "new", who, "--from", str(plan), "--note",
+            code, _, err = run_json("--root", str(root), "board", "new", "--show", who, "--from", str(plan), "--note",
                                     "A first board", "--tool", "Claude Code")
             check(f"271: a board is made on {who}'s canvas for the fixture", code == 0, err)
         (root / "idiograph-gets.json").write_text(json.dumps({"schema": 1, "boards": [], "cases": {

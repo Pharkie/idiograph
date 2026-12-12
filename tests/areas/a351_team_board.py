@@ -186,7 +186,7 @@ def test_team_board(scratch: Path):
         his = []
         for i, pets in enumerate(([("The hive felt, not opened", ["ES1", "ES2"]), ("Waiting for spring", ["ES3", "ES5"])],
                                   [("All of it", ["ES1", "ES2", "ES3", "ES4", "ES5"])]), start=1):
-            his.append(run(curt, "board", "new", "Hollis", "--from", str(plan(f"curt{i}", pets)), "--note",
+            his.append(run(curt, "board", "new", "--show", "Hollis", "--from", str(plan(f"curt{i}", pets)), "--note",
                            "Curt's grouping", "--tool", "Claude Code"))
         at(curt)
         own_at = team_board.own_file(curt_book)
@@ -234,7 +234,7 @@ def test_team_board(scratch: Path):
         other_board = dict(other_board, name="One broad PET")
 
         # the owner's boards stay the owner's: an edit to one of Adam's in Curt's copy is the one writer's refusal
-        own_adam = run(adam, "board", "new", "Hollis", "--from", str(plan("adam0", [("Cold months", ["ES1", "ES4"])])),
+        own_adam = run(adam, "board", "new", "--show", "Hollis", "--from", str(plan("adam0", [("Cold months", ["ES1", "ES4"])])),
                        "--note", "Adam's first", "--tool", "Claude Code")
         own_bytes = own_at.read_bytes()
         at(adam)
@@ -294,7 +294,7 @@ def test_team_board(scratch: Path):
               and "board" in kinds and not {"version", "gets_version"} & set(kinds), theirs_sent + json.dumps(kinds))
 
         # 4. Adam's PETs screen takes it in: it waits, nothing written to Hollis, until Add as next board
-        own = run(adam, "board", "new", "Hollis", "--from", str(plan("adam", [("Weather and waiting", ["ES1", "ES3"])])),
+        own = run(adam, "board", "new", "--show", "Hollis", "--from", str(plan("adam", [("Weather and waiting", ["ES1", "ES3"])])),
                   "--note", "Adam's own", "--tool", "Claude Code")
         at(adam)
         current_before = (themes.load(adam_book) or {}).get("current")

@@ -199,8 +199,8 @@ def test_agent_cli(scratch):
         stored = support.board_file(themes_mod.themes_path(rowan))
         made = stored["boards"][-1]
         parents = themes_mod.parents_of(made["groups"])
-        check("79: it lands as the next board, Board 2, through propose (184), made current, every other board as it was",
-              code == 0 and made["name"] == "Board 2" and stored["current"] == made["id"] and stored["chosen"] == "v1"
+        check("79: it lands as the next board, Board 2, through propose (184), not on the canvas, every other board as it was",
+              code == 0 and made["name"] == "Board 2" and stored["current"] == board1["id"] and stored["chosen"] == "v1"
               and stored["boards"][0] == board1
               and text.startswith("Made Board 2 on Rowan, from Board 1: 3 PETs, 14 statements placed, 32 left in Unplaced, 1 of them with a reason."))
         check("79: made says an agent made it, with the tool, his request and the time, and the note says nothing of it",
@@ -309,8 +309,8 @@ def test_agent_cli(scratch):
         k = [c["key"] for c in themes_mod.read_cards(juno)["cards"]]
         one = {"pets": [{"title": "Ex", "members": k[0:3]}, {"title": "Why", "members": k[3:5]}]}
         two = {"pets": [{"title": "Pe", "members": k[0:2]}, {"title": "Queue", "members": k[2:5]}]}
-        run("board", "new", "Juno", "--from", spec("one", one), "--note", "first")
-        run("board", "new", "Juno", "--from", spec("two", two), "--note", "second")
+        run("board", "new", "--show", "Juno", "--from", spec("one", one), "--note", "first")
+        run("board", "new", "--show", "Juno", "--from", spec("two", two), "--note", "second")
         code, text, _ = run("board", "compare", "Juno", "Board 1", "Board 2")
         _, data = answer("board", "compare", "Juno", "Board 1", "Board 2")
         went = {(w["from_name"], w["to_name"]): {p["title"]: [(x["title"], x["count"]) for x in p["went"]] for p in w["pets"]}

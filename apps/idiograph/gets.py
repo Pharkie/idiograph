@@ -1770,6 +1770,8 @@ def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool
     vid = str(body.get("id") or current)
     target = next((b for b in boards if str(b.get("id")) == vid), None)
     clearing = op == "choose" and body.get("id") in (None, "")
+    # an agent's new board or copy leaves the board on the canvas where it was, unless it asks (see `themes.version_op`)
+    kept = current if body.get("keep_canvas") is True and current in ids else ""
     if target is None and op not in ("new", "complete", "reopen") and not clearing:
         raise WorkbookError(i18n.t("server.board_gone_gets_changed"))
     if op == "complete":
@@ -1786,7 +1788,7 @@ def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool
         name = " ".join(str(body.get("name") or "").split())
         fresh = blank_board(data, _next_board(boards), themes.board_name(boards, name), when)
         boards.append(fresh)
-        current = fresh["id"]
+        current = kept or fresh["id"]
     elif op == "duplicate":
         copy = json.loads(json.dumps(normal(target, data, hide=False)))
         for key in themes.FROM_BEFORE:
@@ -1797,7 +1799,7 @@ def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool
         copy.update(id=_next_board(boards), name=themes._free_name(boards, name or f"{copy['name']} copy"),
                     note="", created=when, updated=when)
         boards.insert(boards.index(target) + 1, copy)
-        current = copy["id"]
+        current = kept or copy["id"]
     elif op == "rename":
         name = " ".join(str(body.get("name") or "").split())
         if not name:
@@ -4835,7 +4837,7 @@ def table(data: dict, board: dict, inside: list[str]) -> list[dict]:
 # never go into it.
 
 
-def propose(root: Path, books: list[dict], version: dict, note: str) -> dict:
+def propose(root: Path, books: list[dict], version: dict, note: str, keep_canvas: bool = False) -> dict:
     """A board laid out whole added to the GETs file, as `new` adds one: laid out by the server, under
     the next `Board N` name, with its note, no participant notes or sticky notes, and made current.
     Every other board stays as it was."""
@@ -4852,7 +4854,9 @@ def propose(root: Path, books: list[dict], version: dict, note: str) -> dict:
     kept.pop("notes", None)
     boards.append(kept)
     data["boards"] = boards
-    data["current"] = bid
+    # an agent's import leaves the board on the canvas where it was, unless it asked (see `themes.version_op`)
+    if not (keep_canvas and str(data.get("current")) in [str(b.get("id")) for b in boards[:-1]]):
+        data["current"] = bid
     write(root, _file(data, when))
     return dict(answer(data, cases, data, board=bid), op="propose")
 

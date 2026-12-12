@@ -66,7 +66,7 @@ def test_copy_back_card(scratch: Path):
                                          {"title": "Up with the kite", "members": ["ES2", "ES3"]}]}), encoding="utf-8")
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
     try:
-        code, _, err = run(config_file, "--root", str(root), "board", "new", "Ysolde", "--from", str(plan),
+        code, _, err = run(config_file, "--root", str(root), "board", "new", "--show", "Ysolde", "--from", str(plan),
                            "--note", "His first board", "--tool", "Claude Code")
         check("272: his own board is made on Ysolde's canvas for the fixture", code == 0, err)
         sent = out_dir / "Kite flying.idiograph"
@@ -79,7 +79,7 @@ def test_copy_back_card(scratch: Path):
         curt_plan = base / "curt.json"
         curt_plan.write_text(json.dumps({"pets": [{"title": "The kite as the body's elsewhere", "members": ["ES2", "ES3"]},
                                                   {"title": "Cold as contact", "members": ["ES1"]}]}), encoding="utf-8")
-        code2, _, err2 = run(curt_config, "--root", str(copy), "board", "new", "Ysolde", "--from", str(curt_plan),
+        code2, _, err2 = run(curt_config, "--root", str(copy), "board", "new", "--show", "Ysolde", "--from", str(curt_plan),
                              "--note", "Curt's grouping", "--tool", "Claude Code")
         curt_note = "Grouped by how the cold and the climb feel.\nThe ending kept apart on purpose."
         code4, _, err4 = run(curt_config, "--root", str(copy), "board", "note", "Ysolde", "Board 1", curt_note,

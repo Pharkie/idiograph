@@ -110,7 +110,7 @@ def test_send_chosen(scratch: Path):
     plan.write_text(json.dumps({"pets": [{"title": "Dark water", "members": ["ES1"]}],
                                 "not_placed": {"ES2": ""}}), encoding="utf-8")
     for who in ("Tamsin", "Orrin"):
-        code, _, err = run("--root", str(root), "board", "new", who, "--from", str(plan), "--note", "A first board",
+        code, _, err = run("--root", str(root), "board", "new", "--show", who, "--from", str(plan), "--note", "A first board",
                            "--tool", "Claude Code")
         check(f"258: a board is made on {who}'s canvas for the fixture", code == 0, err)
     a_case, b_case = root / a_folder, root / "P2 - Orrin"
@@ -437,7 +437,7 @@ def test_send_chosen(scratch: Path):
         # 12. the current board alone (Adam, 23 October: "just include the current board, whichever number that
         # is"): Tamsin with three boards, Board 2 marked the Current board, Board 3 on the canvas
         for _ in range(2):
-            code, _, err = run("--root", str(root), "board", "new", "Tamsin", "--from", str(plan), "--note", "Another board",
+            code, _, err = run("--root", str(root), "board", "new", "--show", "Tamsin", "--from", str(plan), "--note", "Another board",
                                "--tool", "Claude Code")
             check("258: another board is made on Tamsin's canvas for the current-board fixture", code == 0, err)
         code, _, err = run("--root", str(root), "board", "current", "Tamsin", "Board 2", "--note", "Go with Board 2",

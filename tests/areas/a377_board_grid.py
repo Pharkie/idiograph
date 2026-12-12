@@ -257,7 +257,7 @@ def test_board_grid(scratch: Path):
     built = {}
     for how in ("one change", "a change a PET"):
         root = project(how.replace(" ", "-"))
-        made = run(root, "board", "fresh", "Tamsin", "--start", "empty", "--note", "A board to build", "--tool", "Claude Code")
+        made = run(root, "board", "fresh", "--show", "Tamsin", "--start", "empty", "--note", "A board to build", "--tool", "Claude Code")
         chunks = [ops] if how == "one change" else [[o for o in ops if o["ref"].startswith(f"p{p}")] for p in range(1, 6)]
         done = [apply(root, chunk, f"Build part {i + 1}") for i, chunk in enumerate(chunks)]
         board = board_of(root)
@@ -274,10 +274,10 @@ def test_board_grid(scratch: Path):
     for how in ("no board yet", "a board waiting"):
         root = project("new-" + how.replace(" ", "-"))
         if how == "a board waiting":
-            run(root, "board", "fresh", "Tamsin", "--start", "empty", "--note", "Start", "--tool", "Claude Code")
+            run(root, "board", "fresh", "--show", "Tamsin", "--start", "empty", "--note", "Start", "--tool", "Claude Code")
         plan = root.parent / "plan.json"
         plan.write_text(json.dumps({"pets": pets, "not_placed": {}}), encoding="utf-8")
-        made = run(root, "board", "new", "Tamsin", "--from", str(plan), "--note", "Her first board", "--tool", "Claude Code")
+        made = run(root, "board", "new", "--show", "Tamsin", "--from", str(plan), "--note", "Her first board", "--tool", "Claude Code")
         board = board_of(root)
         s, o = shape(board), orders(board, sids_of(root))
         check(f"377: board new with {how} comes out between 3:4 and 2:1 wide, in the order given",
@@ -354,7 +354,7 @@ def test_board_grid(scratch: Path):
                 "labels": {g: [b[2], b[3]] for g, b in d["labels"].items()}}
 
     droot = project("described")
-    run(droot, "board", "fresh", "Tamsin", "--start", "empty", "--note", "A board to build", "--tool", "Claude Code")
+    run(droot, "board", "fresh", "--show", "Tamsin", "--start", "empty", "--note", "A board to build", "--tool", "Claude Code")
     dops, _, _ = plan_ops(described=True)
     apply(droot, dops, "Build it described")
     dboard = themes.normalise(board_of(droot))

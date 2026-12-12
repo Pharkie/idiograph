@@ -126,7 +126,7 @@ def test_gets_first(scratch: Path):
         check("395: gets show answers the board the screen opens on, every card in the pile, version none, nothing written",
               code == 0 and shown.get("saved") is False and shown.get("version") == "none" and not shown.get("themes")
               and len(shown.get("unplaced") or []) > 10 and tree(ipa) == was, shown)
-        code, dry = answer(ipa, "gets", "fresh", "--name", "By the walks", "--dry-run")
+        code, dry = answer(ipa, "gets", "fresh", "--show", "--name", "By the walks", "--dry-run")
         check("395: gets fresh's dry run says the file would be made and writes nothing",
               code == 0 and dry.get("dry_run") is True and dry.get("made_file") == gets_mod.FILE
               and gets_mod.FILE in dry.get("said", "") and tree(ipa) == was, dry)
@@ -136,7 +136,7 @@ def test_gets_first(scratch: Path):
              "members": ["Mabel/g1", "Rowan/g1"]}]}
         dries = [answer(ipa, "gets", "apply", "b1", "--ops", spec("ipa-ops", ops), "--dry-run")[0],
                  answer(ipa, "gets", "complete", "--dry-run")[0],
-                 answer(ipa, "board", "fresh", "Rowan", "--name", "Trial", "--dry-run")[0]]
+                 answer(ipa, "board", "fresh", "--show", "Rowan", "--name", "Trial", "--dry-run")[0]]
         after = whole(ipa)
         # apply and board fresh run their dry runs through (board fresh under a participant's lock), complete refuses
         # under the project's lock, so each kind of lock is met with no file there (getsfix)
@@ -145,7 +145,7 @@ def test_gets_first(scratch: Path):
               dries[0] == 0 and dries[1] != 0 and dries[2] == 0
               and after == bare and not list(ipa.rglob(".idiograph.lock")),
               (dries, sorted(set(after) ^ set(bare)), [k for k in bare if after.get(k) != bare[k]]))
-        code, made = answer(ipa, "gets", "fresh", "--name", "By the walks", "--note", "A board by the walks",
+        code, made = answer(ipa, "gets", "fresh", "--show", "--name", "By the walks", "--note", "A board by the walks",
                             "--tool", "Claude Code")
         held = json.loads(gfile.read_text(encoding="utf-8")) if gfile.exists() else {}
         check("395: gets fresh makes the GETs file with the one board it names, every card in the pile, on the canvas, "
@@ -222,7 +222,7 @@ def test_gets_first(scratch: Path):
               and len(held.get("cases") or {}) == 3 and not (lipa / gets_mod.FILE).exists(), done)
         code_u, text_u, err_u = run(lipa, "agents", "undo-run", "r1")
         check("395: the run's Undo takes the LGETs file away again", code_u == 0 and not lfile.exists(), (text_u, err_u))
-        code, fresh = answer(lipa, "gets", "fresh", "--name", "Second look", "--note", "Another board", "--tool", "Claude Code")
+        code, fresh = answer(lipa, "gets", "fresh", "--show", "--name", "Second look", "--note", "Another board", "--tool", "Claude Code")
         held = json.loads(lfile.read_text(encoding="utf-8")) if lfile.exists() else {}
         check("395: gets fresh on no LGETs file makes it with the one board it names",
               code == 0 and fresh.get("made_file") == gets_mod.LGETS_FILE

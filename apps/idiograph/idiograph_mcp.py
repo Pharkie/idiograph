@@ -70,6 +70,9 @@ PET = dict(LABEL, properties=dict(LABEL["properties"], subs={
 
 BOARD = dict(mcp.TEXT, description="The board by its id, v4, or its name, Board 2.")
 GETS_BOARD = dict(mcp.TEXT, description="The GETs board by its id or its name.")
+SHOW = {"type": "boolean", "description": "Put the new board on the researcher's canvas. Leave it out, and the board they "
+                                          "have open stays there, so a researcher who groups blind is not shown yours "
+                                          "first. Set it only when they ask to see the board."}
 REVISION = dict(mcp.TEXT, description="One revision of the board, by its id, r3, as its History lists it.")
 HASH = dict(mcp.TEXT, description="The revision's hash as the answer that made it gave it, or the change record's "
                                   "undo_with: refused when that id is another revision now.")
@@ -119,7 +122,7 @@ TOOLS = [
          {"case": mcp.CASE, "boards": dict(mcp.IDS, description="The boards by id or name, two or more.")}, ["case"]),
     mcp.tool("board_new", "Make a board", ("board", "new"),
          "Make a new PETs board on a participant from a plain structure, added as the next board, Board N. The "
-         "researcher's own boards are left as they were. It keeps the layout of the board on the canvas for every label and statement "
+         "researcher's own boards are left as they were, and the board they have open stays on the canvas unless show is true. It keeps the layout of the board on the canvas for every label and statement "
          "it keeps, in the order given. Every id must be a statement of the participant, each statement once, each pick "
          "a quote of a passage with a statement under its label, and every label needs a title. A statement that fits no PET goes under not_placed with its reason, and a new board sets nothing aside.",
          {"case": mcp.CASE, "pets": {"type": "array", "items": PET, "description": "The PETs, in order."},
@@ -132,7 +135,8 @@ TOOLS = [
           "note": {"type": "string", "description": "A note on the whole board, for the researcher to read."},
           "layout": {"type": "string", "description": "The board whose layout the new one keeps for every label and "
                                                      "statement it keeps, the board on the canvas when left out, or "
-                                                     "fresh to lay it out afresh."}},
+                                                     "fresh to lay it out afresh."},
+          "show": SHOW},
          ["case", "pets"], writes="adds"),
     mcp.tool("board_import", "Make a board from a table of PETs", ("board", "import"),
          "Make a new PETs board on a participant from the researcher's own table of PETs, a CSV or an Excel sheet with PET, "
@@ -141,7 +145,8 @@ TOOLS = [
          "more to a statement of the passage at its Location, then of the passage its quote is in. Where the table's "
          "wording differs it replaces the nearest statement on that passage, written as an edit with History. A row "
          "with nothing close on its passage is added there as a new statement with its quote when unmatched is add, "
-         "or skipped. A statement two rows name is placed once and named. The board takes the name given, From Excel "
+         "or skipped. A statement two rows name is placed once and named. The board is not put on the canvas unless "
+         "show is true. The board takes the name given, From Excel "
          "when left out, laid out afresh, every other statement waiting in Unplaced and every other board as it "
          "was. Run dry_run first: it lists every row's match, exact, fuzzy with its ratio, rewritten, added, skipped "
          "or duplicate, and writes nothing. Show the researcher the list and apply only on their word.",
@@ -152,7 +157,8 @@ TOOLS = [
           "name": {"type": "string", "description": "The board's name, From Excel when left out."},
           "unmatched": {"type": "string", "enum": ["add", "skip"],
                         "description": "A row with nothing close on its passage: add makes it a new statement there "
-                                       "with its quote, skip, the default, leaves it out."}},
+                                       "with its quote, skip, the default, leaves it out."},
+          "show": SHOW},
          ["case", "file"], writes="adds"),
     mcp.tool("board_apply", "Change a board", ("board", "apply"),
          "Change a PETs board with the board's operations. They run in order, and one that cannot "
@@ -185,20 +191,24 @@ TOOLS = [
           "name": dict(mcp.TEXT, description="The board's new name.")},
          ["case", "board", "name"], writes="changes"),
     mcp.tool("board_duplicate", "Duplicate a board", ("board", "duplicate"),
-         "Copy a PETs board under a new name, as Duplicate in the board menu does, and put the copy on the canvas. "
-         "The copy's note says who made it for which request, and the board copied is left as it was.",
+         "Copy a PETs board under a new name, as Duplicate in the board menu does. The copy is not put on the "
+         "canvas: the board the researcher has open stays there, so they can work on it before they see yours, unless "
+         "show is true. The copy's note says who made it for which request, and the board copied is left as it was.",
          {"case": mcp.CASE, "board": dict(mcp.TEXT, description="The board by its id, v4, or its name, Board 2."),
-          "name": {"type": "string", "description": "The copy's name, the board's name and copy when left out."}},
+          "name": {"type": "string", "description": "The copy's name, the board's name and copy when left out."},
+          "show": SHOW},
          ["case", "board"], writes="adds"),
     mcp.tool("board_fresh", "A new empty board", ("board", "fresh"),
-         "Make a new PETs board with no PETs, as New board in the board menu does, and put it on the canvas. The "
+         "Make a new PETs board with no PETs, as New board in the board menu does. It is not put on the canvas "
+         "unless show is true: the board the researcher has open stays there. The "
          "researcher's other boards are left as they were. start empty, the default, leaves every statement waiting in the sidebar's "
          "Unplaced, and start canvas puts every statement on the canvas as a pile in the middle, in no PET yet. "
          "Make one only when the researcher asks.",
          {"case": mcp.CASE, "start": {"type": "string", "enum": ["empty", "canvas"],
                                   "description": "empty: every statement waiting in the sidebar. canvas: every "
                                                  "statement on the canvas as a pile."},
-          "name": {"type": "string", "description": "The board's name, the next Board N when left out."}},
+          "name": {"type": "string", "description": "The board's name, the next Board N when left out."},
+          "show": SHOW},
          ["case"], writes="adds"),
     mcp.tool("board_delete", "Delete a board", ("board", "delete"),
          "Delete a PETs board, as Delete in the board menu does. The last board is refused. A copy of it as it stood, "
@@ -327,12 +337,14 @@ TOOLS = [
          "From Excel when left out, its text at each timepoint in its note as a paragraph headed by the timepoint. "
          "The PETs it draws on are proposed as its members by matching each cell's quotes and words to that "
          "timepoint's PETs' statements, for the researcher to confirm on the canvas, and every other card waits in Unplaced. "
+         "The board is not put on the canvas unless show is true. "
          "Run dry_run first: it lists each LPET with the PETs proposed and why, and those with none, and writes "
          "nothing. Show the researcher the list and apply only on their word.",
          {"file": dict(mcp.TEXT, description="The table, by its path from the project's folder or in full."),
           "sheet": {"type": "string", "description": "For an Excel file, the sheet by its name, LPETs. Leave it out "
                                                      "for the first sheet with anything in it."},
-          "name": {"type": "string", "description": "The LPETs board's name, From Excel when left out."}},
+          "name": {"type": "string", "description": "The LPETs board's name, From Excel when left out."},
+          "show": SHOW},
          ["lpets", "file"], writes="adds"),
     mcp.tool("gets_colour", "Set a participant's colour", ("gets", "colour"),
          "A participant's colour on the GETs board, from the 25 the picker holds, by its name: Blue, Olive, Plum, "
@@ -609,6 +621,8 @@ TOOLS = [
                                                      "participant's canvas, a PET a code group, and from Idiograph's own "
                                                      "package in a project of timepoints each participant's LPETs and "
                                                      "the LGETs as boards too. Only on the researcher's word."},
+          "show": dict(SHOW, description="With pets, put a board it makes on the researcher's canvas. Left out, the "
+                                         "board each participant has open stays there."),
           "demographics": {"type": "boolean", "description": "The package's variables as the participants' "
                                                              "demographics, each variable a category, a value on a case "
                                                              "or on a participant's source theirs. True when left out, "
@@ -1596,15 +1610,19 @@ TOOLS = [
          {"case": mcp.CASE, "reopen": {"type": "boolean", "description": "Reopen PETs in place of marking them complete."}},
          ["case"], writes="marks"),
     mcp.tool("gets_fresh", "A new GETs board", ("gets", "fresh"),
-         "Make a new GETs board, every card in the pile, as New board in the GETs board menu does, and put it on "
-         "the canvas. The researcher's other boards are left as they were. Make one only when they ask.",
-         {"name": {"type": "string", "description": "The board's name, the next Board N when left out."}},
+         "Make a new GETs board, every card in the pile, as New board in the GETs board menu does. It is not put "
+         "on the canvas unless show is true: the board the researcher has open stays there. The researcher's other "
+         "boards are left as they were. Make one only when they ask.",
+         {"name": {"type": "string", "description": "The board's name, the next Board N when left out."},
+          "show": SHOW},
          writes="adds"),
     mcp.tool("gets_duplicate", "Duplicate a GETs board", ("gets", "duplicate"),
-         "Copy a GETs board under a new name, as Duplicate does, and put the copy on the canvas. Its note says who "
+         "Copy a GETs board under a new name, as Duplicate does. The copy is not put on the canvas unless show is "
+         "true: the board the researcher has open stays there. Its note says who "
          "made it for which request. The board copied is left as it was.",
          {"board": GETS_BOARD, "name": {"type": "string", "description": "The copy's name, the board's name and copy "
-                                                                        "when left out."}},
+                                                                        "when left out."},
+          "show": SHOW},
          ["board"], writes="adds"),
     mcp.tool("gets_rename", "Rename a GETs board", ("gets", "rename"),
          "Rename a GETs board, as Rename does. The board as it stands is kept first in its History. Rename one only "
@@ -2035,6 +2053,8 @@ def arguments(t: dict, given: dict, args):
         args.value, args.values = None, given.get("values") if isinstance(given.get("values"), dict) else None
     if t["annotations"]["readOnlyHint"] is False:
         args.note, args.dry_run = given.get("request", ""), given.get("dry_run") is True
+        # a board an agent makes goes on the researcher's canvas only when it asks (12 December 2026)
+        args.show = given.get("show") is True
     if (command, act) == ("board", "new"):
         args.source = {k: given[k] for k in ("pets", "not_placed", "stacked", "note") if k in given}
         args.layout = given.get("layout")

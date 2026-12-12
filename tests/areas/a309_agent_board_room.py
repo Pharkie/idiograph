@@ -247,7 +247,7 @@ def test_agent_board_room(scratch: Path):
         spec.write_text(json.dumps({"operations": ops}), encoding="utf-8")
         return run(root, "board", "apply", "Wren", "Board 1", "--ops", str(spec), "--note", note, "--tool", "Claude Code")
 
-    made = run(start, "board", "new", "Wren", "--from", str(plan), "--note", "His first board", "--tool", "Claude Code")
+    made = run(start, "board", "new", "--show", "Wren", "--from", str(plan), "--note", "His first board", "--tool", "Claude Code")
     first = board_of(start) if made[0] == 0 else {}
     subs = {g["label"]: g["id"] for g in first.get("groups") or []}
     club = subs.get("Out of place at the club")

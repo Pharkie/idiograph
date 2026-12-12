@@ -173,7 +173,7 @@ def test_board_gaps(scratch: Path):
             return run("turn", "write", "Quill", sheet, str(r), "--from", spec("turn.json", {"pairs": pairs}),
                        "--note", "Add a statement", "--tool", "Claude Code")
 
-        code, said, err = run("board", "fresh", "Quill", *tp, "--note", "A board", "--tool", "Claude Code")
+        code, said, err = run("board", "fresh", "--show", "Quill", *tp, "--note", "A board", "--tool", "Claude Code")
         bid = said.get("id")
         code, listed, err = run("board", "list", "Quill", *tp)
         made = next((b for b in listed.get("boards") or [] if b["id"] == bid), {})

@@ -183,12 +183,14 @@ def test_agent_api(scratch):
         code, data, err = answer("board", "duplicate", "Rowan", "Board 1", "--name", "Board 1 trial",
                                  "--note", "Try a copy", "--tool", "Claude Code")
         copy = next((b for b in saved()["boards"] if b["name"] == "Board 1 trial"), {})
-        check("196: duplicate copies the board under its name, puts it on the canvas with no note of who made it, the board copied as it was",
-              code == 0 and copy and saved()["current"] == copy["id"] and not copy.get("note") and not copy.get("history")
+        check("196: duplicate copies the board under its name, leaves the canvas where it was, with no note of who made it, the board copied as it was",
+              code == 0 and copy and saved()["current"] == "v1" and not copy.get("note") and not copy.get("history")
               and copy["groups"] == board()["groups"], err)
+        code0, _, err0 = run("board", "canvas", "Rowan", "Board 1 trial", "--note", "Show the copy")
+        on_copy = saved()["current"] == copy["id"]
         code, _, err = run("board", "canvas", "Rowan", "Board 1", "--note", "Back to the first")
         check("196: canvas puts a board on the canvas and nothing else changes",
-              code == 0 and saved()["current"] == "v1" and len(saved()["boards"]) == 2, err)
+              code0 == 0 and on_copy and code == 0 and saved()["current"] == "v1" and len(saved()["boards"]) == 2, err0 + err)
         code, _, err = run("board", "rename", "Rowan", "Board 1 trial", "Trial order", "--note", "Name it")
         named = next((b for b in saved()["boards"] if b["id"] == copy["id"]), {})
         code2, _, err2 = run("board", "rename", "Rowan", "Trial order", "Board 1", "--note", "Name it")

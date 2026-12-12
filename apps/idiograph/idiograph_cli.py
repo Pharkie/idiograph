@@ -3776,6 +3776,58 @@ def cmd_board_new(p: Project, args) -> tuple:
     return make_board(p, args, cli.read_spec(args.source))
 
 
+def keeps(args) -> bool:
+    """Whether an agent's new board or copy leaves the board on the person's canvas where it was: always, unless
+    the agent asked for `--show` (MCP `show`), so a researcher who has a board open and groups blind never has
+    the agent's grouping put in front of them (12 December 2026). The page's own New board and Duplicate never
+    send it."""
+    return getattr(args, "show", False) is not True
+
+
+def show_flag(x) -> None:
+    """`--show` on an agent's op that makes a board: put it on the canvas, as the page's own does (see `keeps`)."""
+    x.add_argument("--show", action="store_true",
+                   help="put the new board on the person's canvas; without it the board they have open stays")
+
+
+def canvas_it(kept: bool) -> str:
+    """After a board is made, whether it is on the canvas, as a clause that begins with It. `kept` is whether the
+    canvas stayed as it was."""
+    if kept:
+        return i18n.t("cli.canvas.it_kept")
+    return i18n.t("cli.canvas.it_shown")
+
+
+def canvas_which(kept: bool) -> str:
+    if kept:
+        return i18n.t("cli.canvas.which_kept")
+    return i18n.t("cli.canvas.which_shown")
+
+
+def canvas_dry(kept: bool) -> str:
+    if kept:
+        return i18n.t("cli.canvas.dry_kept")
+    return i18n.t("cli.canvas.dry_shown")
+
+
+def canvas_dry_sentence(kept: bool) -> str:
+    if kept:
+        return i18n.t("cli.canvas.dry_sentence_kept")
+    return i18n.t("cli.canvas.dry_sentence_shown")
+
+
+def seeded(boards: list, args) -> list:
+    """The boards a new board is named past: with none yet, an agent's board that is not to be shown comes beside the
+    empty Board 1 an open offers, which `themes.version_op` seeds, so it is named past it."""
+    return boards or ([themes.blank_version([])] if keeps(args) else [])
+
+
+def canvas_sentence(kept: bool) -> str:
+    if kept:
+        return i18n.t("cli.canvas.sentence_kept")
+    return i18n.t("cli.canvas.sentence_shown")
+
+
 def make_board(p: Project, args, spec, wanted: str = "", fresh: bool = False) -> tuple:
     """A new board from a plain structure, as `board new` makes one: named `wanted` when given, kept clear of
     every other name, else the next Board N, and laid out afresh with `fresh` (a table's PETs, `board import`)."""
@@ -3804,7 +3856,8 @@ def make_board(p: Project, args, spec, wanted: str = "", fresh: bool = False) ->
         counts = {"pets": len(built["pets"]), "placed": placed, "left": len(left), "stacked": len(stacked)}
         tops = i18n.t("cli.n.top", n=len(built["stacks"]))
         stacked_said = i18n.t("cli.board_new.stacked_under", n_stacked=len(stacked), tops=tops) if stacked else ""
-        name = themes.board_name(themes.boards_of(data), wanted) if wanted else themes.proposal_name(themes.boards_of(data))
+        name = (themes.board_name(seeded(themes.boards_of(data), args), wanted) if wanted
+                else themes.proposal_name(seeded(themes.boards_of(data), args)))
         when = now_iso()
         made_from = source_of(data)
         version["made"] = mark(args, when, made_from)
@@ -3815,16 +3868,17 @@ def make_board(p: Project, args, spec, wanted: str = "", fresh: bool = False) ->
                  else i18n.t("cli.board_new.it_is_laid_out_afresh"))
         dropped = built["dropped"]
         if args.dry_run:
-            text = i18n.t("cli.board_new.dry_run_nothing_was_written_it", name=name, case=b['case'], made_from=made_from, said=said)
+            text = i18n.t("cli.board_new.dry_run_nothing_was_written_it", name=name, case=b['case'], made_from=made_from, said=said, canvas_dry=canvas_dry_sentence(keeps(args)))
             lines = [text] + [x for x in (dropped_line(dropped, True),) if x]
             return {"dry_run": True, "case": b["case"], "name": name, "from": made_from, "counts": counts, "note": note,
                     "board": version, "layout": laid or FRESH, "dropped_picks": dropped, "said": " ".join(lines)}, lines
         # no empty Board 1 first on a case with no themes file, so the board is the one its dry run names
-        answer = themes.version_op(book, themes.PROPOSE, {"version": version, "note": note, "seed": False, "name": name},
-                                   case_name(book))
-    made = answer["version"]
+        answer = themes.version_op(book, themes.PROPOSE, {"version": version, "note": note, "seed": False, "name": name,
+                                                          "keep_canvas": keeps(args)}, case_name(book))
+    # the board made, by its name: `version` is the board on the canvas, which an agent's board no longer is unless --show
+    made = next((x for x in answer["versions"] if x["name"] == name), answer["version"])
     others = [x["name"] for x in answer["versions"] if x["id"] != made["id"]]
-    text = (i18n.t("cli.board_new.made_on_from_it_is_the", name=made['name'], case=b['case'], made_from=made_from, said=said)
+    text = (i18n.t("cli.board_new.made_on_from_it_is_the", name=made['name'], case=b['case'], made_from=made_from, said=said, canvas=canvas_it(keeps(args)))
             + (i18n.t("cli.board_new.as_before", list=', '.join(others), v_='is' if len(others) == 1 else 'are') if others else i18n.t("cli.board_new.nothing_else_changed")))
     lines = [text] + [x for x in (dropped_line(dropped, False),) if x]
     return {"case": b["case"], "id": made["id"], "name": made["name"], "from": made_from, "counts": counts, "note": note,
@@ -3912,10 +3966,10 @@ def cmd_board_import(p: Project, args) -> tuple:
            "left_out": left_out}
     if args.dry_run:
         data = load_board_file(book)
-        name = themes.board_name(themes.boards_of(data), wanted)
+        name = themes.board_name(seeded(themes.boards_of(data), args), wanted)
         placed = sum(1 for m in matched if m["how"] in ("exact", "fuzzy", "rewritten", "added"))
         total = len(read["cards"]) + counted["added"]
-        text = i18n.t("cli.board_import.dry", source=from_said(path, sheet), counts=said_counts, name=name,
+        text = i18n.t("cli.board_import.dry", canvas_dry=canvas_dry_sentence(keeps(args)), source=from_said(path, sheet), counts=said_counts, name=name,
                       case=b["case"], at=at, pets=i18n.t("cli.n.pet", n=len(spec["pets"])),
                       statements=i18n.t("cli.n.statement", n=placed), left=total - placed,
                       passages=i18n.t("cli.n.passage", n=len(writes)))
@@ -3940,7 +3994,7 @@ def cmd_board_import(p: Project, args) -> tuple:
         edited.append({"sheet": sh, "row": row, "backup": done.get("backup"), "written": done.get("written")})
     spec, left_out = table_mod.board_spec(matched)
     made, made_lines = make_board(p, args, spec, wanted, fresh=True)
-    text = i18n.t("cli.board_import.made", name=made["name"], case=b["case"], at=at, source=from_said(path, sheet),
+    text = i18n.t("cli.board_import.made", canvas=canvas_sentence(keeps(args)), name=made["name"], case=b["case"], at=at, source=from_said(path, sheet),
                   counts=said_counts, passages=i18n.t("cli.n.passage", n=len(edited)))
     out.update(id=made["id"], name=made["name"], board=made, edited=edited,
                rows=[dict(r, key=m["key"]) for r, m in zip(out["rows"], matched)])
@@ -4001,7 +4055,7 @@ def cmd_gets_import(p: Project, args) -> tuple:
         text = i18n.t("cli.gets_import.dry", **head)
         return dict(out, dry_run=True, said=text), [text] + lines
     with locks.root(p.root):
-        gets_op(p, "new", {"name": name})
+        gets_op(p, "new", {"name": name, "keep_canvas": keeps(args)})
     ops = []
     for i, r in enumerate(proposed):
         ref = f"lpet{i + 1}"
@@ -4028,7 +4082,7 @@ def cmd_gets_import(p: Project, args) -> tuple:
             if isinstance(board.get("changed"), dict):
                 board["changed"]["hash"] = themes.state_hash(themes.made_state(gets_mod.normal(board, held, hide=False)))
             gets_mod.write(p.root, gets_mod._file(held, when))
-    text = i18n.t("cli.gets_import.made", **head)
+    text = i18n.t("cli.gets_import.made", canvas=canvas_sentence(keeps(args)), **head)
     out.update(board=applied.get("board"), made=made, revision=applied.get("revision"))
     for item, gid in zip(out["lpets"], made):
         item["id"] = gid
@@ -4164,11 +4218,12 @@ def cmd_board_duplicate(p: Project, args) -> tuple:
         when = now_iso()
         out = {"case": b["case"], "from": str(board.get("id")), "from_name": name, "name": copy_name}
         if args.dry_run:
-            text = i18n.t("cli.board_duplicate.dry_run_nothing_was_written_it", name=name, case=b['case'], copy_name=copy_name)
+            text = i18n.t("cli.board_duplicate.dry_run_nothing_was_written_it", name=name, case=b['case'], copy_name=copy_name, canvas_dry=canvas_dry(keeps(args)))
             return dict(out, dry_run=True, said=text), [text]
-        answer = themes.version_op(book, "duplicate", {"id": str(board.get("id")), "name": copy_name}, case_name(book))
+        answer = themes.version_op(book, "duplicate", {"id": str(board.get("id")), "name": copy_name,
+                                                           "keep_canvas": keeps(args)}, case_name(book))
     made = next((x for x in answer["versions"] if x["name"] == copy_name), {})
-    text = i18n.t("cli.board_duplicate.copied_on_as_which_is_now", name=name, case=b['case'], copy_name=copy_name)
+    text = i18n.t("cli.board_duplicate.copied_on_as_which_is_now", name=name, case=b['case'], copy_name=copy_name, canvas=canvas_which(keeps(args)))
     return dict(out, id=made.get("id"), said=text), [text]
 
 
@@ -4189,12 +4244,13 @@ def cmd_board_fresh(p: Project, args) -> tuple:
                else i18n.t("cli.board_fresh.every_statement_on_the_canvas_as"))
         out = {"case": b["case"], "name": name, "start": start}
         if args.dry_run:
-            text = i18n.t("cli.board_fresh.dry_run_nothing_was_written_it", name=name, case=b['case'], how=how)
+            text = i18n.t("cli.board_fresh.dry_run_nothing_was_written_it", name=name, case=b['case'], how=how, canvas_dry=canvas_dry(keeps(args)))
             return dict(out, dry_run=True, said=text), [text]
-        answer = themes.version_op(book, "new", {"name": name, "start": start}, case_name(book))
+        answer = themes.version_op(book, "new", {"name": name, "start": start, "keep_canvas": keeps(args)},
+                                   case_name(book))
     made = next((x for x in answer["versions"] if x["name"] == name), {})
     others = [x["name"] for x in answer["versions"] if x["id"] != made.get("id")]
-    text = (i18n.t("cli.board_fresh.made_on_it_is_the_board", name=name, case=b['case'], how=how)
+    text = (i18n.t("cli.board_fresh.made_on_it_is_the_board", name=name, case=b['case'], how=how, canvas=canvas_it(keeps(args)))
             + (i18n.t("cli.board_fresh.and_as_before", list=', '.join(others), v_='is' if len(others) == 1 else 'are') if others else "."))
     return dict(out, id=made.get("id"), said=text), [text]
 
@@ -6090,22 +6146,27 @@ def cmd_gets_fresh(p: Project, args) -> tuple:
     with locks.root(p.root):
         # decided under the lock, so a file made in between gives the ordinary New board (getsfix)
         data, first = gets_or_first(p)
-        boards = [] if first else themes.boards_of(data)
-        name = themes.board_name(boards, " ".join(str(getattr(args, "name", "") or "").split()))
+        # with no GETs file the board an agent makes comes beside the first board the screen's first act makes, which
+        # stays on the canvas, unless --show asks for it to be the file's one board
+        beside = first and keeps(args)
+        boards = [] if first and not beside else themes.boards_of(data)
+        name = themes.board_name(boards if not beside else [themes.blank_version([])],
+                                 " ".join(str(getattr(args, "name", "") or "").split()))
+        only = first and not beside
         made_file = gets_mod.gets_path(p.root).name if first else None
         if args.dry_run:
-            if first:
+            if only:
                 gets_first_board(p, name, dry=True)
             else:
-                gets_op(p, "new", {"name": name}, dry=True)
-            text = " ".join(x for x in (i18n.t("cli.gets.fresh_dry", name=name), first_file_said(p, first, True)) if x)
+                gets_op(p, "new", {"name": name, "keep_canvas": keeps(args)}, dry=True)
+            text = " ".join(x for x in (i18n.t("cli.gets.fresh_dry", name=name, canvas_dry=canvas_dry(keeps(args))), first_file_said(p, first, True)) if x)
             return {"name": name, "dry_run": True, "said": text, "made_file": made_file}, [text]
-        if first:
+        if only:
             answer = gets_first_board(p, name)
         else:
-            answer = gets_op(p, "new", {"name": name})
+            answer = gets_op(p, "new", {"name": name, "keep_canvas": keeps(args)})
     made = next((x for x in answer["versions"] if x["name"] == name), {})
-    text = " ".join(x for x in (i18n.t("cli.gets.fresh", name=name), first_file_said(p, first, False)) if x)
+    text = " ".join(x for x in (i18n.t("cli.gets.fresh", name=name, canvas=canvas_it(keeps(args))), first_file_said(p, first, False)) if x)
     return {"name": name, "id": made.get("id"), "said": text, "made_file": made_file}, [text]
 
 
@@ -6121,12 +6182,12 @@ def cmd_gets_duplicate(p: Project, args) -> tuple:
         copy_name = themes._free_name(themes.boards_of(data), wanted or f"{name} copy")
         out = {"from": vid, "from_name": name, "name": copy_name}
         if args.dry_run:
-            gets_op(p, "duplicate", {"id": vid, "name": copy_name}, dry=True)
-            text = i18n.t("cli.gets.duplicate_dry", name=name, copy=copy_name)
+            gets_op(p, "duplicate", {"id": vid, "name": copy_name, "keep_canvas": keeps(args)}, dry=True)
+            text = i18n.t("cli.gets.duplicate_dry", name=name, copy=copy_name, canvas_dry=canvas_dry(keeps(args)))
             return dict(out, dry_run=True, said=text), [text]
-        answer = gets_op(p, "duplicate", {"id": vid, "name": copy_name})
+        answer = gets_op(p, "duplicate", {"id": vid, "name": copy_name, "keep_canvas": keeps(args)})
         made = next((x for x in answer["versions"] if x["name"] == copy_name), {})
-    text = i18n.t("cli.gets.duplicate", name=name, copy=copy_name)
+    text = i18n.t("cli.gets.duplicate", name=name, copy=copy_name, canvas=canvas_which(keeps(args)))
     return dict(out, id=made.get("id"), said=text), [text]
 
 
@@ -9007,7 +9068,9 @@ def qdpx_answer(p: Project, args) -> tuple:
             "recordings": getattr(args, "recordings", None), "pets": getattr(args, "pets", False) is True,
             "user": getattr(args, "user", None), "skip": getattr(args, "skip", None),
             # the package's variables as the participants' demographics unless --no-demographics (demobuild)
-            "demographics": not getattr(args, "no_demographics", False)}
+            "demographics": not getattr(args, "no_demographics", False),
+            # a board it makes stays off the researcher's canvas unless --show, the import card's own never sending this
+            "keep_canvas": keeps(args)}
     try:
         answer = routes.qdpx_import(p.root, path, body, make=not args.dry_run)
     except WorkbookError as exc:
@@ -9354,14 +9417,18 @@ def arguments(sub, common, writes) -> None:
     x = board.add_parser("compare", parents=[common])
     x.add_argument("case")
     x.add_argument("boards", nargs="*")
-    x = board.add_parser("new", parents=[common, writes])
+    x = board.add_parser("new", parents=[common, writes],
+                         help="a new board from a plain structure; not put on the canvas unless --show")
+    show_flag(x)
     x.add_argument("case")
     x.add_argument("--from", dest="source", required=True)
     x.add_argument("--layout", default=None,
                    help="the board whose layout it keeps, the board on the canvas by default, or fresh to lay it out afresh")
     x = board.add_parser("import", parents=[common, writes],
                          help="a new board made from the researcher's own table of PETs, a CSV or an Excel sheet with PET, Sub-theme, "
-                              "Experiential statements, Location and Quote columns, each row matched to a statement")
+                              "Experiential statements, Location and Quote columns, each row matched to a statement; "
+                              "not put on the canvas unless --show")
+    show_flag(x)
     x.add_argument("case")
     x.add_argument("--from", dest="source", required=True, help="the table, by its path from the project's folder or in full")
     x.add_argument("--sheet", default=None, help="an Excel file's sheet by its name, the first with anything in it without it")
@@ -9383,12 +9450,15 @@ def arguments(sub, common, writes) -> None:
     x.add_argument("case")
     x.add_argument("board")
     x.add_argument("name")
-    x = board.add_parser("duplicate", parents=[common, writes], help="copy a board and put the copy on the canvas")
+    x = board.add_parser("duplicate", parents=[common, writes],
+                         help="copy a board; the copy is not put on the canvas unless --show")
+    show_flag(x)
     x.add_argument("case")
     x.add_argument("board")
     x.add_argument("--name", default="", help="the copy's name, the board's name and copy by default")
     x = board.add_parser("fresh", parents=[common, writes],
-                         help="a new board with no PETs, as New board in the board menu, put on the canvas")
+                         help="a new board with no PETs, as New board in the board menu; not put on the canvas unless --show")
+    show_flag(x)
     x.add_argument("case")
     x.add_argument("--start", choices=themes.STARTS, default="empty",
                    help="empty: every statement waiting in the sidebar's Unplaced, the default; canvas: every "
@@ -9505,7 +9575,8 @@ def arguments(sub, common, writes) -> None:
     x = g.add_parser("import", parents=[common, writes],
                      help="with --lpets, a participant's LPETs made from the researcher's own table of them. Each row "
                           "is an LPET with a cell for each timepoint, and the PETs its cells quote are proposed as "
-                          "its members")
+                          "its members; the new board is not put on the canvas unless --show")
+    show_flag(x)
     x.add_argument("--from", dest="source", required=True, help="the table, by its path from the project's folder or in full")
     x.add_argument("--sheet", default=None, help="an Excel file's sheet by its name, the first with anything in it without it")
     x.add_argument("--name", default="", help=f"the board's name, {IMPORTED} without it")
@@ -9514,9 +9585,13 @@ def arguments(sub, common, writes) -> None:
     x = g.add_parser("colour", parents=[common, writes], help="a participant's colour on the GETs board, from the 25")
     x.add_argument("case")
     x.add_argument("colour", help="the colour's name, Teal, or default")
-    x = g.add_parser("fresh", parents=[common, writes], help="a new GETs board, every card in the pile, put on the canvas")
+    x = g.add_parser("fresh", parents=[common, writes],
+                     help="a new GETs board, every card in the pile; not put on the canvas unless --show")
+    show_flag(x)
     x.add_argument("--name", default="", help="the board's name, the next Board N by default")
-    x = g.add_parser("duplicate", parents=[common, writes], help="copy a GETs board and put the copy on the canvas")
+    x = g.add_parser("duplicate", parents=[common, writes],
+                     help="copy a GETs board; the copy is not put on the canvas unless --show")
+    show_flag(x)
     x.add_argument("board")
     x.add_argument("--name", default="", help="the copy's name, the board's name and copy by default")
     x = g.add_parser("rename", parents=[common, writes], help="rename a GETs board")
@@ -9664,7 +9739,9 @@ def arguments(sub, common, writes) -> None:
                                                      "with a workbook gains it as a sheet at the end")
     x = sub.add_parser("qdpx", parents=[common, writes],
                        help="a REFI-QDA project (.qdpx) from ATLAS.ti, NVivo or MAXQDA brought in as participants, "
-                            "each source a participant's transcript")
+                            "each source a participant's transcript; with --pets, a board is not put on the canvas "
+                            "unless --show")
+    show_flag(x)
     x.add_argument("file", help="the .qdpx, from the project's folder or in full, under the project's folder")
     x.add_argument("--sources", default=None,
                    help="the sources to bring in, number=Pseudonym:participant number:timepoint:interview with commas, "

@@ -247,7 +247,7 @@ def test_agent_order_kept(scratch: Path):
         spec.write_text(json.dumps({"operations": ops}), encoding="utf-8")
         return run(root, "board", "apply", case, board, "--ops", str(spec), "--note", note, "--tool", "Claude Code")
 
-    made = run(start, "board", "new", "Hazel", "--from", str(plan), "--note", "Her first board", "--tool", "Claude Code")
+    made = run(start, "board", "new", "--show", "Hazel", "--from", str(plan), "--note", "Her first board", "--tool", "Claude Code")
     put = apply(start, "Hazel", "Board 1", [{"op": "put_all_on"}], "Everything on the board") if made[0] == 0 else made
     if made[0] != 0 or put[0] != 0:
         check("371: the invented board made, every statement on it", False, {"made": made, "put": put})
