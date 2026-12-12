@@ -1,0 +1,97 @@
+// Area 455's driver: the app's own page in headless Chrome at 1280 by 800, on the demo with long statements, taken through
+// every state a card's outline can change in, the count of card outlines that meet printed for each as one JSON line.
+// Run by tests/areas/a455_cards_never_overlap.py: node a455_overlap_states.mjs <server address> (nooverlap, 12 December 2026).
+import { launch } from '../../packaging/motion/chrome.mjs';
+
+const url = process.argv[2];
+const LONG = ' and I kept turning it over for weeks afterwards, in the kitchen, on the walk, in the car, long after the dog had stopped caring about it at all';
+// the pairs of card outlines on the canvas that meet by more than a pixel each way, the stack's cards under its top counted
+const OVER = `(() => {
+  const els = [...document.querySelectorAll('#th-world .th-card')].filter((e) => getComputedStyle(e).display !== 'none');
+  const bs = els.map((e) => ({ k: e.dataset.key, r: e.getBoundingClientRect() }));
+  let n = 0;
+  const sample = [];
+  for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) {
+    const a = bs[i].r, c = bs[j].r;
+    if (Math.min(a.right, c.right) - Math.max(a.left, c.left) > 1 && Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top) > 1) { n++; sample.push(bs[i].k + '/' + bs[j].k); }
+  }
+  return { cards: bs.length, over: n, sample: sample.slice(0, 4) };
+})()`;
+
+// the same for the places the file keeps, the room's view moves taken back, of the cards in no PET: what the page saves
+const FILE = `(() => {
+  const v = TH.v; const u = thUnshifted(v); const par = thParents(v);
+  const ks = Object.keys(u.cards).filter((k) => thOnCanvas(v, k) && par[k] === undefined);
+  let n = 0;
+  for (let i = 0; i < ks.length; i++) for (let j = i + 1; j < ks.length; j++) {
+    const a = u.cards[ks[i]], c = u.cards[ks[j]], sa = thBaseSize(ks[i]), sc = thBaseSize(ks[j]);
+    if (Math.min(a.x + sa.w, c.x + sc.w) - Math.max(a.x, c.x) > 1 && Math.min(a.y + sa.h, c.y + sc.h) - Math.max(a.y, c.y) > 1) n++;
+  }
+  return { cards: ks.length, over: n, total: Object.keys(u.cards).length, canvas: Object.keys(u.cards).filter((k) => thOnCanvas(v, k)).length };
+})()`;
+
+const out = {};
+const b = await launch();
+const guard = setTimeout(() => { console.log(JSON.stringify({ hung: true, out })); process.exit(1); }, 100000);
+try {
+  const p = await b.newPage({ width: 1280, height: 800 });
+  await p.goto(url);
+  await p.wait(1800);
+  await p.evaluate(() => [...document.querySelectorAll('a,button,[role=button]')].filter((e) => /^PETs/.test(e.textContent.trim()))[0].click());
+  await p.wait(2200);
+  const rep = async (name, ms = 900, file = false) => { await p.wait(ms); out[name] = await p.evaluate(OVER); if (file) out[`${name} (file)`] = await p.evaluate(FILE); };
+  await p.evaluate(() => thQuotesSet('off')); await p.wait(700);
+  await p.evaluate(async (L) => { for (const k of Object.keys(TH.v.cards).filter((k, i) => i % 3 === 0)) await thStatementWrite(k, TH.v.cards[k].text, TH.v.cards[k].text + L, false); }, LONG);
+  // a new board with every statement waiting in the sidebar, for Put all on the board to lay out
+  await p.evaluate(() => thMakeBoard('new')); await p.wait(1500);
+  out.waiting = await p.evaluate(() => thWaitingKeys(TH.v, TH.sheets).length);
+  await p.evaluate(() => thSideAll()); await rep('put all', 900, true);
+  await p.evaluate(() => thMakeBoard('new-canvas')); await rep('new board', 1500, true);
+  for (const [i, way] of ['short', 'full', 'off', 'short', 'full'].entries()) { await p.evaluate((w) => thQuotesSet(w), way); await rep(`quotes ${way} (${i + 1})`, 1500); }
+  await p.evaluate(() => { for (const [i, k] of Object.keys(TH.v.cards).entries()) { TH.v.cards[k].x = (i % 3) * 30; TH.v.cards[k].y = i * 7; } thRender(); }); await rep('scrambled', 500);
+  await p.evaluate(() => { thSelectAll(); thArrangeTool(); }); await rep('arrange loose selected', 1200, true);
+  await p.evaluate(() => { thClearSel(); thArrangeTool(); }); await rep('arrange loose, none selected', 1200, true);
+  await p.evaluate(() => { const ks = thLooseCards(TH.v); TH.sel.cards = new Set(ks.slice(0, 8)); thDrawSel(); thGroupKey(); }); await rep('a PET made');
+  await p.evaluate(() => { const ks = thLooseCards(TH.v); TH.sel.cards = new Set(ks.slice(0, 6)); thDrawSel(); thGroupKey(); }); await rep('a second PET made');
+  await p.evaluate(() => { thClearSel(); thArrangeTool(); }); await rep('arrange the board', 1200);
+  await p.evaluate(() => thQuotesSet('short')); await rep('quotes short with PETs', 1500);
+  await p.evaluate(async (L) => { const k = TH.v.groups[0].members.find((m) => TH.v.cards[m]); await thStatementWrite(k, TH.v.cards[k].text, TH.v.cards[k].text + L + L + L, false); }, LONG);
+  await rep('a PET card gains lines');
+  await p.evaluate(async (L) => { const k = thLooseCards(TH.v)[3]; await thStatementWrite(k, TH.v.cards[k].text, TH.v.cards[k].text + L + L + L, false); }, LONG);
+  await rep('a loose card gains lines');
+  await p.evaluate(() => { const ks = thLooseCards(TH.v); window.__top = ks[2]; thStackDo([ks[3], ks[4], ks[5]], ks[2]); }); await rep('stacked');
+  await p.evaluate(() => thStackShow(window.__top)); await rep('stack opened', 1200);
+  await p.evaluate(() => thStackShow(window.__top)); await rep('stack closed', 1200);
+  // drags: what is dragged moves, nothing else does, and a drop on an occupied place settles clear
+  const rect = (k) => p.evaluate((k) => { const r = TH.els.cards[k].getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }, k);
+  const pos = () => p.evaluate(() => JSON.stringify(Object.values(TH.els.cards).map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.key, Math.round(r.left), Math.round(r.top)]; })));
+  const mouse = (type, x, y) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+  async function drag(from, to, name) {
+    const start = JSON.parse(await pos());
+    await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from[0], y: from[1] });
+    await mouse('mousePressed', from[0], from[1]);
+    for (let i = 1; i <= 12; i++) { await mouse('mouseMoved', from[0] + (to[0] - from[0]) * i / 12, from[1] + (to[1] - from[1]) * i / 12); await p.wait(30); }
+    await p.wait(400);
+    const mid = JSON.parse(await pos());
+    out[`${name}, cards moved during the drag`] = mid.filter((m, i) => m[0] === start[i][0] && (m[1] !== start[i][1] || m[2] !== start[i][2])).length;
+    await mouse('mouseReleased', to[0], to[1]);
+    await rep(name, 1200);
+  }
+  await p.evaluate(() => { thClearSel(); thFit(); }); await p.wait(900);
+  const keys = await p.evaluate(() => ({ loose: thLooseCards(TH.v), pet: TH.v.groups[0].members.filter((m) => TH.v.cards[m]) }));
+  const a = await rect(keys.loose[0]); const t1 = await rect(keys.pet[1]);
+  await drag([a[0] + 40, a[1] + 15], [t1[0] + t1[2] - 15, t1[1] + 14], 'a drop on a PET card\'s edge');
+  const l1 = await rect(keys.loose[1]); const l2 = await rect(keys.loose[2]);
+  await drag([l1[0] + 40, l1[1] + 15], [l2[0] + l2[2] - 10, l2[1] + 12], 'a drop on a loose card\'s edge');
+  const l3 = await rect(keys.loose[3]); const l4 = await rect(keys.loose[4]);
+  const target = await rect(keys.loose[4]);
+  await drag([l3[0] + 40, l3[1] + 15], [l4[0] + l4[2] / 2, l4[1] + l4[3] / 2], 'a drop on a card\'s middle');
+  out.stacked = await p.evaluate((k) => (thStacks(TH.v)[k] || []).length, keys.loose[4]);
+  const after = await rect(keys.loose[4]);
+  out.targetMoved = Math.abs(after[0] - target[0]) + Math.abs(after[1] - target[1]) > 2;
+  out.errors = p.errors.slice(0, 3);
+} finally {
+  clearTimeout(guard);
+  await b.close();
+}
+console.log(JSON.stringify(out));

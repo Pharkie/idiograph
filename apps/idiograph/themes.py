@@ -1358,6 +1358,20 @@ def pile(cards: list[dict]) -> dict[str, dict]:
     return {k: {"x": x, "y": y} for k, (x, y) in zip(order, spots)}
 
 
+def loose_layout(keys, texts: dict, height=None) -> tuple[dict, float, float]:
+    """Places for cards in no PET, in the order given, as the page's thLooseLayout sets them (nooverlap, 12
+    December 2026): each at its own estimated outline (`height`, as `layout_boxes` takes it), in rows as near
+    the canvas's shape as they go (see `row_width`), the tops of a row level and the margin between, so no two
+    outlines meet. Answers each key's (x, y) from the block's top-left corner, and the block's width and height."""
+    keys = list(keys)
+    if not keys:
+        return {}, 0, 0
+    tall = height or (lambda _key, text: card_height(text))
+    sizes = [(CARD_W, tall(k, texts.get(k))) for k in keys]
+    spots, w, h = flow_rows(sizes, MARGIN, row_width(sizes, MARGIN))
+    return dict(zip(keys, spots)), w, h
+
+
 def layout_boxes(version: dict, height=None) -> dict:
     """Where the page draws a board's cards, labels and frames, their sizes estimated.
 
@@ -1479,10 +1493,17 @@ def blob(gid: str, by_id: dict, order, texts: dict, picks: dict | None = None, h
 
 def blank_version(cards: list[dict], when: str | None = None, start: str = "empty") -> dict:
     """The first board of a case: no groups, nothing set aside, and every card waiting in the
-    sidebar's Not placed, or with `start` of `canvas` every card on the canvas as a round pile in the
-    middle, loose (see `LOOSE`). Either way each card has its place in the pile."""
+    sidebar's Not placed, or with `start` of `canvas` every card on the canvas, loose (see `LOOSE`), packed
+    square in rows by each card's own estimated height around the middle (see `loose_layout`), as the page's
+    New board lays them out. Either way each card has a place, the sidebar's in a round pile."""
     when = when or now_iso()
     spots = pile(cards)
+    if start == "canvas":
+        # every card on the canvas laid out as the page lays out New board, packed square by each card's own
+        # estimated height, in interview order, its middle on the origin, so none overlaps
+        keys = sorted((c["key"] for c in cards), key=_order)
+        laid, w, h = loose_layout(keys, {c["key"]: c.get("text") or "" for c in cards})
+        spots = {k: {"x": round(x - w / 2), "y": round(y - h / 2)} for k, (x, y) in laid.items()}
     out = {c["key"]: dict(spots[c["key"]], text=c["text"]) for c in cards}
     if start == "canvas":
         for card in out.values():
@@ -1501,17 +1522,24 @@ def waiting_keys(version: dict) -> list[str]:
 
 
 def put_all_on(version: dict, height=None) -> tuple[dict, list[str]]:
-    """Every statement waiting in Not placed put on the canvas, loose, as one round pile in the
-    nearest free spot to the middle (Adam, 20 October, "chuck all on the canvas"). The board and the
-    keys put on. Nothing is written."""
+    """Every statement waiting in Not placed put on the canvas, loose, as the page's Put all on the board does
+    (nooverlap, 12 December 2026): laid out as one block by `loose_layout`, packed square by each card's own
+    estimated height in interview order, and set in the nearest free spot to the middle. The board and the keys
+    put on. Nothing is written."""
     v = normalise(version)
     keys = waiting_keys(v)
     if keys:
         # the waiting cards are off the canvas, so their old places never stand in the way
         shown = dict(v, cards={k: c for k, c in v["cards"].items() if k not in keys})
-        spots = place_new(keys, {k: v["cards"][k].get("text") or "" for k in keys}, shown, height)
-        for k in keys:
-            v["cards"][k].update(spots[k], **{LOOSE: True})
+        texts = {k: v["cards"][k].get("text") or "" for k in keys}
+        tall = height or (lambda _key, text: card_height(text))
+        laid, w, h = loose_layout(keys, texts, height)
+        block = [(x - w / 2, y - h / 2, CARD_W, tall(k, texts[k])) for k, (x, y) in laid.items()]
+        drawn = layout_boxes(shown, height)
+        dx, dy = free_offset(block, list(drawn["cards"].values()) + list(drawn["labels"].values())
+                             + list(drawn["frames"].values()) + list(drawn["notes"].values()), MARGIN, limit=800)
+        for k, b in zip(laid, block):
+            v["cards"][k].update({"x": round(b[0] + dx), "y": round(b[1] + dy)}, **{LOOSE: True})
     return v, keys
 
 
@@ -4702,8 +4730,9 @@ def arrange_board(version: dict, way: str = "grid", height=None) -> dict:
     the PETs, each label's sub-PETs and each one's statements, the first top left, then left to right, row by
     row, each row's tops level, so the board, its Table view and the exports read as they did. Statements in
     no PET and sticky notes in none keep their places, together moved below the PETs when the PETs now meet
-    any of them. Answers the board, normalised, nothing written. Refused on a board with no PETs. The page's
-    thArrangeBoard is the same."""
+    any of them. On a board with no PETs the statements in no PET are laid out by `loose_layout`, from the
+    top-left corner of where they stood, as the page's Auto-arrange does; refused where there are none. Answers
+    the board, normalised, nothing written. The page's thArrangeBoard and thLooseLayout are the same."""
     if way not in ARRANGE_WAYS:
         raise WorkbookError(i18n.t("server.auto_arrange_s_ways_nothing", ways=', '.join(ARRANGE_WAYS)))
     v = json.loads(json.dumps(normalise(version)))
@@ -4711,7 +4740,21 @@ def arrange_board(version: dict, way: str = "grid", height=None) -> dict:
     by_id, drawn, size, block, put = _arranger(v, way, height)
     tops = order_of(v, None, drawn)
     if not tops:
-        raise WorkbookError(i18n.t("server.no_pets_to_arrange"))
+        # no PET: the cards in no PET laid out by `loose_layout`, as the page's Auto-arrange does, from the
+        # top-left corner of where they stood (nooverlap, 12 December 2026)
+        parents = parents_of(v["groups"])
+        gone = off_canvas(v) | (set(waiting_keys(v)) if height is None else set())
+        loose = [k for k in v["cards"] if k not in parents and k not in gone and k in drawn["cards"]]
+        if not loose:
+            raise WorkbookError(i18n.t("server.no_pets_to_arrange"))
+        order = read_order({k: (v["cards"][k]["x"], v["cards"][k]["y"]) for k in loose})
+        laid, _w, _h = loose_layout(order, {k: v["cards"][k].get("text") or "" for k in order}, height)
+        ox = min(v["cards"][k]["x"] for k in loose)
+        oy = min(v["cards"][k]["y"] for k in loose)
+        for k, (x, y) in laid.items():
+            v["cards"][k].update(x=round(ox + x), y=round(oy + y))
+        sync_labels(v, height)
+        return normalise(v)
     shapes = []
     for t in tops:
         inner = block(t)

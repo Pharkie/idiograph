@@ -1980,7 +1980,8 @@ sidebar does, only when they ask, with a dry run and one step in History:
 
 `set_aside` sets statements aside, as `X` does, each out of its PET, a top taking its stack with it.
 `put_back` puts statements set aside back to wait in Unplaced. `put_all_on` puts every statement
-waiting in Unplaced on the canvas as one pile, in no PET yet. `discard` and `bin`, the bin's old names,
+waiting in Unplaced on the canvas in no PET yet, packed square in rows by each card's own estimated height, in
+interview order, in the nearest free place to the middle, so no two cards overlap (12 December). `discard` and `bin`, the bin's old names,
 answer as `set_aside`, and `unbin`, `restore` and `undiscard` as `put_back`, so nothing that knew them
 breaks. A `move` to null sends a statement to wait in Unplaced, out of its PET or, when it lies loose
 on the canvas, off the canvas, as Back to Unplaced does there (30 October). The answer names only what
@@ -1988,7 +1989,8 @@ each move took out, and a statement named that waits there already is said to, "
 placed, as it was already". They run after the other operations and
 before an order. `board fresh <case> --start empty|canvas`, `board_fresh` through MCP, makes a new board
 with no PETs, as New board in the board menu does, every statement waiting in the sidebar with `empty`,
-the default, or on the canvas as a pile with `canvas`. On a participant with no
+the default, or on the canvas with `canvas`, packed square in rows by each card's own estimated height around the
+middle, so no two cards overlap. On a participant with no
 board yet it comes after the Board 1 an open offers, as Board 2, and the answer names it.
 
 A statement written after a board was made, with `turn write` or in the app, has no card in the board's
@@ -2016,10 +2018,11 @@ square root of how many, and a label over sub-themes lays them in rows across it
 (12 November). `arrange` with no `label` (12 November) does the whole board, as Auto-arrange does with nothing
 selected: each PET arranged inside, then the PETs set out side by side in rows as near the canvas's shape at
 1280 by 800 as they go, from where the board's top-left PET stood, the PETs' gap between them, statements in no
-PET and sticky notes in none moved together below them only when the PETs now reach them. Everything goes in
+PET and sticky notes in none moved together below them only when the PETs now reach them. On a board with no PETs it lays the statements in no PET out the same way, packed square by each one's estimated height from the top-left corner of where they stood, and refuses only when there are none (12 December). Everything goes in
 the order it reads now, the PETs, each label's sub-themes and each one's statements, top left first, then left to
 right, row by row, so the Table view, the PETs table and the exports read exactly as before. The app's
-Auto-arrange and this give the same places on the same board. Finish a board you built with `{"op": "arrange",
+Auto-arrange and this give the same places on the same board, the sizes the page measures on screen being, here, estimated;
+the page then moves what a difference leaves meeting, as a view only (see `thRoomClear` in docs/internals.md). Finish a board you built with `{"op": "arrange",
 "way": "grid"}`, unless they laid the board out themselves: then arrange only what they ask. `align` lines up statements, sticky notes and labels (a label
 with all it holds), `to` `left`, `centre`, `right`, `top`, `middle` or `bottom`, those that would overlap
 moved on along the line, and `spread` spaces three or more evenly, `across` or `down`, between the first

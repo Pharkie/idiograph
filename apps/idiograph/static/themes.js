@@ -1219,6 +1219,40 @@ function thArrangeBoard(v, size, way = 'grid') {
   return true;
 }
 
+/* The one layout of loose cards, the statements in no PET: New board, Put all on the board and Auto-arrange of
+   loose cards all go through it (nooverlap, 12 December 2026, Adam: "these two things should be the same", and
+   "cards do not overlap"). Each card is laid out at its own measured outline, `size(key)` being the page's
+   measured size, in the order given, in rows as near the canvas's shape as they go (thRowWidth), the tops of
+   a row level and the margin between, so no two outlines meet and the foot of a tall card stands clear of the
+   row below. The places from the block's own corner, and its size. */
+function thLooseLayout(keys, size) {
+  if (!keys.length) return { places: [], w: 0, h: 0 };
+  const sizes = keys.map((k) => [size(k).w, size(k).h]);
+  const flow = thFlowRows(sizes, TH_MARGIN, thRowWidth(sizes, TH_MARGIN, TH_ARRANGE_ASPECT));
+  return { places: keys.map((k, i) => ({ id: k, x: flow.places[i][0], y: flow.places[i][1] })), w: flow.w, h: flow.h };
+}
+
+/* The loose cards `keys` set out by thLooseLayout with the block's top-left corner at `at`, or with `centre`
+   the block's middle there. The block's size. */
+function thLooseSet(v, keys, size, at, centre = false) {
+  const lay = thLooseLayout(keys, size);
+  const ox = centre ? at.x - lay.w / 2 : at.x;
+  const oy = centre ? at.y - lay.h / 2 : at.y;
+  for (const p of lay.places) {
+    const c = v.cards[p.id];
+    if (c) { c.x = Math.round(ox + p.x); c.y = Math.round(oy + p.y); }
+  }
+  return lay;
+}
+
+/* The loose cards on the canvas, those in no PET, in the order the canvas reads them (`among` limits them to
+   those keys). */
+function thLooseCards(v, among = null) {
+  const parents = thParents(v);
+  const keys = Object.keys(v.cards).filter((k) => thOnCanvas(v, k) && parents[k] === undefined && (!among || among.includes(k)));
+  return thReadOrder(keys.map((k) => ({ id: k, x: v.cards[k].x, y: v.cards[k].y })));
+}
+
 /* The labels and frames of a layout, to tell afterwards which themes an act made or grew: each
    label's box, with what its theme takes up among its neighbours as `solid`. */
 const thLabelBoxes = (layout) => Object.fromEntries(Object.entries(layout || {}).map(([id, l]) =>
@@ -3030,7 +3064,7 @@ function thRoomMakeKept(v) {
   thLayout(v, thSize, null);
   const key = JSON.stringify([thSpots(v), TH.sizes, v.groups.map((g) => [g.id, g.members]), v.discarded, thStacks(v),
     thStickies(v).map((n) => [n.id, n.in]), Object.keys(v.cards).filter((k) => thOnCanvas(v, k)), [...(TH.opened || [])],
-    Object.keys((TH.els && TH.els.rails) || {}), TH.qextra, TH.qfull, TH.usizes, TH.lifting || null]);
+    Object.keys((TH.els && TH.els.rails) || {}), TH.qextra, TH.qfull, TH.usizes, TH.lifting || null, !!TH.drag]);
   const kept = TH.roomKept;
   if (kept && kept.v === v && kept.cards === v.cards && kept.key === key) {
     for (const [kind, all] of Object.entries(kept.spots)) {
@@ -3057,6 +3091,77 @@ const thSizesCopy = (sizes) => Object.fromEntries(Object.entries(sizes).map(([k,
    or more that grew, a sub-PET under two side by side, moves as far as the one that asks most, never their
    sum (30 October, see thRoomTrack). */
 function thRoomMake(v) {
+  thRoomRows(v);
+  TH.shifts.push(...thRoomClear(v, thSize));
+}
+
+/* The last word of the room made, for the rule that no two cards' outlines ever meet (nooverlap, 12 December
+   2026, Adam: "a much harder rule"): the rows' room above makes each owner's own share, and a column of cards
+   below a stack shown open or a card with a quote can still be left meeting, since each is moved by what its
+   owner has come down and not by the card above it. Every pair of neighbours whose outlines meet, at the sizes
+   the view draws, has the one that stands lower moved down, with what it holds, until the margin stands clear
+   between them, a card above another never moving, and each move recorded as a view move like the room's
+   (thShiftBack). Nothing that stands clear moves. */
+function thRoomClear(v, size) {
+  const out = [];
+  // a drag in hand, or a card lifted out of an open stack to be dragged, leaves the board as it is held: what it
+  // makes room for is settled at the drop
+  if (TH.drag || TH.lifting) return out;
+  const move = (id, dy) => {
+    const one = (kind, o, key) => { o.y += dy; out.push({ kind, id: key, dy, at: { x: Math.round(o.x), y: Math.round(o.y) } }); };
+    if (thIsGroup(v, id)) {
+      const inside = [id].concat(thDescendants(v, id));
+      for (const m of inside) {
+        if (thIsGroup(v, m)) one('group', thGroup(v, m), m);
+        else if (thOnCanvas(v, m)) one('card', v.cards[m], m);
+      }
+      for (const n of thStickies(v)) if (n.in && inside.includes(n.in)) one('sticky', n, n.id);
+    } else if (v.cards[id]) one('card', v.cards[id], id);
+    else if (thSticky(v, id)) one('sticky', thSticky(v, id), id);
+  };
+  // one pass settles every meeting: each place's neighbours in the order the board reads them, top first and
+  // then left, each pushed below everything above it that it meets, so only what has to move moves and a
+  // neighbour is moved once, however many it meets; the places inside a theme go first, so its frame has
+  // grown before it is weighed against its own neighbours
+  const parents = thParents(v);
+  const depth = (id) => { let n = 0; for (let at = parents[id]; at !== undefined && n < 99; at = parents[at]) n += 1; return n; };
+  const sets = [...thNeighbours(v, parents).entries()].filter(([, ids]) => ids.length > 1)
+    .sort((a, b) => (b[0] === '' ? -1 : depth(b[0])) - (a[0] === '' ? -1 : depth(a[0])));
+  let layout = null;
+  let laidAt = -1;
+  let steps = 0;
+  for (const [, ids] of sets) {
+    if (!layout || out.length !== laidAt) { layout = thLayout(v, size, null); laidAt = out.length; }
+    const boxes = ids.map((id) => ({ id, box: thSolid(v, size, layout, id) })).filter((b) => b.box)
+      .map((b) => ({ id: b.id, box: Object.assign({}, b.box) }))
+      .sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x || (a.id < b.id ? -1 : 1));
+    const placed = [];
+    for (const b of boxes) {
+      let total = 0;
+      for (;;) {
+        let dy = 0;
+        for (const p of placed) {
+          if (thMeets(b.box, p.box, 0)) dy = Math.max(dy, Math.ceil(p.box.y + p.box.h + TH_MARGIN - b.box.y));
+        }
+        if (dy < 1) break;
+        b.box.y += dy;
+        total += dy;
+        steps += 1;
+        if (steps > 4 * boxes.length * boxes.length + 1000) {
+          // no board the app draws reaches this; if one ever does, say so once and leave the board as it is
+          if (!thRoomClear.warned) { thRoomClear.warned = true; console.warn('thRoomClear: gave up settling the cards, the board is left as it is'); }
+          thShiftBack(v, out);
+          return [];
+        }
+      }
+      if (total) move(b.id, total);
+      placed.push(b);
+    }
+  }
+  return out;
+}
+
+function thRoomRows(v) {
   const quoted = Object.keys(TH.qextra || {}).filter((k) => TH.sizes[k] && TH.qfull[k] && v.cards[k] && thOnCanvas(v, k));
   for (const k of quoted) TH.sizes[k] = { w: TH.sizes[k].w, h: TH.qfull[k] - TH.qextra[k] };
   const track = thRoomTrack(v);
@@ -4563,11 +4668,11 @@ function thArrangeTool(way = thArrangeWay()) {
   const parents = thParents(v);
   let targets = [...TH.sel.groups].filter((id) => thIsGroup(v, id));
   for (const id of [...TH.sel.cards, ...TH.sel.stickies]) if (parents[id] !== undefined) targets.push(parents[id]);
-  if (!targets.length && !TH.sel.cards.size && !TH.sel.stickies.size) {
+  const noneSelected = !targets.length && !TH.sel.cards.size && !TH.sel.stickies.size;
+  if (noneSelected && v.groups.some((g) => parents[g.id] === undefined)) {
     // nothing selected: the whole board, the PETs set out side by side as well as each tidied inside, every
     // place in the order it read (boardgrid, 12 November 2026), as the arrange operation with no label does
     const tops = v.groups.map((g) => g.id).filter((id) => parents[id] === undefined);
-    if (!tops.length) { say(t('themes.arrange.none_in_pet'), 4000); return; }
     const before = thSnap(v, TH.removed);
     const was = thLabelBoxes(TH.layout);
     const from = thSpots(v);
@@ -4576,20 +4681,41 @@ function thArrangeTool(way = thArrangeWay()) {
     thDone(before, t('themes.step.arranged_board'), { settle: [], was, from, labels: tops });
     return;
   }
+  // cards in no PET, the ones selected or with nothing selected all of them, laid out by the same layout as New board
+  // and Put all on the board, from the block's top-left corner (nooverlap, 12 December 2026, Adam: "it should also be
+  // able to arrange outside of a PET"), with a PET or label selected too the loose cards in the same step
+  const looseKeys = thLooseCards(v, noneSelected ? null : [...TH.sel.cards]);
+  const looseSet = () => {
+    const corner = { x: Math.min(...looseKeys.map((k) => v.cards[k].x)), y: Math.min(...looseKeys.map((k) => v.cards[k].y)) };
+    thLooseSet(v, looseKeys, thSize, corner);
+  };
+  if (!targets.length) {
+    if (!looseKeys.length) { say(t('themes.arrange.nothing_loose'), 4000); return; }
+    const before = thSnap(v, TH.removed);
+    const from = thSpots(v);
+    thInFile(looseSet);
+    thAck(looseKeys);
+    thDone(before, t('themes.step.arranged_board'), { settle: looseKeys, from });
+    return;
+  }
   targets = [...new Set(targets)];
   const set = new Set(targets);
   targets = targets.filter((id) => !thAncestors(v, id, parents).some((a) => set.has(a)));
-  if (!targets.length) { say(t('themes.arrange.none_in_pet'), 4000); return; }
   const before = thSnap(v, TH.removed);
   const was = thLabelBoxes(TH.layout);
   const from = thSpots(v);
   // laid out where the file keeps the board, every card at its height without its quote, so the rows read in
   // the file as they read on the canvas, and the quotes' room is made again after (boardgrid)
-  const done = thInFile(() => targets.filter((gid) => thArrange(v, gid, thSizeAt, way)));
+  const done = thInFile(() => {
+    const laid = targets.filter((gid) => thArrange(v, gid, thSizeAt, way));
+    if (laid.length && looseKeys.length) looseSet();
+    return laid;
+  });
   if (!done.length) { say(t('themes.arrange.nothing_under')); return; }
   for (const gid of done) thAck(thCardsUnder(v, gid));
+  thAck(looseKeys);
   const what = done.length === 1 ? t('themes.step.arranged', { label: thGroup(v, done[0]).label }) : t('themes.step.arranged_n', { n: done.length });
-  thDone(before, what, { settle: [], was, from, labels: done });
+  thDone(before, what, { settle: looseKeys, was, from, labels: done });
 }
 
 /* The toolbar's state: Align faint until two or more are selected, Spread until three, the lot faint on a
@@ -7866,7 +7992,27 @@ async function thMakeBoard(op) {
   const data = await thBoardOp(op, op === 'duplicate' ? { id: TH.meta.id } : canvas ? { start: 'canvas' } : {});
   if (!data) return;
   thLoad(data, { fit: op === 'new' });
+  if (canvas && TH.v) thNewBoardLay();
   if (TH.vmenu) thVEdit('name');
+}
+
+/* New board with every statement on the canvas: the pile the server makes, from its sizes, set out again by the
+   one layout of loose cards (thLooseLayout) at each card's measured outline, in interview order about the
+   pile's own middle, as Put all on the board lays them (nooverlap, 12 December 2026, Adam: New board's cards
+   "overlap too, each card's foot running under the next card's head"). It is the board as it opens, so no step
+   of undo, and the page saves it. */
+function thNewBoardLay() {
+  const v = TH.v;
+  // every statement on the canvas, one missing from the workbook last, as Auto-arrange of loose cards lays them
+  const keys = Object.keys(v.cards).filter((k) => thOnCanvas(v, k)).sort((a, b) => thInterviewCmp(v, a, b, TH.sheets));
+  if (!keys.length || thLocked(v)) return;
+  const xs = keys.map((k) => v.cards[k].x);
+  const ys = keys.map((k) => v.cards[k].y);
+  const mid = { x: (Math.min(...xs) + Math.max(...xs) + TH_CARD.w) / 2, y: (Math.min(...ys) + Math.max(...ys) + TH_CARD.h) / 2 };
+  thInFile(() => thLooseSet(v, keys, thSize, mid, true));
+  thRender();
+  thFit();
+  thSoon();
 }
 
 /* Mark as current, or Unmark current, in the board menu: the board on the canvas marked as the one
@@ -13700,8 +13846,10 @@ function thSideDrop(keys, clientX, clientY, lean = 0) {
   thPanelFollow();
 }
 
-/* Put all on the board: every statement waiting, onto the canvas as one pile in the middle of what is in view,
-   loose, in interview order. One step of undo */
+/* Put all on the board: every statement waiting, onto the canvas as one block in the middle of what is in view,
+   loose, in interview order, laid out as New board lays its cards, by thLooseLayout, each at its own measured
+   outline (nooverlap, 12 December 2026). The cards are put on the canvas first, anywhere, so they are drawn and
+   measured, and then set out where the file keeps the board. One step of undo */
 function thSideAll() {
   const v = TH.v;
   if (!v || thLocked(v) || thRefuse('drag')) return;
@@ -13709,12 +13857,10 @@ function thSideAll() {
   if (!keys.length) return;
   const r = thStage().getBoundingClientRect();
   const mid = thToWorld(r.left + r.width / 2, r.top + r.height / 2);
-  const cols = Math.max(1, Math.ceil(Math.sqrt(keys.length * 0.6)));
-  const rows = Math.ceil(keys.length / cols);
-  const w = TH_CARD.w + TH_MARGIN;
-  const h = TH_CARD.h + TH_MARGIN;
   const before = thSnap(v, TH.removed);
-  keys.forEach((key, i) => thPutOn(v, key, mid.x - (cols * w) / 2 + (i % cols) * w, mid.y - (rows * h) / 2 + Math.floor(i / cols) * h));
+  keys.forEach((key, i) => thPutOn(v, key, mid.x + (i % 8) * (TH_CARD.w + TH_MARGIN), mid.y + Math.floor(i / 8) * (TH_CARD.h + TH_MARGIN)));
+  thRender();
+  thInFile(() => thLooseSet(v, keys, thSize, mid, true));
   thAck(keys);
   TH.z = TH.z.filter((k) => !keys.includes(k)).concat(keys);
   TH.ssel.clear();
