@@ -489,6 +489,7 @@ AREAS = {
     "a462_oval_pile": "idiograph",
     "a463_board_views": "idiograph",
     "a464_table_zoom": "idiograph",
+    "a465_archive": "idiograph",
 }
 
 

@@ -462,6 +462,12 @@ Duplicate a board to try another grouping without losing the first. Each board k
 History and its own note on why it exists. Delete this board cannot be undone. Idiograph keeps the deleted
 board's History in `_Archive`.
 
+To put a board out of the way without deleting it, choose Archive on its menu. It leaves the list of Active boards
+for the Archived section at the foot of the list, which opens to show them, and nothing on the board changes. Open an
+archived board as you would any other, and choose Unarchive on its menu to bring it back. Exports and the GETs leave an
+archived board out unless it is the Current board or you choose it. The board you have open is replaced by the one you
+used most recently, and the last active board cannot be archived. Agents can archive and unarchive boards too.
+
 ### Which board feeds the next step
 
 GETs, LPETs and LGETs each take one board from each participant. They take the board marked PETs complete (or

@@ -8134,24 +8134,35 @@ function thVmenuDraw(said = '') {
   const means = said ? TH.vmeans || '' : '';
   if (!said) TH.vmeans = '';
   const cur = TH.meta ? TH.meta.id : null;
-  const one = TH.boards.length < 2;
-  let html = `<p class="section-label th-vhead">${esc(t('themes.board.boards'))}</p>`;
-  for (const ver of TH.boards) {
+  const one = TH.boards.length < 2 || (!(TH.meta && TH.meta.archived) && TH.boards.filter((v) => !v.archived).length < 2);
+  // the boards in use first, then an Archived section at the foot, folded with its count (archive, 13 December 2026),
+  // open of itself while the board on the canvas is in it
+  const active = TH.boards.filter((v) => !v.archived);
+  const shelved = TH.boards.filter((v) => v.archived);
+  const row = (ver) => {
     const on = ver.id === cur;
     const mark = ver.id === TH.chosen
       ? `<span class="th-vchosen" title="${escAttr(t('themes.board.current_tip'))}">${TH_CHOSEN_ICON}<span class="th-vchosen-word">${esc(t('themes.board.current'))}</span></span>` : '';
+    const shelf = ver.archived ? `<span class="th-varchmark">${esc(t('themes.board.archived_mark'))}</span>` : '';
     const name = on && TH.vedit === 'name'
       ? `<input type="text" class="th-vedit" id="th-vedit-name" value="${escAttr(ver.name)}" spellcheck="false" aria-label="${escAttr(t('themes.board.name_label'))}">`
-      : `<span class="th-vline"><span class="th-vlabel">${esc(ver.name)}</span>${thWithAi(ver.with_ai)}${ver.own && typeof tmbOwnMark === 'function' ? tmbOwnMark() : ''}${mark}</span>`;
+      : `<span class="th-vline"><span class="th-vlabel">${esc(ver.name)}</span>${thWithAi(ver.with_ai)}${ver.own && typeof tmbOwnMark === 'function' ? tmbOwnMark() : ''}${shelf}${mark}</span>`;
     const note = on && TH.vedit === 'note'
       ? `<textarea class="th-vedit" id="th-vedit-note" rows="3" spellcheck="true" placeholder="${escAttr(t('themes.board.note_placeholder'))}" aria-label="${escAttr(t('themes.board.note_label'))}">${esc(ver.note || '')}</textarea>`
       : (ver.note ? `<span class="th-vnote" title="${escAttr(ver.note)}">${esc(ver.note)}</span>` : '');
     // the PETs marked complete, with a small tick and the date, on the board it was marked on
     const done = TH.done && ver.id === TH.done.board
       ? `<span class="th-vdone">${TH_TICK_ICON}${esc(t('themes.board.complete', { units: TH.mode === 'gets' ? thGetWord(true) : t('themes.unit.pets') }))}<span class="th-vdone-date">${esc(dayOf(TH.done.at))}</span></span>` : '';
-    html += on
+    return on
       ? `<div class="th-vitem on"><span class="th-vcheck">${TH_TICK_ICON}</span><span class="th-vtext">${name}${done}${note}</span></div>`
       : `<button type="button" class="ghost th-vitem" tabindex="-1" data-switch="${escAttr(ver.id)}"><span class="th-vcheck"></span><span class="th-vtext">${name}${done}${note}</span></button>`;
+  };
+  let html = `<p class="section-label th-vhead">${esc(t('themes.board.active_boards'))}</p>`;
+  for (const ver of active) html += row(ver);
+  if (shelved.length) {
+    const open = TH.vshelf || shelved.some((v) => v.id === cur);
+    html += `<button type="button" class="ghost th-vshelf" tabindex="-1" data-vop="shelf" aria-expanded="${open}"><span class="th-vshelf-mark" aria-hidden="true">${open ? '\u25BE' : '\u25B8'}</span>${esc(t('themes.board.archived_fold', { n: shelved.length }))}</button>`;
+    if (open) for (const ver of shelved) html += row(ver);
   }
   const hasNote = !!(TH.meta && TH.meta.note);
   const named = (TH.meta && TH.meta.name) || t('themes.board.this');
@@ -8170,6 +8181,12 @@ function thVmenuDraw(said = '') {
     + `<button type="button" class="ghost" tabindex="-1" data-vop="duplicate" title="${escAttr(t('themes.board.duplicate_tip', { name: named }))}">${esc(t('themes.board.duplicate'))}</button>`
     + `<button type="button" class="ghost" tabindex="-1" data-vop="choose"${off || ` title="${escAttr(marked
       ? t('themes.board.unmark_tip') : t('themes.board.mark_tip'))}"`}>${esc(marked ? t('themes.board.unmark') : t('themes.board.mark'))}</button>`
+    // Archive keeps the board out of the main list and out of the exports, changing nothing on it; with one active
+    // board left it is off, and on an archived board it is Unarchive
+    + (TH.meta && TH.meta.archived
+      ? `<button type="button" class="ghost" tabindex="-1" data-vop="unarchive"${off || ` title="${escAttr(t('themes.board.unarchive_tip', { name: named }))}"`}>${esc(t('themes.board.unarchive'))}</button>`
+      : `<button type="button" class="ghost" tabindex="-1" data-vop="archive"${off || (active.length < 2
+        ? ` disabled title="${escAttr(t('themes.board.archive_last_tip'))}"` : ` title="${escAttr(t('themes.board.archive_tip', { name: named }))}"`)}>${esc(t('themes.board.archive'))}</button>`)
     + (TH.vedit === 'revision'
       ? `<div class="th-vrev"><input type="text" class="th-vedit" id="th-vedit-rev" placeholder="${escAttr(t('themes.revision.name_placeholder'))}" spellcheck="true" aria-label="${escAttr(t('themes.revision.name_label'))}">`
         + `<button type="button" class="ghost small" tabindex="-1" data-vop="revision-go">${esc(t('themes.revision.save'))}</button></div>`
@@ -8287,7 +8304,7 @@ function thTakeBoards(data) {
   if (Object.prototype.hasOwnProperty.call(data, 'chosen')) TH.chosen = data.chosen || null;
   if (Object.prototype.hasOwnProperty.call(data, 'complete')) TH.done = data.complete || null;
   const mine = TH.boards.find((x) => x.id === TH.meta.id);
-  if (mine) Object.assign(TH.meta, { name: mine.name, note: mine.note, updated: mine.updated }, mine.v ? { v: mine.v } : {});
+  if (mine) Object.assign(TH.meta, { name: mine.name, note: mine.note, updated: mine.updated, archived: mine.archived || null }, mine.v ? { v: mine.v } : {});
   thDrawBoard();
 }
 
@@ -8300,6 +8317,23 @@ async function thVSave(kind, value) {
   const data = await thBoardOp(kind === 'name' ? 'rename' : 'note',
     kind === 'name' ? { id: TH.meta.id, name: now } : { id: TH.meta.id, note: now });
   if (!data) return;
+  thTakeBoards(data);
+  if (TH.vmenu) thVmenuDraw();
+}
+
+/* Archive and Unarchive change nothing a board holds. Archiving the board on the canvas hands the canvas to the board
+   used most recently, which the answer carries as its current board, and the line says so. */
+async function thArchive(on) {
+  if (!TH.meta) return;
+  const was = TH.meta;
+  const data = await thBoardOp(on ? 'archive' : 'unarchive', { id: was.id });
+  if (!data) return;
+  if (data.version && data.version.id !== was.id) {
+    thVmenu(false);
+    thLoad(data);
+    say(t('themes.board.archived_moved', { name: was.name, to: data.version.name }), 6000);
+    return;
+  }
   thTakeBoards(data);
   if (TH.vmenu) thVmenuDraw();
 }
@@ -8379,7 +8413,7 @@ async function thPetsDone(mark) {
 }
 
 function thAskDelete() {
-  if (TH.boards.length < 2) { thVsaid(t('themes.board.last')); return; }
+  if (TH.boards.length < 2 || (!TH.meta.archived && TH.boards.filter((x) => !x.archived).length < 2)) { thVsaid(t('themes.board.last')); return; }
   const v = thLiveV();
   const parents = thParents(v);
   const themes = v.groups.filter((g) => parents[g.id] === undefined).length;
@@ -16529,6 +16563,9 @@ function themesBoot() {
     else if (what === 'pets-done') thPetsDone(true);
     else if (what === 'pets-reopen') thPetsDone(false);
     else if (what === 'delete') thAskDelete();
+    else if (what === 'archive') thArchive(true);
+    else if (what === 'unarchive') thArchive(false);
+    else if (what === 'shelf') { TH.vshelf = !TH.vshelf; thVmenuDraw(); }
     else if (what === 'send-board' && typeof tmbSend === 'function') tmbSend();
   });
   $('th-confirm-cancel').onclick = () => { TH.doomed = null; hide('th-confirm'); };

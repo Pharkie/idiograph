@@ -210,6 +210,19 @@ TOOLS = [
           "name": {"type": "string", "description": "The board's name, the next Board N when left out."},
           "show": SHOW},
          ["case"], writes="adds"),
+    mcp.tool("board_archive", "Archive a board", ("board", "archive"),
+         "Archive a PETs board, as Archive in the board menu does: it leaves the board list's main section for its "
+         "Archived section and is left out of the exports and the GETs' sources unless it is the one marked Current or "
+         "named. Nothing on the board changes and nothing is deleted. Archiving the board on the canvas puts the board "
+         "used most recently on it, which the answer names, and the only active board is refused. Archive one only when "
+         "the researcher asks. board_list says which boards are archived.",
+         {"case": mcp.CASE, "board": dict(mcp.TEXT, description="The board by its id, v4, or its name, Board 2.")},
+         ["case", "board"], writes="changes"),
+    mcp.tool("board_unarchive", "Bring an archived board back", ("board", "unarchive"),
+         "Bring an archived PETs board back into the board list's main section, as Unarchive in the board menu does. "
+         "Nothing on the board changes.",
+         {"case": mcp.CASE, "board": dict(mcp.TEXT, description="The board by its id, v4, or its name, Board 2.")},
+         ["case", "board"], writes="changes"),
     mcp.tool("board_delete", "Delete a board", ("board", "delete"),
          "Delete a PETs board, as Delete in the board menu does. The last board is refused. A copy of it as it stood, "
          "with its History, is kept first in the participant's _Archive. Delete one only when the researcher asks.",
@@ -1659,6 +1672,14 @@ TOOLS = [
          "Mark a GETs board as the Current board, the one the researcher is going with, as Mark as current does. The board as "
          "it stands is kept first in its History. Mark one only when the researcher asks.",
          {"board": GETS_BOARD}, ["board"], writes="marks"),
+    mcp.tool("gets_archive", "Archive a GETs board", ("gets", "archive"),
+         "Archive a GETs board, as Archive in the GETs board menu does: it leaves the board list's main section for its "
+         "Archived section. Nothing on the board changes and nothing is deleted. Archiving the board on the canvas puts "
+         "the board used most recently on it, and the only active board is refused. Archive one only when the researcher asks.",
+         {"board": GETS_BOARD}, ["board"], writes="changes"),
+    mcp.tool("gets_unarchive", "Bring an archived GETs board back", ("gets", "unarchive"),
+         "Bring an archived GETs board back into the board list's main section, as Unarchive does. Nothing on the board changes.",
+         {"board": GETS_BOARD}, ["board"], writes="changes"),
     mcp.tool("gets_delete", "Delete a GETs board", ("gets", "delete"),
          "Delete a GETs board, as Delete does. The last board is refused. A copy of it as it stood, with its "
          "History, is kept first in the _Archive beside the GETs file. Delete one only when the researcher asks.",
@@ -1835,7 +1856,7 @@ def arguments(t: dict, given: dict, args):
     if (command, act) == ("board", "drawn-on"):
         args.pet, args.statement = given.get("pet"), given.get("statement")
     if (command == "board" and act in ("show", "apply", "current", "export", "canvas", "rename", "duplicate", "delete",
-                                       "note", "history", "revision", "restore", "copy", "drawn-on")
+                                       "archive", "unarchive", "note", "history", "revision", "restore", "copy", "drawn-on")
             or command == "gets"):
         args.board = given.get("board")
     # a board's note and History, the GETs boards' and the study's settings (26 October)

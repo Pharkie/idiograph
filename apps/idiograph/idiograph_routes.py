@@ -10239,7 +10239,7 @@ def api_board_order(body: dict) -> dict:
 
 def api_themes_versions(body: dict) -> dict:
     """The named boards of a case's themes, with `op` of `new`, `duplicate`, `rename`, `note`,
-    `switch`, `delete` or `choose`, `id` for the board it acts on and `name` or `note` where they
+    `switch`, `delete`, `archive`, `unarchive` or `choose`, `id` for the board it acts on and `name` or `note` where they
     apply. `choose` marks the board `id` names as the Current board, and `id` of null clears the
     mark. `complete` marks the PETs complete on the Current board, refused while none is marked,
     and `reopen` takes that mark off. The route keeps the name it had when the boards were versions.
@@ -10827,7 +10827,7 @@ def api_stamp(body: dict) -> dict:
 
 def api_gets_ops(body: dict) -> dict:
     """The GETs boards, with `op` of `new`, `duplicate`, `rename`, `note`, `switch`, `delete`,
-    `choose`, `complete` or `reopen`, in the shape of the PETs board ops. `complete` marks GETs
+    `choose`, `archive`, `unarchive`, `complete` or `reopen`, in the shape of the PETs board ops. `complete` marks GETs
     complete, refused while a case of the study is not in from its marked board unchanged. With
     `dry_run` (26 October, for the agents' gets ops) every check is made, nothing is written, and the
     answer is the op's own (see `gets.version_op`)."""

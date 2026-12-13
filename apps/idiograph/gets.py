@@ -607,7 +607,8 @@ def source_board(data: dict | None) -> tuple[dict | None, bool]:
     chosen = themes.chosen_of(data)
     if chosen:
         return themes.find_version(data, chosen), False
-    return themes.current_version(data), False
+    # an archived board is a source only when it is marked complete or the Current board (archive, 13 December 2026)
+    return themes.usable_version(data), False
 
 
 def at_timepoint(entry: dict, fn, *args):
@@ -1641,6 +1642,10 @@ def save(root: Path, books: list[dict], version: dict, revision=None) -> dict:
         lay_in(kept, cards_of(case, data["cases"][case]), data)
     kept.update(id=bid, created=str(was.get("created") or when), updated=when,
                 name=str(was.get("name") or FIRST_NAME), note=str(was.get("note") or ""))
+    # whether the board is archived is the board ops' alone, never the page's
+    kept.pop(themes.ARCHIVED, None)
+    if themes.archived_of(was):
+        kept[themes.ARCHIVED] = was[themes.ARCHIVED].strip()
     # what an AI agent did to the board is the file's, as on the PETs screen, and so is what New AI
     # board made it from
     for key in themes.AGENT_KEYS:
@@ -1795,6 +1800,7 @@ def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool
             copy.pop(key, None)
         for key in themes.AGENT_KEYS:
             copy.pop(key, None)
+        copy.pop(themes.ARCHIVED, None)
         name = " ".join(str(body.get("name") or "").split())
         copy.update(id=_next_board(boards), name=themes._free_name(boards, name or f"{copy['name']} copy"),
                     note="", created=when, updated=when)
@@ -1819,14 +1825,36 @@ def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool
     elif op == "delete":
         if len(boards) == 1:
             raise WorkbookError(i18n.t("server.last_board_cannot_deleted_nothing"))
+        if not themes.archived_of(target) and themes.next_active(boards, data, vid) is None:
+            raise WorkbookError(i18n.t("server.last_board_cannot_deleted_nothing"))
         at = boards.index(target)
         boards.remove(target)
         if current == vid:
-            current = str(boards[max(0, at - 1)].get("id"))
+            current = str(themes.board_after_delete(boards, at).get("id"))
         if str(data.get("chosen")) == vid:
             data.pop("chosen", None)
             if len(boards) == 1:
                 data["chosen"] = str(boards[0].get("id"))
+    elif op == "archive":
+        # as on the PETs screen: nothing the board holds changes, and the canvas goes to the most recently used
+        # active board when the board archived is on it (see `themes.version_op`)
+        if themes.archived_of(target):
+            return {"op": op, "dry_run": True, "current": current} if dry_run else dict(answer(data, cases, data), op=op)
+        away = themes.next_active(boards, data, vid)
+        if away is None:
+            raise WorkbookError(i18n.t("server.only_active_board_cannot_archived_nothing"))
+        target[themes.ARCHIVED] = when
+        if current == vid:
+            current = str(away.get("id"))
+    elif op == "unarchive":
+        if not themes.archived_of(target):
+            return {"op": op, "dry_run": True, "current": current} if dry_run else dict(answer(data, cases, data), op=op)
+        target.pop(themes.ARCHIVED, None)
+    held = str(data.get("current")) if str(data.get("current")) in ids else ids[0]
+    if current != held and held in {str(b.get("id")) for b in boards}:
+        data[themes.RECENT] = ([held] + [x for x in themes.recent_ids(data) if x not in (held, current)])[:themes.RECENT_KEEP]
+    elif current in themes.recent_ids(data):
+        data[themes.RECENT] = [x for x in themes.recent_ids(data) if x != current]
     data["boards"] = boards
     data["current"] = current
     if dry_run:

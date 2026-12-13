@@ -160,11 +160,19 @@ DISCARDED = "Set aside"
 LOOSE = "loose"
 SET_ASIDE = "Set aside"
 STARTS = ("empty", "canvas")
-OPS = ("new", "duplicate", "rename", "note", "switch", "delete", "choose", "complete", "reopen")
+OPS = ("new", "duplicate", "rename", "note", "switch", "delete", "choose", "complete", "reopen", "archive", "unarchive")
 # A board laid out whole by the server arrives as a board of its own, through the same op as the rest,
 # so the file stays one shape: an agent's board make and a REFI-QDA import. The board menu never asks
 # for it.
 PROPOSE = "propose"
+# A board archived (archive, 13 December 2026, idg-9pk): kept out of the board picker's main list and out of what the
+# exports and the GETs take their boards from, never deleted and never changed. `archived` is the time it was archived,
+# kept on the board beside its name and note, which are no part of what it holds, and `recent` the file's list of the
+# boards that were on the canvas before the one that is, the latest first, which says which board an archive hands the
+# canvas to.
+ARCHIVED = "archived"
+RECENT = "recent"
+RECENT_KEEP = 20
 # What a board can do with its themes and its history, through `/api/themes-boards`: copy a theme
 # to another board, keep a revision by hand, show one, and restore one.
 BOARD_OPS = ("copy", "revision", "view", "restore")
@@ -1897,6 +1905,8 @@ def normalise(version: dict, live: set[str] | None = None) -> dict:
     origin = origin_of(version.get(ORIGIN))
     if origin:
         out[ORIGIN] = origin
+    if isinstance(version.get(ARCHIVED), str) and version[ARCHIVED].strip():
+        out[ARCHIVED] = version[ARCHIVED].strip()
     return out
 
 
@@ -2395,6 +2405,58 @@ def current_version(data: dict | None) -> dict | None:
     return next((v for v in boards if v.get("id") == data.get("current")), boards[0])
 
 
+def archived_of(board: dict | None) -> bool:
+    """Whether a board is archived (see `ARCHIVED`)."""
+    return bool(isinstance(board, dict) and isinstance(board.get(ARCHIVED), str) and board[ARCHIVED].strip())
+
+
+def recent_ids(data: dict | None) -> list[str]:
+    """The ids of the boards left on the canvas before the one that is, the latest first, only those the file holds."""
+    ids = {str(b.get("id")) for b in boards_of(data)}
+    held = (data or {}).get(RECENT)
+    out: list[str] = []
+    for x in held if isinstance(held, list) else []:
+        if str(x) in ids and str(x) not in out:
+            out.append(str(x))
+    return out
+
+
+def board_after_delete(rest: list, at: int) -> dict:
+    """The board the canvas goes to when the board it was on, at index at, is deleted: the one before it in the
+    list as always, or the nearest active one to it when that one is archived (13 December 2026)."""
+    first = max(0, at - 1)
+    order = list(range(first, -1, -1)) + list(range(first + 1, len(rest)))
+    return next((rest[j] for j in order if not archived_of(rest[j])), rest[first])
+
+
+def next_active(boards: list[dict], data: dict | None, leaving: str, current_at: int = 0) -> dict | None:
+    """The active board an archive hands the canvas to: the most recently used one that is not `leaving`, else the one
+    nearest it in the file's order, before it first. None when no other board is active."""
+    live = [b for b in boards if not archived_of(b) and str(b.get("id")) != str(leaving)]
+    if not live:
+        return None
+    by_id = {str(b.get("id")): b for b in live}
+    for rid in recent_ids(data):
+        if rid in by_id:
+            return by_id[rid]
+    ids = [str(b.get("id")) for b in boards]
+    at = ids.index(str(leaving)) if str(leaving) in ids else 0
+    return sorted(live, key=lambda b: (abs(ids.index(str(b.get("id"))) - at), ids.index(str(b.get("id"))) > at))[0]
+
+
+def usable_version(data: dict | None) -> dict | None:
+    """The board an export or a GETs source takes when none is named: the board the file names as current, unless it
+    is archived, and then the most recently used active board (an archived board is taken only when it is named or
+    marked the Current board)."""
+    chosen = chosen_of(data)
+    if chosen:
+        return find_version(data, chosen)
+    board = current_version(data)
+    if board is None or not archived_of(board):
+        return board
+    return next_active(boards_of(data), data, str(board.get("id"))) or board
+
+
 def find_version(data: dict | None, vid) -> dict | None:
     return next((v for v in boards_of(data) if str(v.get("id")) == str(vid)), None)
 
@@ -2770,6 +2832,9 @@ def summary(version: dict, raw: dict | None = None) -> dict:
     said = made_said(version)
     if said:
         out["with_ai"] = said
+    # a board archived says when
+    if (version.get(ARCHIVED) or (raw or {}).get(ARCHIVED)):
+        out[ARCHIVED] = str(version.get(ARCHIVED) or raw.get(ARCHIVED))
     # a reviewer's own board of a participant someone else works on (see `OWN_FILE`)
     if version.get(OWN) or (raw or {}).get(OWN):
         out[OWN] = True
@@ -2970,6 +3035,10 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
         followed = words_kept(kept, was, workbook, read)
         kept.update(created=str(was.get("created") or kept["created"]),
                     name=str(was.get("name") or kept["name"]), note=str(was.get("note") or ""))
+        # whether the board is archived is the board ops' too, so a save never puts back what it carried
+        kept.pop(ARCHIVED, None)
+        if isinstance(was.get(ARCHIVED), str) and was[ARCHIVED].strip():
+            kept[ARCHIVED] = was[ARCHIVED].strip()
         # what an agent did to the board is the file's, and the page never sends it
         for key in AGENT_KEYS:
             kept.pop(key, None)
@@ -5926,6 +5995,7 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
         made = normalise(body.get("version") if isinstance(body.get("version"), dict) else {})
         # a board laid out whole starts with no sticky notes, which are his alone
         made.pop("notes", None)
+        made.pop(ARCHIVED, None)
         made.update(id=_next_id(versions), name=board_name(versions, str(body.get("name") or "")),
                     note=str(body.get("note") or "").strip(), created=when, updated=when)
         # who made it, and the hash of the board as it was made, which his first change is told by
@@ -5948,6 +6018,8 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
             copy.pop(key, None)
         # and a copy of a board brought in from a shared copy is his, not the other analyst's
         copy.pop(ORIGIN, None)
+        # and a copy of an archived board is active
+        copy.pop(ARCHIVED, None)
         for key in AGENT_KEYS:
             copy.pop(key, None)
         name = str(body.get("name") or "").strip()
@@ -5977,15 +6049,41 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
     elif op == "delete":
         if len(versions) == 1:
             raise WorkbookError(i18n.t("server.last_board_cannot_deleted_nothing"))
+        # the only active board is never deleted while archived boards remain, and the canvas goes to the board before
+        # it as always, or the nearest active one when that one is archived
+        if not archived_of(target) and next_active(versions, data, vid) is None:
+            raise WorkbookError(i18n.t("server.last_board_cannot_deleted_nothing"))
         at = versions.index(target)
         versions.remove(target)
         if current == vid:
-            current = str(versions[max(0, at - 1)].get("id"))
+            current = str(board_after_delete(versions, at).get("id"))
         if str(data.get("chosen")) == vid:
             data.pop("chosen", None)
             # the Current board deleted with one board left marks that one, the only one to go with
             if len(versions) == 1:
                 data["chosen"] = str(versions[0].get("id"))
+    elif op == "archive":
+        # an archive changes nothing a board holds, not even when it was last saved, and leaves the canvas where it
+        # was unless the board archived is on it, which hands it to the most recently used active board
+        if archived_of(target):
+            return {"op": op, "dry_run": True, "current": current} if dry_run else dict(state(workbook, case, read), op=op)
+        away = next_active(versions, data, vid)
+        if away is None:
+            raise WorkbookError(i18n.t("server.only_active_board_cannot_archived_nothing"))
+        target[ARCHIVED] = when
+        if current == vid:
+            current = str(away.get("id"))
+    elif op == "unarchive":
+        if not archived_of(target):
+            return {"op": op, "dry_run": True, "current": current} if dry_run else dict(state(workbook, case, read), op=op)
+        target.pop(ARCHIVED, None)
+    # the board left on the canvas goes to the head of the file's recent boards, which an archive reads
+    held_current = str(data.get("current")) if str(data.get("current")) in ids else (ids[0] if ids else "")
+    live_ids = {str(v.get("id")) for v in versions}
+    if current != held_current and held_current in live_ids:
+        data[RECENT] = ([held_current] + [x for x in recent_ids(data) if x not in (held_current, current)])[:RECENT_KEEP]
+    elif current in recent_ids(data):
+        data[RECENT] = [x for x in recent_ids(data) if x != current]
 
     if dry_run:
         return {"op": op, "dry_run": True, "current": current}
@@ -6013,7 +6111,7 @@ def pick_version(data: dict | None, vid=None) -> dict | None:
     """The board named, or the current one when none is. None when the file has no such board."""
     if vid:
         return find_version(data, vid)
-    return current_version(data)
+    return usable_version(data)
 
 
 def parents_of(groups: list[dict]) -> dict[str, str]:

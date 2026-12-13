@@ -164,10 +164,10 @@ takes a project by its name, and with neither the server reads every project, as
 does.
 
 The tools are `cases`, `search`, `statements`, `board_list`, `board_show`, `board_drawn_on`, `board_compare`, `board_new`,
-`board_apply`, `board_current`, `board_canvas`, `board_rename`, `board_duplicate`, `board_delete`,
+`board_apply`, `board_current`, `board_canvas`, `board_rename`, `board_duplicate`, `board_archive`, `board_unarchive`, `board_delete`,
 `board_export`, `gets_export`, `trajectories_export`, `transcript_export`, `codes_export`, `gets_show`, `gets_apply`, `gets_take`, `gets_colour`, `turn_show`, `turn_write`, `turn_edit`, `turn_interviewer_note`, `turn_assign`, `turn_assign_undo`, `turn_trim`, `turn_trim_undo`, `import`, `audio_offset`, `audio_attach`, `quote_heading`, `transcript_replace`, `transcript_replace_undo`, `validate`, `hold`, `hold_show`, `agent_log`, `project_send`, `project_send_list`, `project_export_qdpx`, `project_open_copy`, `project_add_transcripts`, `project_boards_in`, `project_set`, `project_show`, `project_history`, `names_list`, `names_check`, `names_replace`, `names_remove`, `names_add`, `names_set`, `project_new`, `participant_rename`, `participant_complete` `participant_export`, `participant_set`, `participant_show`, `demographics_show`, `demographics_apply`, `demographics_move_tags`,
 `board_note`, `board_history`, `board_revision`, `board_restore`, `board_copy`, `board_complete`, `gets_fresh`, `gets_duplicate`,
-`gets_rename`, `gets_note`, `gets_canvas`, `gets_current`, `gets_delete`, `gets_complete`, `gets_history`,
+`gets_rename`, `gets_note`, `gets_canvas`, `gets_current`, `gets_archive`, `gets_unarchive`, `gets_delete`, `gets_complete`, `gets_history`,
 `gets_revision`, `gets_restore`, `gets_subs`, `gets_settings` and `gets_settings_set`,
 each the command of its name with the command's arguments as its inputs. A structure the command
 line reads from a file goes in as the tool's input: `pets` and `not_placed` for `board_new`,
@@ -1755,13 +1755,27 @@ The board menu's other acts, each as the app does it, each with `--note`, `--too
 idiograph board canvas Rowan "Board 2" --note "Show me board 2" --tool "Claude Code"
 idiograph board rename Rowan "Board 5" "Ordered by strength" --note "Call it that" --tool "Claude Code"
 idiograph board duplicate Rowan "Board 5" --name "Board 5 trial" --note "Try a copy" --tool "Claude Code"
+idiograph board archive Rowan "Board 4" --note "Put the old board away" --tool "Claude Code"
+idiograph board unarchive Rowan "Board 4" --note "Bring it back" --tool "Claude Code"
 idiograph board delete Rowan "Board 6" --note "Drop the trial" --tool "Claude Code"
 ```
+
+`archive` and `unarchive` are the board menu's Archive and Unarchive, and `gets archive` and `gets unarchive` the GETs
+board menu's, each with the same `--note`, `--tool` and `--dry-run` (MCP: `board_archive`, `board_unarchive`,
+`gets_archive`, `gets_unarchive`). An archived board stays in the participant's file exactly as it was: only an `archived`
+time is put beside its name and note, and nothing goes into its History. The researcher's board picker lists it in
+Archived at its foot, not among the active boards. `board list` gives each board `archived` (the time, or false) and says
+"archived" in its line; `board show` and `gets show` read an archived board as they read any other. Exports that name no
+board, and the GETs' source board when none is marked PETs complete or Current, never take an archived board that is only
+on the canvas: they take the board used most recently that is active, and an archived board is taken when it is named or
+marked the Current board. Archiving the board on the canvas puts the most recently used active board on it, which the
+answer names (`canvas`), and the only active board cannot be archived: it is refused with nothing written. Archiving a
+board archived already, or unarchiving one that is not, writes nothing. Archive one only when they ask.
 
 `canvas` puts a board on the canvas and changes nothing on any board. `rename` keeps the board first
 in its History, as "Renamed from " with its old name and their request. `duplicate` copies a board
 under a new name, its own name and "copy" when you give none, with no History of its own and a note
-that names your tool and their request, and leaves the board copied as it was. `delete` takes a board out and refuses the last one. It has no History to undo it, so a copy of
+that names your tool and their request, and leaves the board copied as it was. `delete` takes a board out and refuses the last one (`archive` is the way to put a board out of the way and keep it). It has no History to undo it, so a copy of
 the board as it stood, with its History, goes first into the participant's `_Archive/` as JSON, and the
 answer names it. Rename, duplicate or delete one only when they ask.
 

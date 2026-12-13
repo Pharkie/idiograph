@@ -2028,6 +2028,7 @@ OPS_SAID = {
     ("board", "restore"): (lambda: i18n.t("agentchanges.op.board_restore")), ("board", "revision"): (lambda: i18n.t("agentchanges.op.board_revision")),
     ("board", "current"): (lambda: i18n.t("agentchanges.op.board_current")), ("board", "complete"): (lambda: i18n.t("agentchanges.op.board_complete")),
     ("board", "copy"): (lambda: i18n.t("agentchanges.op.board_copy")), ("board", "canvas"): (lambda: i18n.t("agentchanges.op.board_canvas")),
+    ("board", "archive"): (lambda: i18n.t("agentchanges.op.board_archive")), ("board", "unarchive"): (lambda: i18n.t("agentchanges.op.board_unarchive")),
     ("gets", "apply"): (lambda: i18n.t("agentchanges.op.gets_apply")), ("gets", "take"): (lambda: i18n.t("agentchanges.op.gets_take")),
     ("turn", "write"): (lambda: i18n.t("agentchanges.op.turn_write")), ("turn", "edit"): (lambda: i18n.t("agentchanges.op.turn_edit")),
     ("turn", "interviewer-note"): (lambda: i18n.t("agentchanges.op.turn_note")), ("transcript", "replace"): (lambda: i18n.t("agentchanges.op.replace")),

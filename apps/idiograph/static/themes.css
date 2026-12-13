@@ -1113,6 +1113,12 @@
   overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden; }
 .th-vitem.on .th-vnote { color: var(--ink-soft); }
+/* Archived: a fold at the foot of the board list with its count, and the mark by an archived board's name */
+.th-vmenu button.ghost.th-vshelf { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left;
+  padding: 6px 10px 6px 8px; font-size: 13px; color: var(--ink-soft); }
+.th-vshelf-mark { flex: none; width: 14px; font-size: 11px; text-align: center; }
+.th-varchmark { font-size: 11px; letter-spacing: .02em; color: var(--ink-faint); border: 1px solid var(--field-edge);
+  border-radius: 3px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
 .th-vedit {
   width: 100%; background: var(--paper); border: 1px solid var(--field-edge); border-radius: 3px;
   padding: 5px 8px; font-size: 13px; line-height: 1.45; color: var(--ink);

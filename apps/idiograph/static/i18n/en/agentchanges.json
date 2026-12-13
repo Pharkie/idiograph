@@ -108,6 +108,8 @@
   "agentchanges.op.board_complete": "Marked the PETs complete, or reopened them",
   "agentchanges.op.board_copy": "Copied a PET to another board",
   "agentchanges.op.board_canvas": "Put a board on the canvas",
+  "agentchanges.op.board_archive": "Archived a board",
+  "agentchanges.op.board_unarchive": "Brought an archived board back",
   "agentchanges.op.gets_apply": "Changed the GETs",
   "agentchanges.op.gets_take": "Took a participant's changes into the GETs",
   "agentchanges.op.turn_write": "Wrote a passage's statements",

@@ -396,7 +396,7 @@ def pick_board(data: dict | None, name: str | None, default: str = "chosen") -> 
                 return b
         raise cli.Refused(i18n.t("cli.pick_board.no_board_called_the_boards", name=name, list=', '.join(str(b.get('name')) for b in boards)))
     chosen = themes.chosen_of(data) if default == "chosen" else None
-    return themes.find_version(data, chosen) if chosen else themes.current_version(data)
+    return themes.find_version(data, chosen) if chosen else themes.usable_version(data)
 
 
 # ------------------------------------------------------------------ ids
@@ -2776,6 +2776,8 @@ def board_entry(board: dict, data: dict, read: dict | None = None) -> dict:
     for key in themes.AGENT_KEYS:
         if v.get(key):
             out[key] = v[key]
+    # a board archived says when (archive, 13 December 2026), the others say false
+    out["archived"] = board.get(themes.ARCHIVED) if themes.archived_of(board) else False
     # a reviewer's own board of a participant someone else works on, kept apart in their copy (ownboards)
     if board.get(themes.OWN):
         out["own"] = True
@@ -2790,6 +2792,7 @@ def cmd_board_list(p: Project, args) -> tuple:
     lines = [f"{b['case']}: {i18n.t('cli.n.board', n=len(boards))}" if boards else i18n.t("cli.board_list.no_boards_yet", case=b['case'])]
     for x in boards:
         marks = [w for w, on in ((i18n.t("cli.said.the_current_board"), x["current"]), (i18n.t("cli.said.on_the_canvas"), x["canvas"]),
+                                        (i18n.t("cli.said.archived"), x.get("archived")),
                                         (i18n.t("team_board.cli.own"), x.get("own"))) if on]
         lines.append(i18n.t("cli.board_list.placed_not_placed_set_aside_stacked", id=x['id'], name=x['name'], v_=' (' + ', '.join(marks) + ')' if marks else '', pets=i18n.t("cli.n.pet", n=x['pets']), placed=x['placed'], not_placed=x['not_placed'], discarded=x['discarded'], stacked=x['stacked'], revisions=i18n.t("cli.n.revision", n=x['revisions'])))
         if x["note"]:
@@ -4210,6 +4213,60 @@ def cmd_board_canvas(p: Project, args) -> tuple:
         themes.version_op(book, "switch", {"id": vid}, case_name(book))
     text = (i18n.t("cli.board_canvas.is_now_on_the_canvas_on", name=name, case=b['case'], get=was.get('name')))
     return dict(out, changed=True, said=text), [text]
+
+
+def archive_said(act: str, name: str, where: str, state: str, shown: str, dry: bool) -> str:
+    """The line an archive or an unarchive answers with, for a PETs board (`where` the participant) and a GETs board
+    alike: what it did or would do, and for an archive of the board on the canvas the board that comes onto it."""
+    moved = i18n.t("cli.archive.canvas_moved", shown=shown) if shown else ""
+    if state == "already":
+        return i18n.t("cli.archive.already", name=name, where=where)
+    if dry:
+        return (i18n.t("cli.archive.dry_archive", name=name, where=where, moved=moved) if act == "archive"
+                else i18n.t("cli.archive.dry_unarchive", name=name, where=where))
+    return (i18n.t("cli.archive.archive", name=name, where=where, moved=moved) if act == "archive"
+            else i18n.t("cli.archive.unarchive", name=name, where=where))
+
+
+def cmd_board_archive(p: Project, args, act: str = "archive") -> tuple:
+    """Archive a board, as Archive in the board menu does, through `version_op`'s `archive`, or with `unarchive`
+    bring it back: a flag on the board, none of what it holds changing, so nothing goes into its History. An archived
+    board leaves the board picker's main list for its Archived section and the exports and the GETs' sources, and
+    stays openable and in the participant's file. Archiving the board on the canvas hands the canvas to the most
+    recently used active board, which the answer names, and the only active board is refused."""
+    b, book = housekeeping(p, args)
+    with wb_mod.case_held(book, boards=True):
+        data = load_board_file(book)
+        board = pick_board(data, args.board)
+        name, vid = str(board.get("name")), str(board.get("id"))
+        held = themes.archived_of(board)
+        out = {"case": b["case"], "board": vid, "name": name, "archived": act == "archive"}
+        where = f" on {b['case']}"
+        if held == (act == "archive"):
+            text = archive_said(act, name, where, "already", "", False)
+            return dict(out, changed=False, said=text), [text]
+        try:
+            dry = themes.version_op(book, act, {"id": vid}, case_name(book), dry_run=True)
+        except WorkbookError as exc:
+            raise cli.Refused(str(exc))
+        away = str(dry.get("current"))
+        shown = ""
+        if act == "archive" and away != str((on_canvas(data) or {}).get("id")):
+            shown = str((themes.find_version(data, away) or {}).get("name") or "")
+        if args.dry_run:
+            text = archive_said(act, name, where, "", shown, True)
+            return dict(out, dry_run=True, said=text), [text]
+        try:
+            themes.version_op(book, act, {"id": vid}, case_name(book))
+        except WorkbookError as exc:
+            raise cli.Refused(str(exc))
+    text = archive_said(act, name, where, "", shown, False)
+    return dict(out, changed=True, canvas=shown or None, said=text), [text]
+
+
+def cmd_board_unarchive(p: Project, args) -> tuple:
+    """Bring an archived board back into the board picker's main list (see `cmd_board_archive`)."""
+    return cmd_board_archive(p, args, "unarchive")
 
 
 def cmd_board_rename(p: Project, args) -> tuple:
@@ -6326,6 +6383,35 @@ def cmd_gets_canvas(p: Project, args) -> tuple:
         gets_op(p, "switch", {"id": vid})
     text = i18n.t("cli.gets.canvas", name=name, was=was.get("name"))
     return dict(out, changed=True, said=text), [text]
+
+
+def cmd_gets_archive(p: Project, args, act: str = "archive") -> tuple:
+    """A GETs board archived, as Archive in the GETs board menu does, through `version_op`'s `archive`, or brought
+    back with `unarchive`: see `cmd_board_archive`, which it answers the same way."""
+    gets_request(args)
+    with locks.root(p.root):
+        data, board = gets_named(p, args)
+        name, vid = str(board.get("name")), str(board.get("id"))
+        out = {"board": vid, "name": name, "archived": act == "archive"}
+        if themes.archived_of(board) == (act == "archive"):
+            text = archive_said(act, name, "", "already", "", False)
+            return dict(out, changed=False, said=text), [text]
+        dry = gets_op(p, act, {"id": vid}, dry=True)
+        away = str(dry.get("current"))
+        shown = ""
+        if act == "archive" and away != str((themes.current_version(data) or {}).get("id")):
+            shown = str((themes.find_version(data, away) or {}).get("name") or "")
+        if args.dry_run:
+            text = archive_said(act, name, "", "", shown, True)
+            return dict(out, dry_run=True, said=text), [text]
+        gets_op(p, act, {"id": vid})
+    text = archive_said(act, name, "", "", shown, False)
+    return dict(out, changed=True, canvas=shown or None, said=text), [text]
+
+
+def cmd_gets_unarchive(p: Project, args) -> tuple:
+    """A GETs board brought back from the Archived section (see `cmd_gets_archive`)."""
+    return cmd_gets_archive(p, args, "unarchive")
 
 
 def cmd_gets_current(p: Project, args) -> tuple:
@@ -9344,6 +9430,8 @@ COMMANDS = {("cases", None): cmd_cases, ("statements", None): cmd_statements,
             ("board", "import"): cmd_board_import, ("gets", "import"): cmd_gets_import,
             ("board", "apply"): cmd_board_apply, ("board", "current"): cmd_board_current,
             ("board", "export"): cmd_board_export, ("board", "canvas"): cmd_board_canvas,
+            ("board", "archive"): cmd_board_archive, ("board", "unarchive"): cmd_board_unarchive,
+            ("gets", "archive"): cmd_gets_archive, ("gets", "unarchive"): cmd_gets_unarchive,
             ("board", "rename"): cmd_board_rename, ("board", "duplicate"): cmd_board_duplicate,
             ("board", "fresh"): cmd_board_fresh,
             ("board", "delete"): cmd_board_delete,
@@ -9523,6 +9611,13 @@ def arguments(sub, common, writes) -> None:
     x = board.add_parser("canvas", parents=[common, writes], help="put a board on the canvas")
     x.add_argument("case")
     x.add_argument("board")
+    x = board.add_parser("archive", parents=[common, writes],
+                         help="archive a board: it leaves the board list's main section for Archived, nothing on it changes")
+    x.add_argument("case")
+    x.add_argument("board")
+    x = board.add_parser("unarchive", parents=[common, writes], help="bring an archived board back into the board list")
+    x.add_argument("case")
+    x.add_argument("board")
     x = board.add_parser("rename", parents=[common, writes], help="rename a board")
     x.add_argument("case")
     x.add_argument("board")
@@ -9678,6 +9773,11 @@ def arguments(sub, common, writes) -> None:
     x.add_argument("board")
     x.add_argument("text", help="the board's note, the researcher's words, or empty to take it off")
     x = g.add_parser("canvas", parents=[common, writes], help="put a GETs board on the canvas")
+    x.add_argument("board")
+    x = g.add_parser("archive", parents=[common, writes],
+                     help="archive a GETs board: it leaves the board list's main section for Archived, nothing on it changes")
+    x.add_argument("board")
+    x = g.add_parser("unarchive", parents=[common, writes], help="bring an archived GETs board back into the board list")
     x.add_argument("board")
     x = g.add_parser("current", parents=[common, writes], help="mark a GETs board as the Current board")
     x.add_argument("board")
