@@ -181,7 +181,7 @@ const $ = (id) => {
 };
 let TH = { live: true, face: 'canvas', meta: { id: 'b1' }, mode: 'pets', path: 'bees.xlsx', v: {} };
 for (const name of ['thTitleDone', 'thTableTitleDone', 'thMenuClose', 'thCountFit', 'thCorners', 'thTableDraw', 'thMeasure', 'thPlace',
-  'thMapPlace', 'thPaletteFit']) globalThis[name] = () => calls.push(name);
+  'thMapPlace', 'thPaletteFit', 'thZoomLabel']) globalThis[name] = () => calls.push(name);
 const thFaceKeep = (mode, path, board, face) => calls.push('keep ' + face);
 const seen = () => { const sw = $('th-faces'); return { shown: !sw.hidden, on: sw.kids.filter((k) => k.attrs['aria-checked'] === 'true').map((k) => k.dataset.face),
   table: $('themes').set.has('table-face'), tableShown: !$('th-table').hidden }; };

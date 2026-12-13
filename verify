@@ -33,7 +33,10 @@ carries unrelated edits most of the time, and that is not a failure.
 
 THE SNAPSHOT. Every run checks a frozen copy, never the tree itself. It clones
 every tracked file and every untracked unignored one (APFS clonefile, so no bytes
-are copied) into $IDIOGRAPH_VERIFY_TMP/idiograph-verify-snap-<pid>/, freezes a copy
+are copied) into $IDIOGRAPH_VERIFY_WORK/idiograph-verify-snap-<pid>/ (default
+~/Developer/.idiograph-verify, which Adam's virus scanner leaves alone, where /tmp
+had every run's copy scanned as it was written, 13 December 2026; with
+IDIOGRAPH_VERIFY_TMP set and no IDIOGRAPH_VERIFY_WORK, that folder), freezes a copy
 of the index beside it, and hashes the copy into a git tree object through a
 temporary index. That tree is `snap=` on the verdict, so a commit can be checked
 against what passed. An edit or a commit in the real tree mid-run changes nothing
@@ -153,6 +156,11 @@ TMP = Path(os.environ.get("IDIOGRAPH_VERIFY_TMP", "").strip() or "/tmp")
 COMMIT_LOCK = TMP / "idiograph-verify.lock"
 RUN_LOCK = TMP / "idiograph-verify-run.lock"
 SNAP_PREFIX = "idiograph-verify-snap-"
+# The snapshot and ./commit's work folder live apart from the locks: the locks stay in /tmp, which
+# every worktree's gate shares, and the copies go where the virus scanner does not look (13 December).
+WORK = Path(os.environ.get("IDIOGRAPH_VERIFY_WORK", "").strip()
+            or (TMP if os.environ.get("IDIOGRAPH_VERIFY_TMP", "").strip()
+                else Path.home() / "Developer" / ".idiograph-verify"))
 COMMIT_PREFIX = "idiograph-commit-"
 COMMIT_WAIT = 180.0
 VERIFY_DIR = ROOT / ".verify"
@@ -500,8 +508,8 @@ def remove_tree(base: Path, links: list[Path] | None = None) -> bool:
 
 def sweep_stale_work() -> None:
     """Remove a snapshot or commit folder left by a run that died before its cleanup."""
-    for prefix in (SNAP_PREFIX, COMMIT_PREFIX):
-        for path in TMP.glob(prefix + "*"):
+    for prefix, place in ((p, d) for p in (SNAP_PREFIX, COMMIT_PREFIX) for d in dict.fromkeys((TMP, WORK))):
+        for path in place.glob(prefix + "*"):
             match = re.fullmatch(re.escape(prefix) + r"(\d+)", path.name)
             if match and path.is_dir() and not path.is_symlink() and not pid_alive(int(match.group(1))):
                 remove_tree(path)
@@ -1631,7 +1639,8 @@ def gate_run(mode: str, place: MachinePlace | None) -> int:
         print(f"[lock] a run holds {RUN_LOCK}, PID {run_lock.holder()}")
         emit(verdict(False, mode, head_sha(), tree_state(), "locked"))
         return 1
-    base = TMP / f"{SNAP_PREFIX}{os.getpid()}"
+    WORK.mkdir(parents=True, exist_ok=True)
+    base = WORK / f"{SNAP_PREFIX}{os.getpid()}"
     held: list[View] = []
     try:
         if place:
@@ -1793,7 +1802,8 @@ def commit_main(argv: list[str]) -> int:
     if not lock.wait(COMMIT_WAIT, "a run taking its snapshot, or another commit"):
         print(f"[lock] gave up on {COMMIT_LOCK} after {COMMIT_WAIT:.0f}s, PID {lock.holder()} holds it")
         return commit_verdict(False, reason="locked")
-    work = TMP / f"{COMMIT_PREFIX}{os.getpid()}"
+    WORK.mkdir(parents=True, exist_ok=True)
+    work = WORK / f"{COMMIT_PREFIX}{os.getpid()}"
     try:
         sweep_stale_work()
         remove_tree(work)

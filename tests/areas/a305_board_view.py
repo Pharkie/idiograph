@@ -3,16 +3,16 @@
 Adam, 30 October: going from one board to another, "it opens up in blank space and then I have to navigate to where
 the cards are". Since 2 October a switch in the board menu, and a board deleted, kept the view of the board left, so
 the next board's cards were in view only where the two stood in one place, as a duplicate does. An open fitted the
-board, as it still does. Now another board comes on where its cards are (`thLand`): the view stays when it shows any
-of that board's cards, so two boards laid out alike are still compared in one place, else the view that board was left
-in while the participant has been open, else the board fitted as an open fits it, its used canvas in view, the origin
-on an empty board. Fit all on a board too big to show whole even at the least zoom shows its top left, where its
+board, as it still does. Now another board comes on where its cards are (`thLand`): the view that board was left in while
+the participant has been open, when that shows any of its cards, else the board fitted as an open fits it, its used canvas
+in view, the origin on an empty board (since 13 December, idg-9st, a board laid out as the one left no longer takes its
+view: each board keeps its own, area 463). Fit all on a board too big to show whole even at the least zoom shows its top left, where its
 middle could be blank.
 
 What is checked: in node on themes.js's own `thLoad`, `thSwitch`, `thDeleteGo`, `thFit` and `thBackFromPassage`, over
 the demo's Juno as `/api/themes` reads her (the demo's invented interview, on living with a dog), with the route and the
 drawing stubbed: the open showing every card, a switch to a board whose cards stand far off showing its cards, a switch
-back finding each board on the view it was left in, a switch to a board laid out as the one left keeping the view, an
+back finding each board on the view it was left in, a switch to a board laid out as the one left, not opened before, fitted, an
 empty board at the origin, a board deleted bringing the next on with its cards in view and no view kept for it, the way
 back from a passage opening on the view it kept, and a board too wide for the least zoom fitted to its top left. The
 other boards are Juno's own moved, emptied or spread out in the harness, no words of their own."""
@@ -103,7 +103,7 @@ const said = () => ({ board: TH.meta.id, inView: inView(), drawn: drawn(), view:
   out.back1 = said();
   await thSwitch('v2');
   out.back2 = said();
-  // a board laid out as the one on the canvas keeps the view, as since 2 October
+  // a board laid out as the one on the canvas is fitted, as since 2 October
   await thSwitch('v3');
   out.alike = said();
   // a board with nothing on the canvas, every statement waiting in Unplaced
@@ -148,7 +148,7 @@ globalThis.MOD = (e) => !!(e && e.metaKey);
 
 def test_board_view(scratch):
     print("\n305. Another board comes on with its cards in view: a switch to a board whose cards stand elsewhere, a "
-          "switch back on the view it was left in, a board laid out alike keeping the view, an empty board at the "
+          "switch back on the view it was left in, a board laid out alike fitted, an empty board at the "
           "origin, a delete, the way back from a passage, and a board too wide for the least zoom at its top left")
     if not shutil.which("node"):
         skip("305: another board's view, under node", "node is not on this machine")
@@ -181,8 +181,8 @@ def test_board_view(scratch):
     check("305: a switch back finds each board on the view it was left in, the open's fit and his own at 100%",
           o["back1"]["board"] == "v1" and o["back1"]["view"] == opened["view"]
           and o["back2"]["board"] == "v2" and o["back2"]["view"] == o["mine"] and o["mineShows"] > 0, (o["back1"], o["back2"], o["mine"]))
-    check("305: a switch to a board laid out as the one left keeps the view, so two such boards are compared in one place",
-          o["alike"]["board"] == "v3" and o["alike"]["view"] == o["mine"] and o["alike"]["inView"] > 0, o["alike"])
+    check("305: a switch to a board not opened before, laid out as the one left, is fitted, not on the view of the board left",
+          o["alike"]["board"] == "v3" and o["alike"]["view"] != o["mine"] and o["alike"]["inView"] == o["alike"]["drawn"] > 0, o["alike"])
     check("305: an empty board, every statement waiting in Unplaced, opens at the origin in the middle at 100%",
           o["empty"]["board"] == "v4" and o["empty"]["drawn"] == 0 and o["empty"]["view"] == o["middle"], (o["empty"], o["middle"]))
     d = o["deleted"]

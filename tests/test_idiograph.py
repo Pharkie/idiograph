@@ -487,6 +487,8 @@ AREAS = {
     "a460_merge_keeps": "idiograph",
     "a461_last_card_out": "idiograph",
     "a462_oval_pile": "idiograph",
+    "a463_board_views": "idiograph",
+    "a464_table_zoom": "idiograph",
 }
 
 

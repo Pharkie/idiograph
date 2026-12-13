@@ -2,7 +2,7 @@
 // or later), nothing installed, and Home's mark made ready to play on a virtual clock. From the markplay rounds of
 // 23 October 2026, moved into the repo on 26 October (motiontools).
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, existsSync, openSync, closeSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -51,6 +51,35 @@ export function processes() {
   }
   return table;
 }
+// Chrome's crash handler (chrome_crashpad_handler of the Chrome app) is not Chrome's child on the Mac but another
+// process of the system's, with pid 1 as its parent, started a moment after Chrome and ended by it only some time
+// after Chrome has gone, and no flag leaves it out (--disable-crash-reporter and --disable-breakpad change nothing on
+// Chrome 158). Found 13 December 2026 (crashpad): it held the pipe node read Chrome's stderr from, so a driver that had
+// closed Chrome never ended. Chrome's stderr now goes to a file, and the handlers this launch started are ended with it
+const HANDLER_DIR = join(CHROME, '..', '..', 'Frameworks');
+export function crashHandlers() {
+  let listing = '';
+  try {
+    listing = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,lstart=,command='], { encoding: 'utf8', timeout: 10000, env: { ...process.env, LC_ALL: 'C' } });
+  } catch { return new Map(); }
+  const out = new Map();
+  for (const line of listing.split('\n')) {
+    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)$/);
+    if (!m || !m[4].includes('chrome_crashpad_handler') || !m[4].startsWith(HANDLER_DIR)) continue;
+    out.set(Number(m[1]), { ppid: Number(m[2]), start: m[3].split(/\s+/).join(' '), at: Date.parse(m[3]) });
+  }
+  return out;
+}
+// the handlers not there before this launch, the system's own children, begun within seconds of it
+function ownHandlers(before, startedAt) {
+  const own = new Map();
+  for (const [pid, h] of crashHandlers()) {
+    if (before.has(pid) || h.ppid !== 1 || !(h.at >= startedAt - 2000 && h.at <= startedAt + 8000)) continue;
+    own.set(pid, { ppid: h.ppid, start: h.start });
+  }
+  return own;
+}
+
 // the processes below a pid, each with its parent and start time, into `into`. Only while the pid is this process's
 // child not yet reaped (exitCode and signalCode null): node reaps it in its own event loop, which a synchronous `ps`
 // holds still, so its number cannot be another process's while it is listed
@@ -85,21 +114,22 @@ export function endListed(listed) {
 // listed, each while it is still the same process, so a browser that had ended before it was listed has nothing
 // killed for it (diskfix, 20 November 2026). The browser stays in this process's own process group, so a kill of that
 // group takes it too
-export function watchBelow(proc) {
+export function watchBelow(proc, extra = () => new Map()) {
   const listed = new Map();
   const alive = () => proc.pid && proc.exitCode === null && proc.signalCode === null;
-  const look = () => { if (alive()) below(proc.pid, listed); return listed; };
+  const look = () => { if (alive()) below(proc.pid, listed); for (const [p, v] of extra()) if (!listed.has(p)) listed.set(p, v); return listed; };
   const first = setTimeout(look, 100), every = setInterval(look, 500);
   first.unref(); every.unref();
   const end = () => {
     clearTimeout(first); clearInterval(every);
-    if (alive()) { look(); try { proc.kill('SIGKILL'); } catch { /* already gone */ } }
+    look();
+    if (alive()) { try { proc.kill('SIGKILL'); } catch { /* already gone */ } }
     return endListed(listed);
   };
   return { look, end, listed };
 }
 function reapAll() {
-  for (const h of LIVE) { h.below.end(); try { rmSync(h.profile, { recursive: true, force: true }); } catch { /* gone */ } }
+  for (const h of LIVE) { h.below.end(); try { rmSync(h.profile, { recursive: true, force: true }); rmSync(h.errPath, { force: true }); } catch { /* gone */ } }
   LIVE.clear();
   for (const d of DIRS) { try { rmSync(d, { recursive: true, force: true }); } catch { /* gone */ } }
   DIRS.clear();
@@ -133,10 +163,14 @@ export async function launch() {
   if (!existsSync(CHROME)) throw new Error(`no Chrome at ${CHROME} (set IDIOGRAPH_CHROME)`);
   installHandlers();
   const profile = mkdtempSync(join(tmpdir(), 'idiograph-motion-'));
+  const before = new Set(crashHandlers().keys()), startedAt = Date.now();
+  // Chrome's messages go to a file, never a pipe: its crash handler can outlive it holding a pipe's end
+  const errPath = `${profile}.stderr`, errFd = openSync(errPath, 'w');
   const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
     '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-extensions', ...KEYCHAIN_FLAGS, 'about:blank'],
-    { stdio: ['ignore', 'ignore', 'pipe'] });
-  const handle = { proc, profile, close: null, below: watchBelow(proc) };
+    { stdio: ['ignore', 'ignore', errFd] });
+  closeSync(errFd);
+  const handle = { proc, profile, errPath, close: null, below: watchBelow(proc, () => ownHandlers(before, startedAt)) };
   LIVE.add(handle);
   let ws = null, id = 0;
   const waiting = new Map(), listeners = [];
@@ -155,15 +189,21 @@ export async function launch() {
     });
     handle.below.end();
     rmSync(profile, { recursive: true, force: true });
+    rmSync(errPath, { force: true });
     LIVE.delete(handle);
   };
   handle.close = close;
   try {
     const wsUrl = await new Promise((ok, fail) => {
       let err = '';
-      const t = setTimeout(() => fail(new Error('Chrome did not open its DevTools port in 20 s')), 20000);
-      proc.stderr.on('data', (d) => { err += d; const m = err.match(/DevTools listening on (ws:\/\/\S+)/); if (m) { clearTimeout(t); ok(m[1]); } });
-      proc.on('exit', (c) => { clearTimeout(t); fail(new Error(`Chrome quit (${c}): ${err.slice(-400)}`)); });
+      let poll = null;
+      const t = setTimeout(() => { clearInterval(poll); fail(new Error('Chrome did not open its DevTools port in 20 s')); }, 20000);
+      const read = () => { try { err = readFileSync(errPath, 'utf8'); } catch { /* not yet */ } return err; };
+      poll = setInterval(() => {
+        const m = read().match(/DevTools listening on (ws:\/\/\S+)/);
+        if (m) { clearTimeout(t); clearInterval(poll); ok(m[1]); }
+      }, 50);
+      proc.on('exit', (c) => { clearTimeout(t); clearInterval(poll); fail(new Error(`Chrome quit (${c}): ${read().slice(-400)}`)); });
     });
     ws = new WebSocket(wsUrl);
     await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = () => fail(new Error('no DevTools connection')); });

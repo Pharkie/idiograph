@@ -124,6 +124,33 @@ def _helpers_listed_while_alive(root: Path):
     check("436: in node, the same process, listed as it is, is killed (the guard's control)",
           bool(said.get("sleep")) and said.get("control") == [said.get("sleep")], str(said))
 
+    # a real Chrome, where there is one: a driver that closes it and ends with a plain console.log ends by itself, and no
+    # crash handler this launch started is left (crashpad, 13 December 2026: on the Mac the handler is not Chrome's child,
+    # outlived it holding the pipe node read Chrome's messages from, and node never ended)
+    chrome = support.source("packaging/motion/chrome.mjs")
+    if not (os.path.exists(os.environ.get("IDIOGRAPH_CHROME") or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")):
+        return skip("436: a driver that closes Chrome ends by itself, with no crash handler left", "no Chrome on this machine")
+    driver = root / "ends.mjs"
+    driver.write_text(
+        "import { pathToFileURL } from 'node:url';\n"
+        "const { launch, crashHandlers } = await import(pathToFileURL(process.argv[2]).href);\n"
+        "const before = new Set(crashHandlers().keys());\n"
+        "const b = await launch(); const p = await b.newPage({ width: 400 }); await p.goto('data:text/html,hi'); await b.close();\n"
+        "const left = [...crashHandlers().keys()].filter((k) => !before.has(k));\n"
+        "console.log(JSON.stringify({ left }));\n", encoding="utf-8")
+    started = time.time()
+    try:
+        ended = subprocess.run([node, str(driver), str(chrome)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        out, took = ended.stdout, time.time() - started
+    except subprocess.TimeoutExpired as err:
+        out, took = (err.stdout or b"").decode() if isinstance(err.stdout, bytes) else (err.stdout or ""), 999.0
+    try:
+        left = json.loads(out.strip().splitlines()[-1]).get("left")
+    except (ValueError, IndexError):
+        left = None
+    check("436: a driver that closes Chrome and logs its result ends by itself, with no crash handler of its launch left",
+          left == [] and took < 40, f"left {left}, took {took:.0f} s")
+
 
 def _chrome_launches_lack_keychain_flag() -> tuple[int, list]:
     """Every start of Chrome in the repo, a `"--headless"` command in Python or the `spawn(CHROME` of the motion tools'

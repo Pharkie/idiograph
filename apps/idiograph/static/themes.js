@@ -2000,6 +2000,10 @@ const TH = {
   stacksPath: null,   // the case the stacks below belong to
   stacks: {},         // the undo and redo of each board of that case, by id
   views: {},          // and the view each board of it was left in, by id, which a switch back finds (thLand)
+  tz: 1,              // the Table's view zoom (idg-umo), 1 being the page as laid out, and its place by board in tzs
+  tzFit: false,       // while it is Fit, which follows the window's width
+  tzs: {},
+  tzKey: '',
   undoBoard: null,    // the board the stack in use belongs to
   press: null,        // a press on a card or a label, before it is a click or a drag
   drag: null,
@@ -2355,7 +2359,7 @@ function thLoad(data, opts = {}) {
   // another board coming on than the one on the canvas, and the view of that one kept while it is still a board
   const left = TH.v && TH.meta ? TH.meta.id : null;
   const another = !TH.meta || TH.meta.id !== (data.version || {}).id;
-  if (left && another && (data.versions || []).some((x) => x.id === left)) TH.views[left] = { x: TH.view.x, y: TH.view.y, z: TH.view.z };
+  if (left && another && (data.versions || []).some((x) => x.id === left)) TH.views[left] = thViewKept(left);
   // whatever comes in ends a revision on view: the board kept aside is what it replaces
   thViewDrop();
   // and the status bar's and the tip's waits, which were for the board before (thWaitsClear)
@@ -2452,6 +2456,11 @@ function thLoad(data, opts = {}) {
   thFaceRestore();
   if (opts.fit) thFit();
   else if (another) thLand();
+  // and the table, when it shows, scrolled where this board's was left, the top for a board not opened before
+  if (another && TH.face === 'table' && $('th-table')) {
+    const own = TH.meta && !opts.fit ? TH.views[TH.meta.id] : null;
+    $('th-table').scrollTop = own && Number.isFinite(own.tscroll) ? own.tscroll : 0;
+  }
   // what is on the canvas is what the file holds, or what an open lays out the same way each time
   if (!TH.dirty && !TH.chain) thSaveLine('done', TH_SAVED);
   // a board a teammate sent, taken in, and its line drawn (team_board.js)
@@ -5009,7 +5018,7 @@ function thView() {
   const stage = thStage();
   stage.style.backgroundSize = `${22 * z}px ${22 * z}px`;
   stage.style.backgroundPosition = `${x}px ${y}px`;
-  $('th-zoom-level').textContent = `${Math.round(z * 100)}%`;
+  thZoomLabel();
   // the minimap's box follows the view, and in Auto a pan or a zoom shows the map
   thMapViewed();
 }
@@ -5029,6 +5038,125 @@ function thZoomAt(z, clientX, clientY) {
   TH.view.z = next;
   thView();
 }
+
+/* ── View zoom on the Table (idg-umo, 13 December 2026, Adam: "I don't want to increase the text size. I just want to
+   zoom in on the text as it is ... it is a view setting") ──
+   The page is laid out as it always is, at its own width, so the line breaks and the type sizes never change, and is
+   then scaled as a picture: a transform on .tb-page, its margins making the scroll room of the scaled page, so a page
+   zoomed wider than the window scrolls sideways as well as down. It is never the text size setting, and the print and
+   Word exports are made on the server from the board and know nothing of it. The controls are the canvas's own, the
+   status bar's minus, level and plus, and Fit, which fits the page's width to the window and follows the window while
+   it is on, and a pinch or Option with the wheel (a plain wheel scrolls the table as it always did). The zoom is
+   kept by board while the page is open, as the canvas's view is. */
+const thZoomShown = () => (TH.face === 'table' ? TH.tz : TH.view.z);
+
+function thZoomLabel() {
+  const el = $('th-zoom-level');
+  if (el) el.textContent = `${Math.round(thZoomShown() * 100)}%`;
+}
+
+/* the board the table shows has its own zoom, new to this page at 100% */
+function thTzSync() {
+  const key = TH.meta ? thFaceKey(TH.mode, TH.path, TH.meta.id) : '';
+  if (key === TH.tzKey) return;
+  TH.tzKey = key;
+  const kept = TH.tzs[key];
+  TH.tz = kept ? kept.z : 1;
+  TH.tzFit = kept ? kept.fit : false;
+  thZoomLabel();
+}
+
+function thTzKeep() {
+  if (TH.tzKey) TH.tzs[TH.tzKey] = { z: TH.tz, fit: TH.tzFit };
+}
+
+const thTzClamp = (z) => Math.min(TH_ZOOM_MAX, Math.max(TH_ZOOM_MIN, z));
+
+/* The page laid out at its own width, measured clear of any zoom, then scaled by the zoom, in the room it leaves: the
+   window's width less the table's own sides, which the palette's room is part of. Fit takes that room whole. */
+function thTableZoomApply() {
+  const box = $('th-table');
+  const page = box && box.querySelector ? box.querySelector('.tb-page') : null;
+  if (!page || TH.face !== 'table') return;
+  const style = getComputedStyle(box);
+  const sides = () => box.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+  for (let pass = 0; pass < 3; pass++) {
+    for (const p of ['width', 'max-width', 'margin-left', 'margin-right', 'margin-bottom', 'transform', 'transform-origin']) page.style.removeProperty(p);
+    const w = page.offsetWidth;
+    const h = page.offsetHeight;
+    if (!w) return;
+    if (TH.tzFit) TH.tz = thTzClamp(sides() / w);
+    const z = TH.tz;
+    if (z !== 1) {
+      page.style.width = `${w}px`;
+      page.style.maxWidth = 'none';
+      page.style.transformOrigin = '0 0';
+      page.style.transform = `scale(${z})`;
+      page.style.marginLeft = `${Math.max(0, (sides() - w * z) / 2)}px`;
+      page.style.marginRight = `${w * (z - 1)}px`;
+      page.style.marginBottom = `${h * (z - 1)}px`;
+    }
+    TH.tzSeen = `${box.clientWidth}|${page.offsetHeight}`;
+    // Fit, if the scrollbar came or went with the zoom, is measured again at the width it left
+    if (!TH.tzFit || box.scrollWidth <= box.clientWidth + 1) break;
+  }
+  thTzKeep();
+  thZoomLabel();
+  if (!TH.tzWatch && window.ResizeObserver) {
+    TH.tzWatch = new ResizeObserver(() => {
+      if (TH.face !== 'table' || `${box.clientWidth}|${page.offsetHeight}` === TH.tzSeen) return;
+      thTableZoomApply();
+    });
+  }
+  if (TH.tzWatch) { TH.tzWatch.disconnect(); TH.tzWatch.observe(box); TH.tzWatch.observe(page); }
+}
+
+/* To a zoom about a point of the window, the middle when none is given: the part of the page under the point stays there */
+function thTableZoomAt(z, clientX, clientY) {
+  const box = $('th-table');
+  const page = box && box.querySelector ? box.querySelector('.tb-page') : null;
+  if (!page) return;
+  const at = box.getBoundingClientRect();
+  const sx = clientX === undefined ? at.left + box.clientWidth / 2 : clientX;
+  const sy = clientY === undefined ? at.top + box.clientHeight / 2 : clientY;
+  const r0 = page.getBoundingClientRect();
+  const z0 = TH.tz;
+  const px = (sx - r0.left) / z0;
+  const py = (sy - r0.top) / z0;
+  TH.tz = thTzClamp(z);
+  TH.tzFit = false;
+  thTableZoomApply();
+  const r1 = page.getBoundingClientRect();
+  box.scrollLeft += r1.left + px * TH.tz - sx;
+  box.scrollTop += r1.top + py * TH.tz - sy;
+}
+
+/* Fit: the page's width to the window's, its place down the page kept */
+function thTableFit() {
+  const box = $('th-table');
+  if (!box) return;
+  const z0 = TH.tz;
+  const top = box.scrollTop;
+  TH.tzFit = true;
+  thTableZoomApply();
+  box.scrollLeft = 0;
+  box.scrollTop = top * TH.tz / z0;
+}
+
+/* a pinch, which arrives as the wheel with Ctrl held, or the wheel with Option, zooms the Table as it zooms the canvas;
+   the wheel alone scrolls the page */
+function thTableWheel(e) {
+  if (!e.ctrlKey && !e.altKey) return;
+  e.preventDefault();
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? $('th-table').clientHeight : 1;
+  const d = (e.deltaY || e.deltaX) * unit;
+  const step = Math.max(-60, Math.min(60, d));
+  thTableZoomAt(TH.tz * Math.exp(-step * (e.ctrlKey ? 0.005 : 0.004)), e.clientX, e.clientY);
+}
+
+/* the status bar's zoom controls, on the canvas or the Table by what shows */
+const thZoomTo = (z, x, y) => (TH.face === 'table' ? thTableZoomAt(z, x, y) : thZoomAt(z, x, y));
+const thFitView = () => (TH.face === 'table' ? thTableFit() : thFit());
 
 /* What the board holds on the canvas, each as a box on the board: its cards drawn there, its labels'
    titles and its notes. Fit all fits them, and a board coming on is weighed by them (see thLand). */
@@ -5099,18 +5227,28 @@ function thFitTo(box, corner = false) {
   thView();
 }
 
+/* The view a board is left in, kept in TH.views by its id (idg-9st, 13 December 2026): its scroll and zoom on the
+   canvas and, while the Table shows, where the table was scrolled to. A board left on the canvas keeps the table
+   scroll it had before. */
+function thViewKept(id) {
+  const was = TH.views[id];
+  const box = $('th-table');
+  return {
+    x: TH.view.x, y: TH.view.y, z: TH.view.z,
+    tscroll: TH.face === 'table' && box ? box.scrollTop : (was && Number.isFinite(was.tscroll) ? was.tscroll : 0),
+  };
+}
+
 /* Where another board comes onto the canvas, from the board menu's switch or a board deleted
    (boardview, 30 October 2026, Adam: "it opens up in blank space and then I have to navigate to where
-   the cards are"). Since 2 October a switch kept the view of the board left, which showed the next
-   board's cards only where the two stood in one place, as a duplicate does. The view still stays when
-   it shows any of this board's cards, so two boards laid out alike are compared in one place, and a
-   duplicate opens where its original was. Else the view this board was left in, earlier while the
-   participant has been open here, when that shows any of its cards. Else the board as an open shows
-   it, fitted (thFit): its used canvas in view, or the origin on an empty board. */
+   the cards are"; again 12 December, idg-9st, comparing boards: "A opens at B's view, not the one he left").
+   Each board comes on at the view it was left in, earlier while the participant has been open here, when
+   that shows any of its cards (thShows), where it was left being what he compares by. Else the board as an
+   open shows it, fitted (thFit): its used canvas in view, or the origin on an empty board. A duplicate is
+   given its original's view when it is made (thMakeBoard), so it opens where the original was. */
 function thLand() {
   const kept = TH.meta ? TH.views[TH.meta.id] : null;
-  if (!thShows(TH.view) && kept && thShows(kept)) TH.view = { x: kept.x, y: kept.y, z: kept.z };
-  if (thShows(TH.view)) { thView(); return; }
+  if (kept && thShows(kept)) { TH.view = { x: kept.x, y: kept.y, z: kept.z }; thView(); return; }
   thFit();
 }
 
@@ -8181,6 +8319,8 @@ async function thMakeBoard(op) {
   if (canvas) op = 'new';
   const data = await thBoardOp(op, op === 'duplicate' ? { id: TH.meta.id } : canvas ? { start: 'canvas' } : {});
   if (!data) return;
+  // a copy opens where its original was: the same cards in the same places, at the same view
+  if (op === 'duplicate' && TH.meta && data.version) TH.views[data.version.id] = thViewKept(TH.meta.id);
   thLoad(data, { fit: op === 'new' });
   if (canvas && TH.v) thNewBoardLay();
   if (TH.vmenu) thVEdit('name');
@@ -8833,6 +8973,7 @@ function thFace(face, keep = true) {
   if (table) thTableDraw();
   // the map measured again on the way back, since a board opened in the table measured it with its tools hidden
   else if (TH.v) { thMeasure(); thPlace(); thMapPlace(); }
+  thZoomLabel();
   if (keep && TH.meta) thFaceKeep(TH.mode, TH.path, TH.meta.id, TH.face);
 }
 
@@ -9101,6 +9242,7 @@ function thTableDraw() {
   const focused = document.activeElement && box.contains(document.activeElement) && document.activeElement.closest('[data-trow]');
   const keepFocus = TH.tfocus || (focused && !typing ? { id: focused.dataset.trow, grip: !!document.activeElement.closest('.tb-grip') } : null);
   TH.tfocus = null;
+  thTzSync();
   const top = box.scrollTop;
   box.classList.toggle('tb-locked', !v || thLocked(v));
   if (!v || !TH.meta) { box.innerHTML = ''; return; }
@@ -9114,6 +9256,7 @@ function thTableDraw() {
     + `<span class="tb-sub">${esc(name)}</span></div>`;
   html += thGets() ? (thTa() && !TH.lpets && !TH.lgets ? gtTableTa(v) : gtTableFace(v)) : thTablePets(v);
   box.innerHTML = `${html}<div class="tb-line" id="tb-line" hidden></div></div>`;
+  thTableZoomApply();
   box.scrollTop = top;
   const again = $('tb-title-box');
   const noteAgain = $('gt-rnote-box');
@@ -9747,6 +9890,7 @@ function thTableBoot() {
       e.stopPropagation();
     });
   }
+  box.addEventListener('wheel', thTableWheel, { passive: false });
   box.addEventListener('pointerdown', (e) => {
     // Shift or Cmd with a click picks rows, and never runs a selection of the words over them
     if ((e.shiftKey || MOD(e)) && e.target.closest('[data-trow]') && !e.target.closest('input, textarea')) e.preventDefault();
@@ -16602,10 +16746,10 @@ function themesBoot() {
   scrub.addEventListener('pointerup', scrubEnd);
   scrub.addEventListener('pointercancel', scrubEnd);
   window.addEventListener('resize', () => { if (TH.vmenu) thVmenuPlace(); if (TH.xmenu) thXmenu(true); });
-  $('th-fit').onclick = () => thFit();
-  $('th-zoom-in').onclick = () => thZoomAt(TH.view.z * 1.25);
-  $('th-zoom-out').onclick = () => thZoomAt(TH.view.z / 1.25);
-  $('th-zoom-level').onclick = () => thZoomAt(1);
+  $('th-fit').onclick = () => thFitView();
+  $('th-zoom-in').onclick = () => thZoomTo(thZoomShown() * 1.25);
+  $('th-zoom-out').onclick = () => thZoomTo(thZoomShown() / 1.25);
+  $('th-zoom-level').onclick = () => thZoomTo(1);
   $('th-discard').onclick = () => { if (TH.live) thPile(!TH.pileOpen); };
   $('th-pile-close').onclick = () => thPile(false);
   $('th-pile-body').addEventListener('click', (e) => {

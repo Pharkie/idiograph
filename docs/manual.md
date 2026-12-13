@@ -763,6 +763,8 @@ wheel with `Alt` pans up and down. Hold `Space` and drag, or drag with the middl
 the pointer into a hand, so any drag pans, and `V` or `Esc` gives the pointer back. A drag on empty canvas
 selects what it encloses.
 
+In the Table view the wheel scrolls, and `Option` with the wheel, a pinch, or the minus and plus on the status bar zoom the page without changing its text size. Fit on the status bar fits the page to the window's width.
+
 On Linux, the Edit menu shows no keys beside Undo, Redo, Cut, Copy, Paste and Select All, but `Ctrl + Z`,
 `Ctrl + Y`, `Ctrl + X`, `Ctrl + C`, `Ctrl + V` and `Ctrl + A` work as usual.
 
