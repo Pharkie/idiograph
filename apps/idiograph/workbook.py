@@ -1009,8 +1009,286 @@ def _atomic_save(wb, path: Path) -> None:
     note_written(path)
 
 
+# Workbook-local references travel with a copy or restore. No transcript or quote
+# text is stored in the index. Excel limits a custom string property to 255 chars.
+_REF_PREFIX = "Idiograph.ES.1."
+
+
+def es_index(book):
+    props = sorted((p.name, p.value) for p in book.custom_doc_props if p.name.startswith(_REF_PREFIX))
+    if not props:
+        return {}
+    try:
+        state = json.loads("".join(value for _, value in props))
+        seen = set()
+        for scope in state.values():
+            numbers = set()
+            for uid, n, digest in [*scope["live"].values(), *scope["retired"].values()]:
+                if uid in seen or n in numbers or not 0 < n <= scope["last"]:
+                    raise ValueError
+                seen.add(uid)
+                numbers.add(n)
+        return state
+    except (AttributeError, ValueError, TypeError, KeyError):
+        raise WorkbookError("The workbook's ES references need recovery. No numbers were reassigned.") from None
+
+
+def write_es_index(book, state):
+    from openpyxl.packaging.custom import StringProperty
+    props = book.custom_doc_props
+    for name in list(props.names):
+        if name.startswith(_REF_PREFIX):
+            del props[name]
+    text = json.dumps(state, separators=(",", ":"))
+    for i in range(0, len(text), 240):
+        props.append(StringProperty(name=f"{_REF_PREFIX}{i:09}", value=text[i:i + 240]))
+
+
+def es_digest(text):
+    return hashlib.sha256(str(text).strip().encode()).hexdigest()[:24]
+
+
+def reference_id():
+    import uuid
+    return uuid.uuid4().hex
+
+
+def new_reference(scope, digest):
+    scope["last"] += 1
+    return [reference_id(), scope["last"], digest]
+
+
+def reconcile_es(scope, current):
+    """An external edit has no identity token. Never give a replacement a
+    deleted reference merely because it occupies the same cell or sounds alike."""
+    live = scope["live"]
+    for key, rec in list(live.items()):
+        if current.get(key) != rec[2]:
+            scope["retired"][f"ES{rec[1]}"] = live.pop(key)
+    for key, digest in current.items():
+        if key not in live:
+            live[key] = new_reference(scope, digest)
+
+
+def indexed_statements(book, path):
+    """Adopt the existing order before the first change, never when opening a file."""
+    import themes
+    state = es_index(book)
+    placement = themes.placed_sheets(path)
+    current = {}
+    for ws, cols in _passage_sheets(book):
+        if "es" not in cols:
+            continue
+        n = str(placement.get(ws.title, 1))
+        records = current.setdefault(n, {})
+        for r in range(2, ws.max_row + 1):
+            for i, text in enumerate(split_entries(ws.cell(r, cols["es"]).value)):
+                records[themes.card_key(ws.title, r, i)] = es_digest(text)
+    for n in set(current) | set(state):
+        reconcile_es(state.setdefault(n, {"last": 0, "live": {}, "retired": {}}), current.get(n, {}))
+    return state
+
+
+def update_references(book, path, sheet, row, before, after, refs=None, lines=None):
+    import themes
+    # Thematic analysis has repeated codes rather than numbered ESs.
+    try:
+        project = json.loads((case_folder(path).parent / "idiograph-project.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        project = {}
+    if isinstance(project, dict) and project.get("method") == "ta":
+        return lines
+    initial = not any(prop.name.startswith(_REF_PREFIX) for prop in book.custom_doc_props)
+    state = indexed_statements(book, path)
+    scope = state[str(themes.placed_sheets(path).get(sheet, 1))]
+    key = lambda i: themes.card_key(sheet, row, i)
+    old = [scope["live"].pop(key(i)) for i in range(len(before))]
+    if refs is not None:
+        if not isinstance(refs, list) or len(refs) != len(after) or not all(isinstance(x, str) for x in refs):
+            raise WorkbookError("Invalid ES references.")
+        by_number = {f"ES{rec[1]}": i for i, rec in enumerate(old)}
+        chosen = [ref for ref in refs if ref]
+        if len(set(chosen)) != len(chosen):
+            raise WorkbookError("Duplicate ES reference.")
+        lines = {i: None for i in range(len(old))}
+        for j, ref in enumerate(refs):
+            if ref in by_number:
+                lines[by_number[ref]] = j
+            elif ref:
+                retired = scope["retired"].pop(ref, None)
+                if not retired or retired[2] != es_digest(after[j]):
+                    raise WorkbookError("This ES reference is no longer available.")
+                scope["live"][key(j)] = retired
+    elif lines is None:
+        if len(before) != len(after) and len(set(before)) != len(before) and after and after[:len(before)] != before:
+            raise WorkbookError("Identify the repeated statement by its ES reference.")
+        lines = themes.passage_lines(before, after)
+    for i, rec in enumerate(old):
+        j = lines.get(i)
+        if j is None:
+            scope["retired"][f"ES{rec[1]}"] = rec
+        else:
+            rec[2] = es_digest(after[j])
+            scope["live"][key(j)] = rec
+    for j, text in enumerate(after):
+        if key(j) not in scope["live"]:
+            scope["live"][key(j)] = new_reference(scope, es_digest(text))
+    if initial and (before or sum(s["last"] for s in state.values()) > len(after)):
+        archive_copy(path, "pre-ES-references")
+    write_es_index(book, state)
+    return lines
+
+
+def reword_references(book, path, rows):
+    """Bulk replacement knows which cells changed. Keep each edited line's reference."""
+    import themes
+    state = es_index(book)
+    if not state:
+        return
+    placed = themes.placed_sheets(path)
+    for row in rows:
+        change = row.get("cells", {}).get("es")
+        if not change:
+            continue
+        before, after = (split_entries(change[k]) for k in ("old", "new"))
+        live = state.get(str(placed.get(row["sheet"], 1)), {}).get("live", {})
+        if len(before) == len(after):
+            for i, text in enumerate(after):
+                rec = live.get(themes.card_key(row["sheet"], row["row"], i))
+                if rec and rec[2] == es_digest(before[i]):
+                    rec[2] = es_digest(text)
+    write_es_index(book, state)
+
+
+def shift_references(book, path, sheet, first, before, after, backup=None):
+    """A trim, split, merge or restore moves a contiguous block of rows.
+    Its surviving statements remain in order within the block."""
+    import themes
+    state = es_index(book)
+    if not state:
+        return
+    n = str(themes.placed_sheets(path).get(sheet, 1))
+    if n not in state:
+        return
+    scope = state[n]
+    live = scope["live"]
+    moved, block = {}, []
+    for key in sorted(list(live), key=themes._order):
+        tab, row, line = themes.split_card_key(key)
+        if tab != sheet or row < first:
+            continue
+        rec = live.pop(key)
+        if row >= first + before:
+            moved[themes.card_key(sheet, row + after - before, line)] = rec
+        else:
+            block.append(rec)
+    live.update(moved)
+    ws = book[sheet]
+    col = detect_columns(ws).get("es")
+    if not col:
+        return
+    prior = es_index(backup).get(n, {}).get("live", {}) if backup else {}
+    for row in range(first, first + after):
+        for i, text in enumerate(split_entries(ws.cell(row, col).value)):
+            key = themes.card_key(sheet, row, i)
+            old = prior.get(key)
+            rec = next((r for r in block if r[2] == es_digest(text)), None)
+            if rec:
+                block.remove(rec)
+            elif old and old[2] == es_digest(text):
+                rec = scope["retired"].pop(f"ES{old[1]}", None)
+            live[key] = rec or new_reference(scope, es_digest(text))
+    for rec in block:
+        scope["retired"][f"ES{rec[1]}"] = rec
+    write_es_index(book, state)
+
+
+def quote_owner(spoken, home, quote, who):
+    """Only a unique match can change ownership. Include the neighbouring
+    passages when a trim has removed every word of the original passage."""
+    run, _ = speakers_run(spoken, home, who, 8)
+    found = set()
+    for i in run:
+        pieces = quote_turns(spoken, i, quote, who)
+        if not pieces:
+            continue
+        for turn, start, end in pieces:
+            text = spoken[turn]["text"]
+            words = _flat(text)[0]
+            fragment = _flat(text[start:end])[0]
+            if not fragment or words.find(fragment) != words.rfind(fragment):
+                return None
+        found.add(tuple(pieces))
+    if len(found) != 1:
+        return None
+    return spoken[next(iter(found))[-1][0]]["row"]
+
+
+def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None):
+    """Prepare both rows and their references in one workbook, before any writes."""
+    import themes
+    sheet = ws.title
+    def read(r):
+        return turn_now(*(ws.cell(r, cols[k]).value if k in cols else None for k in ("es", "en", "kq")))
+    source = read(row)
+    old = source["pairs"]
+    if len(old) != len(pairs) or any(a["es"] != b["es"] or not a["es"] for a, b in zip(old, pairs)):
+        return None
+    changed = [i for i, p in enumerate(pairs) if old[i]["kq"] != p["kq"]]
+    if len(changed) != 1:
+        return None
+    i = changed[0]
+    spoken = themes.sheet_cells(ws, cols, saved=True)[0]
+    who = interviewer_name(path)
+    dest = quote_owner(spoken, row - 2, pairs[i]["kq"], who)
+    if restore:
+        run, _ = speakers_run(spoken, row - 2, who, 8)
+        dest = int(restore["row"])
+        if dest not in [spoken[k]["row"] for k in run]:
+            raise WorkbookError("The original passage has changed.")
+    if dest is None or dest == row:
+        return None
+    target = read(dest)
+    if versions.get(str(dest)) != target["v"]:
+        raise WorkbookError("The destination passage has changed. Reload before moving the statement.")
+    other = target["pairs"]
+    if any(not p["es"] for p in other):
+        return None
+    j = int(restore["line"]) if restore else len(other)
+    if not 0 <= j <= len(other):
+        raise WorkbookError("The destination statement order has changed.")
+    initial = not any(prop.name.startswith(_REF_PREFIX) for prop in book.custom_doc_props)
+    state = indexed_statements(book, path)
+    scope = state[str(themes.placed_sheets(path).get(sheet, 1))]
+    key = lambda r, n: themes.card_key(sheet, r, n)
+    origin = [key(row, n) for n in range(len(old))]
+    receiving = [key(dest, n) for n in range(len(other))]
+    moved = origin.pop(i)
+    receiving.insert(j, moved)
+    ref = f"ES{scope['live'][moved][1]}"
+    if restore and restore["ref"] != ref:
+        raise WorkbookError("The statement reference has changed.")
+    mapping = {k: key(r, n) for r, keys in [(row, origin), (dest, receiving)]
+               for n, k in enumerate(keys) if k != key(r, n)}
+    remapped = {to: scope["live"].pop(k) for k, to in mapping.items()}
+    scope["live"].update(remapped)
+    if initial:
+        archive_copy(path, "pre-ES-references")
+    write_es_index(book, state)
+    left = list(pairs)
+    other.insert(j, left.pop(i))
+    for r, ps in ((row, left), (dest, other)):
+        es, kq = pairs_to_cells(ps)
+        for role, value in (("es", es), ("kq", kq)):
+            if len(value or "") > 32767:
+                raise WorkbookError("Moving the statement would exceed Excel's cell limit.")
+            ws.cell(r, cols[role]).value = value
+    return {"map": mapping, "row": dest, "line": j, "from": i, "ref": ref,
+            "before": old[i]["kq"], "after": pairs[i]["kq"], "target": read(dest)}
+
+
 def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs=None,
-              was: str | None = None, outline: bool = False) -> dict:
+              was: str | None = None, outline: bool = False, refs=None, lines=None, neighbours=None, restore=None, transfer=None, seed=False) -> dict:
     """Write the three annotation cells of one row. Nothing else in the workbook is touched.
 
     With `pairs`, each a statement and its key quote, the statements and the quotes are written
@@ -1063,10 +1341,20 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     # the statements as they read before, when the save changes them, for the boards' History (histreplace)
     es_was = split_entries(held("es")) if "es" in todo else None
     kq_was = quote_entries(held("kq")) if "kq" in todo else None
+    if es_was is not None and not seed:
+        lines = update_references(wb, path, sheet, row, es_was, split_entries(todo["es"]), refs, lines)
+    move = None
+    if neighbours and was and pairs and "kq" in todo and "es" not in todo and transfer:
+        move = transfer_quote(wb, path, ws, cols, row, pairs, neighbours, restore)
+    if restore and not move:
+        raise WorkbookError("The statement could not be moved back. Reload the workbook.")
     for role, value in todo.items():
-        ws.cell(row, cols[role]).value = value
+        if not move or role == "en":
+            ws.cell(row, cols[role]).value = value
     changed = bool(todo)
-    if changed:
+    if move:
+        transfer(move, lambda: _atomic_save(wb, path))
+    elif changed:
         _atomic_save(wb, path)
     es_now, en_now, kq_now = held("es"), held("en"), held("kq")
     sheets = outline_of(wb) if outline else None
@@ -1074,8 +1362,13 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     out = {"row": row, "sheet": sheet, "written": written, "changed": changed,
            "pairs": pairs_of(es_now, kq_now), "unpaired": unpaired(es_now, kq_now),
            "v": passage_version(es_now, en_now, kq_now)}
+    if move:
+        out["move"] = move
+        written.update(es=es_now or "", kq=kq_now or "")
     if es_was is not None:
         out["statements"] = {"before": es_was, "after": split_entries(es_now)}
+        if refs is not None:
+            out["statements"]["lines"] = lines
         if kq_was is not None:
             # and the row's quotes, for the copies of the participant to follow a merge with (mergekeep)
             out["statements"]["quotes"] = (kq_was, quote_entries(kq_now))
@@ -1814,6 +2107,7 @@ def replace_words(path: Path, find: str | None = None, replace: str | None = Non
                 rows.append(changed)
                 counts[ws.title] = counts.get(ws.title, 0) + n
         if rows and not dry:
+            reword_references(wb, path, rows)
             _atomic_save(wb, path)
         return {"rows": rows, "counts": counts, "replaced": sum(counts.values()), "changed": bool(rows) and not dry}
     finally:
@@ -1881,6 +2175,7 @@ def names_in_book(path: Path, fix, dry: bool = False, times: dict | None = None)
                 rows.append({"sheet": ws.title, "row": r, "old": old, "text": text, "columns": columns, "cells": cells,
                              "dropped": [], "count": len(columns)})
         if rows and not dry:
+            reword_references(wb, path, rows)
             _atomic_save(wb, path)
         return {"rows": rows, "changed": bool(rows) and not dry}
     finally:
@@ -1939,6 +2234,7 @@ def put_back(path: Path, records: list[dict], to: str) -> list[dict]:
             rows.append({"sheet": ws.title, "row": int(record["row"]), "text": plain_text(cell.value),
                          "runs": cell_runs(cell.value), "dropped": dropped, "cells": cells})
         if rows:
+            reword_references(wb, path, rows)
             _atomic_save(wb, path)
         return rows
     finally:
@@ -2139,6 +2435,9 @@ def edit_statement(path: Path, sheet: str, row: int, line: int, text: str, old: 
             raise WorkbookError(i18n.t("server.statement_reads_differently_workbook_now"))
         changed = was != new
         if changed:
+            after = list(entries)
+            after[line] = new
+            update_references(wb, path, sheet, row, entries, after, lines={i: i for i in range(len(entries))})
             entries[line] = new
             cell.value = join_entries(entries)
             _atomic_save(wb, path)
@@ -2405,6 +2704,7 @@ def trim_rows(path: Path, sheet: str, row: int, direction: str, dry: bool = Fals
     count = plan["last"] - plan["first"] + 1
     ws.delete_rows(plan["first"], count)
     _shift_row_heights(ws, plan["first"], count)
+    shift_references(wb, path, sheet, plan["first"], count, 0)
     _atomic_save(wb, path)
     wb.close()
     return dict(plan, removed=count, backup=backup)
@@ -2464,6 +2764,7 @@ def restore_trim(path: Path, sheet: str, first: int, count: int, backup: Path) -
             height = bws.row_dimensions[r].height if r in bws.row_dimensions else None
             if height is not None:
                 ws.row_dimensions[r].height = height
+        shift_references(wb, path, sheet, first, 0, count, bk)
         _atomic_save(wb, path)
     finally:
         wb.close()
@@ -2898,6 +3199,7 @@ def assign_rows(path: Path, sheet: str, row: int, to: str, start=None, end=None)
         backup = archive_copy(path, "pre-assign")
         _apply_plan(ws, cols, plan)
         after_texts = _block_texts(ws, cols, block["first"], block["after"])
+        shift_references(wb, path, sheet, block["first"], block["before"], block["after"])
         _atomic_save(wb, path)
     finally:
         wb.close()
@@ -2987,6 +3289,7 @@ def restore_rows(path: Path, sheet: str, first: int, before: int, after: int, ba
                 cell = ws.cell(target, cols[role])
                 cell.value = join_entries(split_entries(cell.value) + lines)
                 appended += len(lines)
+        shift_references(wb, path, sheet, first, after, before, bk)
         _atomic_save(wb, path)
         texts = _block_texts(ws, cols, first, before)
     finally:

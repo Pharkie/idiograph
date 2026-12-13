@@ -756,7 +756,7 @@ def annotate(workbook: Path, name: str, notes: dict) -> dict:
             raise DemoError(f"{name}'s turn at row {row['row']} has a key quote with no statement of its own.")
         pairs = [{"es": s, "kq": quote_of(every, place, quotes[k], name, interviewer) if k < len(quotes) and quotes[k] else ""}
                  for k, s in enumerate(statements)]
-        wb_mod.save_turn(workbook, SHEET, row["row"], None, item.get("en", ""), None, pairs=pairs)
+        wb_mod.save_turn(workbook, SHEET, row["row"], None, item.get("en", ""), None, pairs=pairs, seed=True)
         progress["rows"][key] = rounds_mod.HAS_CONTENT
         phrase = item.get("crux")
         if phrase:
@@ -1161,7 +1161,7 @@ def code_turns(workbook: Path, name: str, coding: dict) -> dict:
             if not extract.get("codes"):
                 raise DemoError(f"The extract {words!r} of {name}'s has no code.")
             pairs += [{"es": code, "kq": f'"{words}"'} for code in extract["codes"]]
-        wb_mod.save_turn(workbook, SHEET, row["row"], None, item.get("note", ""), None, pairs=pairs)
+        wb_mod.save_turn(workbook, SHEET, row["row"], None, item.get("note", ""), None, pairs=pairs, seed=True)
         progress["rows"][key] = rounds_mod.HAS_CONTENT
     progress["last"] = {"sheet": SHEET, "row": turns[-1]["row"]}
     return progress

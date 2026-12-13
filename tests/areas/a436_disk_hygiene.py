@@ -39,9 +39,29 @@ def _alive(pid: int) -> bool:
 NODE_BELOW = r"""
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-const { watchBelow, endListed, processes } = await import(pathToFileURL(process.argv[2]).href);
+const { watchBelow, endListed, processes, dragCadence } = await import(pathToFileURL(process.argv[2]).href);
 const exited = (p) => new Promise((ok) => (p.exitCode !== null || p.signalCode !== null) ? ok() : p.on('exit', ok));
 const out = {};
+// Force two overlapping live takes across a poll. A failed CDP command must release its hold too.
+let scans = 0;
+const watcher = watchBelow({}, () => { scans++; return new Map(); });
+const delay = () => new Promise((ok) => setTimeout(ok, 620));
+const start = 'Page.startScreencast', stop = 'Page.stopScreencast';
+const ok = async () => {}, fail = async () => { throw Error('test'); };
+await watcher.screencast(1, start, ok);
+await watcher.screencast(2, start, ok);
+await watcher.screencast(1, stop, ok);
+await delay();
+out.quiet = scans === 0;
+await watcher.screencast(2, stop, fail).catch(() => {});
+await watcher.screencast(3, start, fail).catch(() => {});
+await delay();
+out.resumed = scans > 0;
+watcher.end();
+const stamps = Array.from({length:51}, (_, i) => ({t:1 + i/50}));
+const timing = (frames) => dragCadence([{t:0}, ...frames, {t:6}], [{start:11000,end:12000}], 10)[0].stalled;
+out.stalls = [timing(stamps), timing(stamps.filter(({t}) => t < 1.4 || t > 1.6)),
+              timing(stamps.filter((_,i) => i % 2 === 0))];
 // a helper listed while its browser lives, then handed to pid 1 when the browser ends
 const b = spawn('sh', ['-c', 'sleep 77 >/dev/null 2>&1 & echo $!; sleep 1.2'], { stdio: ['ignore', 'pipe', 'ignore'] });
 let said = ''; b.stdout.on('data', (d) => { said += d; });
@@ -111,6 +131,10 @@ def _helpers_listed_while_alive(root: Path):
         said = json.loads(ran.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         said = {}
+    check("436: process scans wait for all live takes and resume on recorder failure",
+          said.get("quiet") and said.get("resumed"), str(said))
+    check("436: flag long stalls and low rates during a drag, ignore deliberate holds outside it",
+          said.get("stalls") == [False, True, True], str(said))
     orphan = said.get("orphan") or 0
     time.sleep(0.3)
     check("436: in node, a helper listed while the browser lived is killed after the browser ends",

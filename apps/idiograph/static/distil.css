@@ -1074,6 +1074,23 @@ button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none;
    status bar hides every quote's words, no first line and no arrow, only the label and its chevron left, so
    the statements stand clear, and one opened alone (`kq-open`) shows whole. An empty quote is never folded
    or hidden, so its line and the arrow stay in reach. */
+/* The frame owns the punctuation, including while selecting or editing the quote. */
+.pair-body > .pair-quotation { grid-column: 1; position: relative; min-width: 0; }
+.pair-quotation .pair-kq { display: block; width: 100%; }
+#work.quotes-folded .pair.kq-filled:not(.kq-open) .pair-quotation { display: none; }
+.pair.kq-filled .pair-quotation .pair-kq,
+#work:not(.quotes-folded) .pair.kq-filled.kq-shut .pair-quotation .pair-kq-line {
+  padding-inline: 24px 21px;
+}
+.pair.kq-filled .pair-quotation::before,
+.pair.kq-filled .pair-quotation::after {
+  position: absolute; pointer-events: none; user-select: none;
+  color: var(--es); font: bold 26px/1 Georgia, serif;
+}
+.pair.kq-filled .pair-quotation::before { content: "“" / ""; top: 5px; left: 7px; }
+.pair.kq-filled .pair-quotation::after { content: "”" / ""; bottom: 0; right: 5px; }
+.es-quote::before, .quote-preview-text::before { content: "“" / ""; }
+.es-quote::after, .quote-preview-text::after { content: "”" / ""; }
 .pair-kq-line, .pair-qtoggle { display: none; }
 #work.quotes-folded .pair.kq-filled:not(.kq-open) .pair-kq,
 #work.quotes-folded .pair.kq-filled:not(.kq-open) .pair-take,

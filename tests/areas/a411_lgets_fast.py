@@ -461,8 +461,18 @@ def test_lgets_fast(scratch: Path):
                 old_way(False)
             return steps, answers, root
 
-        new_steps, new_answers, new_root = run_series("new", False)
-        old_steps, old_answers, _old_root = run_series("old", True)
+        # Both executions create fresh workbook identities. Replay the same
+        # source of IDs to compare every workbook part and restore point.
+        from unittest.mock import patch
+        import itertools
+        import workbook
+        def replay(name, old):
+            ids = itertools.count(1)
+            with patch.object(workbook, "reference_id", side_effect=lambda: f"{next(ids):032x}"):
+                return run_series(name, old)
+
+        new_steps, new_answers, new_root = replay("new", False)
+        old_steps, old_answers, _old_root = replay("old", True)
 
         differ = {k: sorted(f for f in set(v) | set(old_steps.get(k, {})) if v.get(f) != old_steps.get(k, {}).get(f))
                   for k, v in new_steps.items()}

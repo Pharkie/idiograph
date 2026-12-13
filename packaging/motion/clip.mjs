@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { args, serverUrl, launch } from './chrome.mjs';
+import { args, serverUrl, launch, dragCadence } from './chrome.mjs';
 
 const USAGE = `node packaging/motion/clip.mjs --script <clip script.mjs> --out <folder>
   [--port 8770 | --url http://127.0.0.1:8770/] [--width 1280] [--height 800] [--scale 2] [--scheme light|dark]
@@ -75,6 +75,8 @@ try {
     page.cdp('DOM.setFileInputFiles', { files, backendNodeId: p.backendNodeId }).catch((err) => console.error('file chooser:', err.message));
   });
   const mouse = (type, x, y, extra = {}) => page.cdp('Input.dispatchMouseEvent', { type, x, y, button: pressed || type !== 'mouseMoved' ? 'left' : 'none', buttons: pressed ? 1 : 0, ...extra });
+  const drags = [];
+  let recording = false;
   const h = {
     page, base, width: o.width, height: o.height, scheme: o.scheme, out: resolve(o.out), sleep,
     wait: sleep,
@@ -93,6 +95,7 @@ try {
     // the pointer to x, y over ms with an ease, a step each 16 ms of the wall clock the screencast runs on
     move: async (x, y, ms = 700) => {
       const from = { ...at }, steps = Math.max(1, Math.round(ms / 16)), t0 = Date.now();
+      if (pressed && recording) drags.push({ start: t0, end: t0 + ms });
       for (let i = 1; i <= steps; i++) {
         const k = ease(i / steps);
         at = { x: from.x + (x - from.x) * k, y: from.y + (y - from.y) * k };
@@ -144,6 +147,7 @@ try {
       if (!data) throw new Error('the page started no drag here');
       const from = { ...at }, steps = Math.max(1, Math.round(ms / 16)), t0 = Date.now();
       await page.cdp('Input.dispatchDragEvent', { type: 'dragEnter', x: from.x, y: from.y, data });
+      if (pressed && recording) drags.push({ start: t0, end: t0 + ms });
       for (let i = 1; i <= steps; i++) {
         const k = ease(i / steps);
         at = { x: from.x + (x - from.x) * k, y: from.y + (y - from.y) * k };
@@ -210,22 +214,29 @@ try {
       const t = p.metadata.timestamp;
       if (t0 === null) t0 = t;
       const file = `f${String(n++).padStart(5, '0')}.jpg`;
-      writeFileSync(`${o.out}/${file}`, Buffer.from(p.data, 'base64'));
       frames.push({ file, t: +(t - t0).toFixed(4) });
       page.cdp('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
+      writeFileSync(`${o.out}/${file}`, Buffer.from(p.data, 'base64'));
     });
     await page.cdp('Page.startScreencast', { format: 'jpeg', quality: o.quality, everyNthFrame: 1, maxWidth: o.width * o.scale, maxHeight: o.height * o.scale });
     // a nudge so the first frame comes at once, then the action
     await page.evaluate(() => { document.documentElement.style.outline = '0 solid transparent'; });
     await sleep(300);
+    recording = true;
     const began = Date.now();
     try { await clip.act(h); } catch (err) { failed = err; }
+    recording = false;
     const wall = (Date.now() - began) / 1000;
     await sleep(200);
     await page.cdp('Page.stopScreencast');
     await sleep(200);
     const end = frames.length ? Math.max(frames[frames.length - 1].t, wall + 0.3) : 0;
-    writeFileSync(`${o.out}/frames.json`, JSON.stringify({ width: o.width, height: o.height, scale: o.scale, scheme: o.scheme, end: +end.toFixed(3), frames, errors: page.errors }));
+    const cadence = dragCadence(frames, drags, t0);
+    if (cadence.length) console.log('Drag cadence', cadence);
+    if (cadence.some((d) => d.stalled) && !failed) {
+      failed = new Error('Uneven drag capture. Retry alone before encoding (see frames.json).');
+    }
+    writeFileSync(`${o.out}/frames.json`, JSON.stringify({ width: o.width, height: o.height, scale: o.scale, scheme: o.scheme, end: +end.toFixed(3), frames, cadence, errors: page.errors }));
     const gaps = frames.slice(1).map((f, i) => f.t - frames[i].t);
     console.log(o.out, frames.length, 'frames over', end.toFixed(1), 's, longest gap', gaps.length ? Math.max(...gaps).toFixed(2) : 0, 's,',
       page.errors.length ? 'errors: ' + page.errors.join(' | ') : 'no page errors');

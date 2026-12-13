@@ -270,7 +270,7 @@ def annotate(workbook: Path, name: str, plan: dict) -> dict:
                 raise DemoError(f"{name}'s turn at {tp} row {row['row']} has a key quote with no statement of its own.")
             pairs = [{"es": s, "kq": md.quote_of(every, place, quotes[k], name, interviewer) if k < len(quotes) and quotes[k] else ""}
                      for k, s in enumerate(statements)]
-            wb_mod.save_turn(workbook, tp, row["row"], None, item.get("en", ""), None, pairs=pairs)
+            wb_mod.save_turn(workbook, tp, row["row"], None, item.get("en", ""), None, pairs=pairs, seed=True)
             progress["rows"][key] = rounds_mod.HAS_CONTENT
             last = {"sheet": tp, "row": row["row"]}
     progress["last"] = last

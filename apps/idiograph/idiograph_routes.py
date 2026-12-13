@@ -2207,7 +2207,7 @@ def read_book_once(path: Path, mark) -> tuple[dict, dict] | None:
     finally:
         book.close()
     if keeping and handed and kinds != {"raw"}:
-        themes_mod.keep_rows(path, mark, handed, cells)
+        themes_mod.keep_rows(path, mark, handed, cells, wb_mod.es_index(book))
     out = {"kind": "raw" if kinds == {"raw"} else "annotated", "sheets": sheets, "names": names, "turns": turns}
     if mark is not None:
         BOOKS[key] = (mark, out)
@@ -2825,7 +2825,7 @@ def statement_numbers(path: Path) -> dict[str, list[str]]:
     """Each passage's statements' ES ids, by the passage's `sheet:row`, in the order the passage holds them: the
     ids of `themes.short_ids`, the one numbering the Inspector, the command line and the MCP server use, each
     timepoint of a longitudinal project numbered on its own as its boards are. The statements card's foot reads
-    its ES23 from this, and it is read again after every save, so a statement added or deleted renumbers it. A
+    its ES23 from this, and it is read again after every save, so new references appear after a save. A
     workbook that cannot be read answers none."""
     tps = project_timepoints(path)
     out: dict[str, list[str]] = {}
@@ -8695,6 +8695,69 @@ def commit_pairs(body: dict) -> list[dict] | None:
     return [{"es": str(p.get("es") or ""), "kq": str(p.get("kq") or "")} for p in pairs]
 
 
+def transfer_links(path, sheet, source, move, save):
+    """Called with project and workbook locks held. Remap keys simultaneously,
+    including revisions. Restore the original heads on a failed write."""
+    mapping = move["map"]
+    root, kinds = statement_copies(path)
+    when = themes_mod.now_iso()
+    with themes_mod.scoped(themes_mod.placed_sheets(path).get(sheet, 1)):
+        files = {path, themes_mod.themes_path(path)}
+        for kind in kinds:
+            with copy_scope(kind, path, root):
+                files.add(gets_mod.gets_path(root))
+        before = {file: file.read_bytes() for file in files if file.exists()}
+        try:
+            save()
+            if themes_mod.themes_path(path) in before:
+                data = themes_mod.load(path)
+                for board in themes_mod.boards_of(data):
+                    revisions = board_history.attached(board)
+                    if revisions is None and themes_mod.history_away(board):
+                        raise WorkbookError("Download the board history before moving this statement.")
+                    for revision in revisions or []:
+                        if isinstance(revision.get("state"), dict):
+                            held = themes_mod.rewords_replayed(revision["state"], board, board_history.number_of(revision))
+                            revision["state"] = themes_mod.state_of(themes_mod.keys_renamed(held, mapping, mapping))
+                    board.pop(themes_mod.REWORDS, None)
+                    state = themes_mod.state_of(themes_mod.keys_renamed(board, mapping, mapping))
+                    for key in themes_mod.STATE_OPTIONAL:
+                        board.pop(key, None)
+                    board.update(state, updated=when)
+                    for key in board.get("quoted", {}):
+                        if key == themes_mod.card_key(sheet, move["row"], move["line"]):
+                            board["quoted"][key] = move["after"]
+                data["updated"] = when
+                themes_mod.write(path, data)
+            for kind in kinds:
+                with copy_scope(kind, path, root):
+                    books = timepoint_sheets_of(path) if kind == "lpets" else None
+                    data, entries = gets_mod.held_of(root, path, books)
+                    if not entries:
+                        continue
+                    for entry in entries:
+                        case = entry["case"]
+                        rec = data["cases"][case]
+                        gets_mod.remap_case(data, case, mapping, mapping)
+                        for r in (source, move["row"]):
+                            fresh = gets_mod.row_lines(path, sheet, r, rec.get("cite") or "")
+                            for key, details in fresh.items():
+                                line = rec.get("lines", {}).get(key)
+                                if line is not None:
+                                    line.pop("span", None)
+                                    line.update({k: v for k, v in details.items() if k not in ("text", "pet", "discarded")})
+                        rec["hash"] = gets_mod.snap_hash(rec)
+                    for board in gets_mod.boards_of(data):
+                        board["updated"] = when
+                    data["updated"] = when
+                    gets_mod.write(root, data)
+        except Exception:
+            for file, original in before.items():
+                if not file.exists() or file.read_bytes() != original:
+                    locks.write_over(file, original)
+            raise
+
+
 def api_commit(body: dict) -> dict:
     """A passage's statements, notes and quotes saved. `v`, from a page that sends it, is the
     version of the passage the page last read, and a save over a passage another window or an agent
@@ -8715,11 +8778,17 @@ def api_commit(body: dict) -> dict:
     pairs = commit_pairs(body)
     was = body.get("v")
     said = {}
-    with writing(path):
+    neighbours = body.get("neighbours")
+    if not isinstance(neighbours, dict) or not was or not pairs or recoding(path):
+        neighbours = None
+    def transfer(move, save):
+        transfer_links(path, body["sheet"], int(body["row"]), move, save)
+    with writing(path, root=project_root(path) if neighbours else None):
         try:
             result = wb_mod.save_turn(path, body["sheet"], int(body["row"]),
                                       body.get("es"), body.get("en"), body.get("kq"), pairs=pairs,
-                                      was=None if was is None else str(was), outline=True)
+                                      was=None if was is None else str(was), outline=True, refs=body.get("refs"),
+                                      neighbours=neighbours, restore=body.get("restoreMove"), transfer=transfer)
         except wb_mod.StaleTurn as exc:
             return {"error": str(exc), "stale": exc.now, "status": 409}
         # the counts below come from the workbook as just saved, never a second read of it (savespeed)
@@ -8756,6 +8825,9 @@ def api_commit(body: dict) -> dict:
         key = rounds_mod.row_key(body["sheet"], int(body["row"]))
         has = (any(p["es"].strip() for p in pairs) if pairs is not None
                else bool((body.get("es") or "").strip()))
+        if result.get("move"):
+            has = bool(result["pairs"])
+            progress["rows"][rounds_mod.row_key(body["sheet"], result["move"]["row"])] = rounds_mod.HAS_CONTENT
         progress["rows"][key] = rounds_mod.HAS_CONTENT if has else rounds_mod.REVIEWED_EMPTY
         progress["last"] = {"sheet": body["sheet"], "row": int(body["row"])}
         if body.get("round"):
@@ -8766,7 +8838,7 @@ def api_commit(body: dict) -> dict:
         rounds_mod.save_progress(path, progress)
     # a statement removed or merged, or one moved in the passage, carried to every copy of it across the
     # participants, the LPETs' among them (lpetdrop, 13 November 2026), under the project's lock as the History is
-    lines = themes_mod.passage_lines(moved["before"], moved["after"]) if moved else {}
+    lines = (moved.get("lines") or themes_mod.passage_lines(moved["before"], moved["after"])) if moved else {}
     # and a statement added joins every copy, unplaced (copiesadd, 16 November 2026)
     follows = any(j != i for i, j in lines.items()) or bool(
         moved and gets_mod.passage_added(body["sheet"], int(body["row"]), moved["after"], lines))

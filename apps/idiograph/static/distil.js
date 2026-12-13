@@ -5870,13 +5870,16 @@ function notesHtml(row) {
    every number keeps its place, and a passage with none shows nothing. Each number stands in a dot of
    its statement's colour, as on the card (18 October). */
 function statementsHtml(row) {
-  const items = rowPairs(row).map((p, n) => {
+  const pairs = rowPairs(row);
+  const order = typeof quoteOrder === 'function' ? quoteOrder(row, pairs) : pairs.map((_, i) => i);
+  const items = order.map((n, rank) => {
+    const p = pairs[n];
     const es = p.es.trim();
     const kq = p.kq.trim();
     if (!es && !kq) return '';
     const words = es ? esc(es) : `<span class="es-quote">${esc(kq)}</span>`;
     return `<li><button type="button" tabindex="-1" class="es-go" data-es="${n}" title="${escAttr(t('distil.turn.go_statement'))}">`
-      + `<span class="es-n" data-es-colour="${n % 6}">${n + 1}</span><span class="es-words">${words}</span></button></li>`;
+      + `<span class="es-n" data-es-colour="${rank % 6}">${rank + 1}</span><span class="es-words">${words}</span></button></li>`;
   }).join('');
   return items ? `<ol class="es-list">${items}</ol>` : '';
 }
@@ -8348,7 +8351,7 @@ function stepTo(from, delta) {
 
 /* The card's place among the statements (esnav, 10 December 2026). A passage's statements' ES ids are the server's
    (`numbers`, from `themes.short_ids`, the one numbering of the Inspector, the command line and the MCP server, read again
-   with every save so they renumber where a statement is added or deleted), never a count of this page's. */
+   with every save so new references appear without changing the surviving ones), never a count of this page's. */
 const stmtIds = (row) => ((S.data && S.data.numbers && S.data.numbers[row.key]) || []);
 
 /* the position in the stops of the next passage, or the previous with a negative `delta`, that holds a saved statement,
@@ -9526,6 +9529,35 @@ function markListening() { markTurnAt(heardAt($('player').currentTime || 0)); }
 
 /* ───────────────────────────────────────────────────────── commits ── */
 
+async function reverseTransfer(entry, back) {
+  if (S.dirty) await commit(current(), false);
+  if (S.dirty) throw new Error(t('distil.save.stale'));
+  const row = rowByKey(back ? entry.dest : entry.source);
+  const other = rowByKey(back ? entry.source : entry.dest);
+  const move = entry.move;
+  const i = back ? move.line : move.from;
+  const pairs = rowPairs(row);
+  if (stmtIds(row)[i] !== move.ref || pairs[i]?.kq !== (back ? move.after : move.before)) {
+    throw new Error(t('distil.save.stale'));
+  }
+  pairs[i].kq = back ? move.before : move.after;
+  const data = await api('/api/commit', { path: S.data.path, sheet: row.sheet, row: row.row, pairs, v: row.v,
+    neighbours: { [other.row]: other.v }, restoreMove: { row: other.row, line: back ? move.from : move.line, ref: move.ref } });
+  if (!data.move) throw new Error(t('distil.save.stale'));
+  row.pairs = data.pairs;
+  row.es = data.pairs.map((p) => p.es).join('\n');
+  row.kq = data.pairs.map((p) => p.kq).filter(Boolean).join('\n');
+  row.v = data.v;
+  row.unpaired = data.unpaired;
+  Object.assign(other, data.move.target);
+  S.data.numbers = data.numbers;
+  S.data.progress = data.progress;
+  S.at = other.pos;
+  drawTurn({ keepPlayer: true });
+  repaintRow(row);
+  drawProgress();
+}
+
 async function commit(row, advance) {
   row = row || current();
   try {
@@ -9534,8 +9566,12 @@ async function commit(row, advance) {
     const cells = pairsToCells(pairs);
     // `v` is the passage as this page last read it, so a save over one changed in another window is
     // refused with nothing written (18 October)
+    const refs = pairEls().filter((el) => pairOf(el).es.trim()).map((el) =>
+      el.dataset.restore || (el.dataset.ord && S.data?.numbers ? stmtIds(row)[Number(el.dataset.ord)] : '') || '');
     const data = await api('/api/commit', {
       path: S.data.path, sheet: row.sheet, row: row.row, round: row.round,
+      ...(S.data.numbers && typeof cxOn === 'function' && !cxOn() ? { refs, neighbours: Object.fromEntries(
+        quoteRun(row, KQ_NEAR).rows.filter((r) => r !== row).map((r) => [r.row, r.v])) } : {}),
       pairs, es: cells.es, en: $('en').value, kq: cells.kq, away: awayTally(), v: row.v,
     });
     awayReset();
@@ -9547,9 +9583,21 @@ async function commit(row, advance) {
     row.unpaired = !!data.unpaired;
     row.en = $('en').value;
     S.data.progress = data.progress;
-    // the ES ids of every statement as the save leaves them, renumbered where one was added or deleted
+    // the ES ids of every statement as the save leaves them, with existing numbers preserved
     if (data.numbers) S.data.numbers = data.numbers;
+    if (data.move) {
+      const move = data.move;
+      const other = S.flat.find((r) => r.sheet === row.sheet && r.row === move.row);
+      Object.assign(other, move.target);
+      repaintRow(other);
+      drawPairs(rowPairs(row));
+      markKeyQuotes();
+      const entry = { anywhere: true, what: move.ref, move, source: row.key, dest: other.key,
+        undo: (e) => reverseTransfer(e, true), redo: (e) => reverseTransfer(e, false) };
+      undoPush(entry);
+    }
     pairOrdinals();
+    for (const el of pairEls()) delete el.dataset.restore;
     S.dirty = false;
     // the code list read again, for the suggestions' counts and a name typed as New code (codes.js)
     if (typeof cxCodesRead === 'function' && tMethodNow() === 'ta') cxCodesRead(S.data.path);
@@ -9672,7 +9720,8 @@ async function skipTurn() {
   if (!row) return;
   try {
     const data = await api('/api/commit', {
-      path: S.data.path, sheet: row.sheet, row: row.row, round: row.round, away: awayTally(),
+      path: S.data.path, sheet: row.sheet, row: row.row, round: row.round,
+      away: awayTally(),
     });
     awayReset();
     S.data.progress = data.progress;
@@ -10053,7 +10102,7 @@ let pairSeq = 0;
 const PAIR_QUOTE_HINT = keyName(t('distil.pair.quote_hint'));
 const GRAMM_OFF = 'spellcheck="true" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"';
 
-const pairEls = () => [...$('pairs').querySelectorAll('.pair')];
+const pairEls = () => [...$('pairs').querySelectorAll('.pair')].sort((a, b) => Number(a.dataset.slot) - Number(b.dataset.slot));
 const pairOf = (el) => ({ es: el.querySelector('.pair-es').value, kq: el.querySelector('.pair-kq').value });
 const pairsNow = () => pairEls().map(pairOf);
 const pairEmpty = (p) => !p.es.trim() && !p.kq.trim();
@@ -10087,8 +10136,8 @@ function pairHtml(id) {
     // the quote's label alone on its line, where Remove stood at its right until 18 October
     + `<div class="pair-qhead"><label class="field-label pair-qlabel" for="kq-${id}">${escAttr(t('distil.pair.quote'))}</label>`
     + `<button type="button" class="pair-qtoggle" aria-controls="kq-${id}">${escAttr(t('distil.pair.quote'))}</button></div>`
-    + `<textarea class="pair-kq" id="kq-${id}" rows="1" placeholder="${escAttr(PAIR_QUOTE_HINT)}" ${GRAMM_OFF}></textarea>`
-    + '<div class="pair-kq-line" aria-hidden="true"></div>'
+    + `<div class="pair-quotation"><textarea class="pair-kq" id="kq-${id}" rows="1" placeholder="${escAttr(PAIR_QUOTE_HINT)}" ${GRAMM_OFF}></textarea>`
+    + '<div class="pair-kq-line" aria-hidden="true"></div></div>'
     + `<button type="button" class="pair-take" data-take="${id}" tabindex="-1" aria-disabled="true" title="${escAttr(t('distil.pair.take_title'))}" aria-label="${escAttr(t('distil.pair.take'))}">`
     + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" '
     + 'aria-hidden="true" focusable="false"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button>'
@@ -10104,16 +10153,60 @@ function pairHtml(id) {
     + '<span class="es-pill pair-pill" role="group" hidden></span></div>';
 }
 
+/* The numbered dots follow the first quoted word. Saved slots still address
+   the workbook, the PET cards, and the click targets of the highlights. */
+function quoteOrder(row, pairs) {
+  const slots = pairs.map((_, i) => i);
+  if (slots.length < 2 || !row || !row.stop || !row.runs || !Number.isInteger(row.i)
+      || (typeof cxOn === 'function' && cxOn())) return slots;
+  const matched = [];
+  for (const slot of slots) {
+    const piece = quoteTurns(row, pairs[slot].kq)[0];
+    if (!piece) continue;
+    const text = rowText(piece.row);
+    const words = quoteFlat(text).flat;
+    const first = quoteFlat(text.slice(piece.start, piece.end)).flat;
+    if (!first || words.indexOf(first) !== words.lastIndexOf(first)) continue;
+    matched.push({ slot, row: piece.row.i, start: piece.start });
+  }
+  const places = matched.map((m) => m.slot);
+  matched.sort((a, b) => a.row - b.row || a.start - b.start || a.slot - b.slot);
+  places.forEach((place, i) => { slots[place] = matched[i].slot; });
+  return slots;
+}
+
+function orderCards(els) {
+  const row = current();
+  if (!row || S.pairsRow !== row.key) return els;
+  const order = quoteOrder(row, els.map(pairOf));
+  const cards = order.map((i) => els[i]);
+  S.quoteRanks = { key: row.key, order };
+  const parent = $('pairs');
+  const focus = cards.find((card) => card.contains(document.activeElement));
+  // Move siblings around the focused node to preserve its caret and native undo.
+  if (cards.some((card, i) => parent.children[i] !== card)) {
+    let anchor = focus || null;
+    for (const card of cards) {
+      if (card === focus) anchor = null;
+      else parent.insertBefore(card, anchor);
+    }
+  }
+  S.kqDrawn = null;
+  return cards;
+}
+
 /* After any change to the pairs: each pair's number, numbered by place, each statement's name, the craft
    prompt in the first, the heights, the counts and the nudges. Its bin is "Remove this statement" to the
    eye and a screen reader alike, met after its statement and quote (18 October, where until then its
    name said the statement's number). */
 function pairsDrawn() {
-  pairEls().forEach((el, i) => {
+  const cards = typeof orderCards === 'function' ? orderCards(pairEls()) : pairEls();
+  cards.forEach((el, i) => {
     const es = el.querySelector('.pair-es');
     el.querySelector('.pair-num').textContent = String(i + 1);
     // its colour by its place, one of six and then round again, as its marks in the passage take it, so its
     // dot and its stripe follow a removal or a move (18 October)
+    el.dataset.rank = String(i);
     el.dataset.esColour = String(i % 6);
     es.setAttribute('aria-label', t('distil.pair.statement_n', { n: i + 1 }));
     // and its quote by the same number, since its label goes once the quote is filled (a11yfix)
@@ -10169,6 +10262,7 @@ function drawPairs(list) {
   pairEls().forEach((el, i) => {
     el.querySelector('.pair-es').value = pairs[i].es || '';
     el.querySelector('.pair-kq').value = pairs[i].kq || '';
+    el.dataset.slot = String(i);
     el.dataset.ord = (pairs[i].es || '').trim() ? String(ordinal++) : '';
   });
   pairsDrawn();
@@ -10184,6 +10278,8 @@ function insertPair(pair, place) {
   const el = $('pairs').querySelector(`.pair[data-pid="${id}"]`);
   el.querySelector('.pair-es').value = pair.es || '';
   el.querySelector('.pair-kq').value = pair.kq || '';
+  els.splice(before ? place : els.length, 0, el);
+  els.forEach((card, i) => { card.dataset.slot = String(i); });
   return el;
 }
 
@@ -10267,8 +10363,9 @@ function levelPairs() {
   const long = holder.classList.contains('reach-long');
   const held = CARD_REACH === 'hold' && long;
   const lowest = CARD_REACH === 'cap' && long ? w.bottom - REACH.need : Infinity;
-  els.forEach((el, i) => {
-    const mark = marks.find((m) => String(m.dataset.kq).split(' ').includes(String(i)));
+  const visual = els.length > 1 ? [...els].sort((a, b) => Number(a.dataset.rank) - Number(b.dataset.rank)) : els;
+  visual.forEach((el, i) => {
+    const mark = marks.find((m) => String(m.dataset.kq).split(' ').includes(String(els.indexOf(el))));
     const line = mark ? mark.getClientRects()[0] : null;
     // a pair drawn nowhere, as a thematic analysis project's are under its extracts' boxes, has no place to measure
     // from, and measured from the top of the window it pushed the card far down (taaibuild, 4 November 2026)
@@ -10302,7 +10399,9 @@ function pairsFoldDraw() {
   for (const el of pairEls()) {
     const kq = el.querySelector('.pair-kq').value;
     const filled = !!kq.trim();
+    const resized = el.classList.contains('kq-filled') !== filled;
     el.classList.toggle('kq-filled', filled);
+    if (resized) growField(el.querySelector('.pair-kq'));
     if (!filled) el.classList.remove('kq-open', 'kq-shut');
     el.querySelector('.pair-kq-line').textContent = kq.replace(/\s+/g, ' ').trim();
     const open = quoteShown(el);
@@ -10379,6 +10478,7 @@ function removePair(el) {
   const place = els.indexOf(el);
   if (!row || place < 0) return;
   const held = pairOf(el);
+  const ref = el.dataset.restore || (el.dataset.ord && S.data?.numbers ? stmtIds(row)[Number(el.dataset.ord)] : '');
   el.remove();
   if (!pairEls().length) insertPair({ es: '', kq: '' });
   pairsChanged();
@@ -10386,7 +10486,7 @@ function removePair(el) {
   if (next) next.querySelector('.pair-es').focus();
   if (pairEmpty(held)) return;
   undoPush({
-    key: row.key, what: 'the pair', place, held,
+    key: row.key, what: 'the pair', place, held, ref,
     undo: (e) => pairPut(e, true),
     redo: (e) => pairPut(e, false),
   });
@@ -10397,7 +10497,8 @@ function removePair(el) {
 function pairPut(entry, back) {
   if (back) {
     if (pairsNow().every(pairEmpty)) pairEls().forEach((el) => el.remove());
-    insertPair(entry.held, entry.place);
+    const restored = insertPair(entry.held, entry.place);
+    if (entry.ref) restored.dataset.restore = entry.ref;
   } else {
     const same = (el) => { const p = pairOf(el); return p.es === entry.held.es && p.kq === entry.held.kq; };
     const els = pairEls();
@@ -10616,13 +10717,17 @@ function kqLayer(row) {
     const away = Math.abs(at - near.home);
     // in a thematic analysis project each pair's extract, by its place among the passage's extracts (codes.js)
     const ex = typeof cxPlaces === 'function' && cxOn() ? cxPlaces(livePairs(from)) : null;
-    livePairs(from).forEach((p, n) => {
+    const pairs = livePairs(from);
+    let order = S.pairsRow === from.key && S.quoteRanks?.key === from.key ? S.quoteRanks.order : null;
+    pairs.forEach((p, n) => {
       // a quote of a passage `away` off reaches this one only with more pieces than that
       if (away && quotePieces(p.kq).length <= away) return;
       for (const piece of quoteTurns(from, p.kq)) {
         if (piece.row !== row) continue;
-        spans.push(away ? { start: piece.start, end: piece.end, cls: 'kq', kq: n, from: from.i, ...(ex ? { ex: ex[n] } : {}) }
-          : { start: piece.start, end: piece.end, cls: 'kq', kq: n, ...(ex ? { ex: ex[n] } : {}) });
+        if (!order && pairs.length > 1 && typeof quoteOrder === 'function') order = quoteOrder(from, pairs);
+        const rank = order ? order.indexOf(n) : n;
+        spans.push(away ? { start: piece.start, end: piece.end, cls: 'kq', kq: n, ...(rank >= 0 && rank !== n ? { rank } : {}), from: from.i, ...(ex ? { ex: ex[n] } : {}) }
+          : { start: piece.start, end: piece.end, cls: 'kq', kq: n, ...(rank >= 0 && rank !== n ? { rank } : {}), ...(ex ? { ex: ex[n] } : {}) });
       }
     });
   });
@@ -10808,10 +10913,15 @@ function markedHtml(runs, spans) {
       const exs = [];
       // a piece of the quote of her passage next to this one, by that passage and its place (quotespan)
       const far = [];
+      const ranks = new Map();
       for (const s of spans) {
         if (abs >= s.start && abs < s.end) {
           for (const c of (s.cls || 'pending').split(' ')) if (!cls.includes(c)) cls.push(c);
           if (Number.isInteger(s.ex) && s.ex >= 0 && !Number.isInteger(s.from) && !exs.includes(s.ex)) exs.push(s.ex);
+          if (Number.isInteger(s.rank)) {
+            if (Number.isInteger(s.from)) ranks.set(`${s.from}:${s.kq}`, `${s.from}:${s.rank}`);
+            else ranks.set(s.kq, s.rank);
+          }
           if (Number.isInteger(s.kq) && Number.isInteger(s.from)) {
             if (!far.includes(`${s.from}:${s.kq}`)) far.push(`${s.from}:${s.kq}`);
           } else if (Number.isInteger(s.kq) && !kq.includes(s.kq)) kq.push(s.kq);
@@ -10824,11 +10934,13 @@ function markedHtml(runs, spans) {
       // the colour of its first statement by place, one of six and then round again, and on words two
       // statements share the second's too (18 October), a piece of another passage's quote its statement's
       // in a thematic analysis project an extract's codes share its words, coloured as the extract (codes)
-      const places = (ta && exs.length ? exs : kq).concat(far.map((f) => Number(f.split(':')[1])));
+      const localRanks = kq.map((n) => ranks.get(n) ?? n).sort((a, b) => a - b);
+      const farRanks = far.map((f) => ranks.get(f) ?? f);
+      const places = (ta && exs.length ? exs : localRanks).concat(farRanks.map((f) => Number(f.split(':')[1])));
       const colour = places.length > 1 ? ` data-es-colour="${places[0] % 6}" data-es-colour-b="${places[1] % 6}"`
         : places.length ? ` data-es-colour="${places[0] % 6}"` : '';
-      const data = kq.length ? ` data-kq="${kq.join(' ')}"${far.length ? ` data-kq-far="${far.join(' ')}"` : ''}${colour} title="${escAttr(kqTitle(kq))}"`
-        : far.length ? ` data-kq-far="${far.join(' ')}"${colour} title="${escAttr(kqFarTitle(far))}"` : '';
+      const data = kq.length ? ` data-kq="${kq.join(' ')}"${far.length ? ` data-kq-far="${far.join(' ')}"` : ''}${colour} title="${escAttr(kqTitle(localRanks))}"`
+        : far.length ? ` data-kq-far="${far.join(' ')}"${colour} title="${escAttr(kqFarTitle(farRanks))}"` : '';
       html += cls.length ? `<span class="${cls.join(' ')}"${data}>${chunk}</span>` : chunk;
       // the extract's number after its last words, as its box is numbered (codes)
       if (ta) {
@@ -14508,7 +14620,7 @@ function guideRail() {
   guideManualDraw('guide-manual', method === 'ta' ? 'statements_ta' : 'statements_ipa');
   if ($('work').hidden) return;
   S.prompt = placeholderLine();
-  const first = pairEls()[0];
+  const first = $('pairs').querySelector('.pair');
   if (first && first.querySelector('.pair-es').value === '') first.querySelector('.pair-es').placeholder = S.prompt;
 }
 
@@ -15207,7 +15319,16 @@ function distilBoot() {
     S.kqFocus = el && e.target.classList.contains('pair-kq') ? el.dataset.pid : null;
     lightMarks();
   });
-  $('pairs').addEventListener('focusout', () => { S.kqFocus = null; lightMarks(); });
+  $('pairs').addEventListener('focusout', (e) => {
+    S.kqFocus = null;
+    lightMarks();
+    if (e.target.classList.contains('pair-kq')) setTimeout(() => {
+      if (e.target.isConnected && e.target !== document.activeElement) {
+        pairsDrawn();
+        markKeyQuotes();
+      }
+    }, 0);
+  });
   $('pairs').addEventListener('mouseover', (e) => {
     const field = e.target.closest('.pair-kq');
     const pid = field ? field.closest('.pair').dataset.pid : null;

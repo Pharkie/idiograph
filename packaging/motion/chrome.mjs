@@ -6,6 +6,23 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync, openSync, closeSync, re
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// Chrome and Date.now use the Unix epoch. Ignore holds outside active drags.
+// At 90 ms without movement the board begins to straighten the carried card.
+export function dragCadence(frames, drags, epoch) {
+  const times = frames.map((f) => (epoch + f.t) * 1000);
+  return drags.map(({ start, end }) => {
+    const inside = times.filter((t) => t >= start && t <= end);
+    let last = start, gap = 0;
+    for (const t of [...inside, end]) {
+      gap = Math.max(gap, t - last);
+      last = t;
+    }
+    const fps = inside.length * 1000 / Math.max(1, end - start);
+    return { ms: end - start, fps: Math.round(fps), gapMs: Math.round(gap),
+      stalled: end - start >= 200 && (gap >= 90 || fps < 30) };
+  });
+}
+
 export const CHROME = process.env.IDIOGRAPH_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 // --name value and --flag from the command line, with defaults. A value that is a number in the defaults is read as one
@@ -118,7 +135,24 @@ export function watchBelow(proc, extra = () => new Map()) {
   const listed = new Map();
   const alive = () => proc.pid && proc.exitCode === null && proc.signalCode === null;
   const look = () => { if (alive()) below(proc.pid, listed); for (const [p, v] of extra()) if (!listed.has(p)) listed.set(p, v); return listed; };
-  const first = setTimeout(look, 100), every = setInterval(look, 500);
+  // A process scan is synchronous. During a live take it can stall both the
+  // pointer and screencast acknowledgements past the board's 90 ms tilt reset.
+  // Keep explicit scans on close, including when a take fails.
+  const casts = new Set();
+  const poll = () => { if (!casts.size) look(); };
+  const first = setTimeout(poll, 100), every = setInterval(poll, 500);
+  const screencast = async (id, method, send) => {
+    const starting = method === 'Page.startScreencast';
+    if (starting) casts.add(id);
+    try {
+      return await send();
+    } catch (error) {
+      if (starting) casts.delete(id);
+      throw error;
+    } finally {
+      if (method === 'Page.stopScreencast') casts.delete(id);
+    }
+  };
   first.unref(); every.unref();
   const end = () => {
     clearTimeout(first); clearInterval(every);
@@ -126,7 +160,7 @@ export function watchBelow(proc, extra = () => new Map()) {
     if (alive()) { try { proc.kill('SIGKILL'); } catch { /* already gone */ } }
     return endListed(listed);
   };
-  return { look, end, listed };
+  return { look, end, listed, screencast };
 }
 function reapAll() {
   for (const h of LIVE) { h.below.end(); try { rmSync(h.profile, { recursive: true, force: true }); rmSync(h.errPath, { force: true }); } catch { /* gone */ } }
@@ -159,7 +193,9 @@ export function tempDir(prefix) {
 // to use a mock one and no store (every launch of Chrome in the repo passes both, area 436 checks)
 export const KEYCHAIN_FLAGS = ['--use-mock-keychain', '--password-store=basic'];
 
-export async function launch() {
+export async function launch(viewport = null) {
+  const sizeFlags = viewport ? [`--force-device-scale-factor=${viewport.scale}`,
+    `--window-size=${viewport.width},${viewport.height}`] : [];
   if (!existsSync(CHROME)) throw new Error(`no Chrome at ${CHROME} (set IDIOGRAPH_CHROME)`);
   installHandlers();
   const profile = mkdtempSync(join(tmpdir(), 'idiograph-motion-'));
@@ -167,7 +203,7 @@ export async function launch() {
   // Chrome's messages go to a file, never a pipe: its crash handler can outlive it holding a pipe's end
   const errPath = `${profile}.stderr`, errFd = openSync(errPath, 'w');
   const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
-    '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-extensions', ...KEYCHAIN_FLAGS, 'about:blank'],
+    '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-extensions', ...KEYCHAIN_FLAGS, ...sizeFlags, 'about:blank'],
     { stdio: ['ignore', 'ignore', errFd] });
   closeSync(errFd);
   const handle = { proc, profile, errPath, close: null, below: watchBelow(proc, () => ownHandlers(before, startedAt)) };
@@ -239,7 +275,8 @@ export async function launch() {
     return {
       errors, evaluate, resize: size,
       // the page's own DevTools calls and its events, for a tool that drives the page (clip.mjs)
-      cdp: s,
+      cdp: (method, params) => method === 'Page.startScreencast' || method === 'Page.stopScreencast'
+        ? handle.below.screencast(sessionId, method, () => s(method, params)) : s(method, params),
       on: (method, fn) => listeners.push((msg) => { if (msg.sessionId === sessionId && msg.method === method) fn(msg.params); }),
       initScript: (source) => s('Page.addScriptToEvaluateOnNewDocument', { source }),
       goto: async (url) => { const loaded = new Promise((ok) => loads.push(ok)); await s('Page.navigate', { url }); await loaded; },

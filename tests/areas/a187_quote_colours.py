@@ -67,6 +67,13 @@ out.cardRemoved = PAIRS.map((p) => [p.querySelector('.pair-num').textContent, p.
 // every other passage's statements: each number in its own statement's colour, an empty pair skipped with its colour kept
 const list = statementsHtml({ pairs: [{ es: 'Rain', kq: '' }, { es: '', kq: '' }, { es: 'Glass', kq: '"the glass"' }] });
 out.list = [...list.matchAll(/class="es-n" data-es-colour="(\d)">(\d)</g)].map((m) => [m[2], m[1]]);
+S.pairsRow = null;
+const indexed = { ...ROW, i: 0, pairs: [seven[2], seven[0], seven[1]] };
+S.flat = [indexed];
+out.visual = marks(indexed).map((m) => [m.kq, m.colour]);
+out.slots = [...statementsHtml(indexed).matchAll(/data-es="(\d+)"/g)].map((m) => Number(m[1]));
+out.ties = quoteOrder(indexed, [seven[2], { kq: 'absent' }, seven[0], seven[0]]);
+out.repeated = quoteOrder(indexed, [seven[2], { kq: 'the' }, seven[0]]);
 console.log(JSON.stringify(out));
 """
 
@@ -110,7 +117,7 @@ def test_quote_colours(scratch):
         skip("187: the colours by place in node", "no node on this machine")
         return
     pieces = [HARNESS, quote_js, support.quote_span_js(), line(app, "const esc = "), line(app, "const escAttr = ")] + [
-        whole(app, n) for n in ("rowPairs", "livePairs", "kqLayer", "kqTitle", "markedHtml", "pairsDrawn", "statementsHtml")]
+        whole(app, n) for n in ("quoteOrder", "rowPairs", "livePairs", "kqLayer", "kqTitle", "markedHtml", "pairsDrawn", "statementsHtml")]
     script = scratch / "quote-colours-187.js"
     script.write_text(support.i18n_js() + "\n".join(pieces + [SCENARIO]), encoding="utf-8")
     run = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8")
@@ -118,6 +125,10 @@ def test_quote_colours(scratch):
         check("187: the colours by place run in node", False, run.stderr.strip()[:300])
         return
     out = json.loads(run.stdout)
+    check("187: the earliest words take the first colour, preserving saved click targets",
+          out["visual"] == [["1", "0"], ["2", "1"], ["0", "2"]] and out["slots"] == [1, 2, 0])
+    check("187: ties are stable and unmatched or repeated words keep their slots",
+          out["ties"] == [2, 1, 3, 0] and out["repeated"] == [2, 1, 0])
     check("187: in node, each statement's marks take its place's colour, the first the crux's, and a seventh starts "
           "the round again",
           out["seven"] == [["The kettle sang", "0"], ["on the stove", "1"], ["the rain came down", "2"], ["the glass", "3"],

@@ -2,12 +2,12 @@
 
 A statement's short id is ES1 on, in the order `themes.short_ids` numbers them: the one source the Inspector, the command
 line and the MCP server share and each statement's box on the card reads its ES23 from (`statement_numbers`, sent with the open
-and again with every save, so a statement added or deleted renumbers them). The command line takes ES12 and no longer
+and again with every save, so a new number appears without changing the others). The command line takes ES12 and no longer
 S12. The card's arrows go to the previous and the next passage that holds a saved statement, past passages with none and
 other speakers' turns, and are disabled at the first and the last.
 
 What is checked: the ids `short_ids` gives and the passage-by-passage numbers the route sends are the same ones, in
-order; a save that deletes a statement renumbers every later one in its answer, and so does the open; the command line
+order; a deletion retires its number across saves and opens; the command line
 names a statement by ES12 in any case and takes no S12; and in node, on distil.js's own `stmtStop`, `drawStep` and `drawPills`, the
 arrows' targets past empty passages and other speakers' turns, their ends disabled, and each box's own pill, none
 on an empty or an unsaved statement."""
@@ -127,7 +127,7 @@ def test_es_ids(scratch):
         many = [r for r in sheet["rows"] if len(got.get(f"{r['sheet']}:{r['row']}", [])) >= 2]
         row = many[0] if many else None
         if row is None:
-            skip("453: a statement deleted renumbers the rest", "the demo has no passage of two statements")
+            skip("453: a statement deleted retires its number", "the demo has no passage of two statements")
         else:
             key = f"{row['sheet']}:{row['row']}"
             before = got[key]
@@ -135,21 +135,86 @@ def test_es_ids(scratch):
             answer = idiograph_routes.api_commit({"path": str(book), "sheet": row["sheet"], "row": row["row"],
                                                   "en": row["en"], "v": row["v"], "pairs": pairs[1:]})
             after, now = numbers()
-            check("453: a save that deletes a statement answers the renumbered ES ids, and the open sends the same, "
-                  "one fewer in all and the ids still running from ES1 without a gap",
+            check("453: a deletion retires its ES reference and reopening preserves the others",
                   answer["numbers"] == after and len(now) == len(listed) - 1
-                  and sorted(now, key=lambda s: int(s[2:])) == [f"ES{i}" for i in range(1, len(listed))]
+                  and now == [sid for sid in listed if sid != before[0]]
                   and len(after[key]) == len(before) - 1 and idiograph_routes.case_payload(book)["numbers"] == after)
 
         # the command line and the MCP server name a statement by its ES id, and no longer by S12
         reread = themes_mod.read_cards(book)
         sids, keys = idiograph_cli.ids_of(reread)
-        first = reread["cards"][11]["key"]
-        check("453: a statement named ES12, in either case, is the twelfth, and S12 names nothing",
+        first = next(k for k, sid in ids.items() if sid == "ES12")
+        check("453: a statement named ES12, in either case, keeps its original key, and S12 names nothing",
               idiograph_cli.statement_key("ES12", reread, keys) == first
               and idiograph_cli.statement_key("es12", reread, keys) == first
               and idiograph_cli.statement_key(first, reread, keys) == first
               and idiograph_cli.statement_key("S12", reread, keys) is None and sids[first] == "ES12")
+        # Synthetic adjacent passages, including the temporary loss of the last
+        # words in the later passage. Never change an interviewer's notes.
+        import openpyxl
+        get_file = root / "idiograph-gets.json"
+        shutil.copy2(support.DEMO_SHIPPED / get_file.name, get_file)
+        pet_file = themes_mod.themes_path(book)
+        pet_data = json.loads((support.DEMO_SHIPPED / "Working" / pet_file.name).read_text(encoding="utf-8"))
+        board = pet_data["boards"][0]
+        source_key, target_key = "Initial:17:0", "Initial:15:1"
+        group = next(g["id"] for g in board["groups"] if source_key in g["members"])
+        board["picks"][group] = [source_key]
+        board["stacks"] = {source_key: ["Initial:17:1"]}
+        pet_file.write_text(json.dumps(pet_data), encoding="utf-8")
+        wb = openpyxl.load_workbook(book)
+        ws = wb[DEMO_SHEET]
+        cols = wb_mod.detect_columns(ws)
+        for r, text in [(15, "The early words live here"), (17, "These later words come last")]:
+            for name, value in (("name", "Juno"), ("transcript", text), ("en", f"note {r}"),
+                                ("es", f"statement {r}"), ("kq", "early words" if r == 15 else "early words … later words")):
+                ws.cell(r, cols[name]).value = value
+        ws.cell(16, cols["name"]).value = "Adam"
+        wb.save(book)
+        wb.close()
+        def passage(n):
+            return next(r for sh in wb_mod.read_case(book)["sheets"] if sh["name"] == DEMO_SHEET
+                        for r in sh["rows"] if r["row"] == n)
+        def change(src, dst, ps, **extra):
+            return idiograph_routes.api_commit(dict(path=str(book), sheet=DEMO_SHEET, row=src["row"],
+                v=src["v"], pairs=ps, neighbours={str(dst["row"]): dst["v"]}, **extra))
+        a, b = passage(15), passage(17)
+        original = numbers()[0]
+        ref = original[f"{DEMO_SHEET}:17"][0]
+        trimmed = [dict(b["pairs"][0], kq="early words")]
+        snapshot = book.read_bytes()
+        try:
+            change(b, dict(a, v="stale"), trimmed)
+        except wb_mod.WorkbookError:
+            pass
+        check("453: stale destination refuses both writes", snapshot == book.read_bytes())
+        result = change(b, a, trimmed)
+        check("453: trimming moves the same reference to the earlier passage and preserves both notes",
+              result["move"]["ref"] == ref and not passage(17)["pairs"]
+              and result["numbers"][f"{DEMO_SHEET}:15"][-1] == ref
+              and passage(15)["en"] == "note 15" and passage(17)["en"] == "note 17")
+        board = json.loads(pet_file.read_text(encoding="utf-8"))["boards"][0]
+        copy = json.loads(get_file.read_text(encoding="utf-8"))["cases"]["Juno"]["lines"]
+        check("453: the PET, stack, quote pick and GET copy follow the moved key",
+              target_key in board["cards"] and source_key not in board["cards"]
+              and target_key in next(g["members"] for g in board["groups"] if g["id"] == group)
+              and board["picks"][group] == [target_key] and target_key in board["stacks"]
+              and copy[target_key]["row"] == 15 and copy[target_key]["quotes"][1] == "early words")
+        restored = change(passage(15), passage(17), a["pairs"] + b["pairs"],
+                          restoreMove={"row": 17, "line": 0, "ref": ref})
+        check("453: undo restores the exact pairs and references", restored["numbers"] == original
+              and passage(17)["pairs"] == b["pairs"] and passage(15)["pairs"] == a["pairs"])
+        change(passage(17), passage(15), trimmed)
+        extended = change(passage(15), passage(17), a["pairs"] + b["pairs"])
+        check("453: extending to the following passage keeps its reference", extended["numbers"] == original)
+        first = passage(15)
+        changed = change(first, passage(17), [{"es": "new early entry", "kq": ""}] + first["pairs"])
+        refs = changed["numbers"][f"{DEMO_SHEET}:15"]
+        check("453: an earlier insert receives a new number and no old one changes",
+              refs[1:] == original[f"{DEMO_SHEET}:15"] and refs[0] not in listed and ref in numbers()[1])
+        change(passage(15), passage(17), first["pairs"], refs=refs[1:])
+        undo = change(passage(15), passage(17), changed["pairs"], refs=refs)
+        check("453: undo restores a retired number", undo["numbers"] == changed["numbers"])
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY, locks.WAIT = kept
 

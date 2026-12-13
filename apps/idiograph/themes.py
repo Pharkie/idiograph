@@ -768,17 +768,17 @@ def rows_wanted() -> bool:
     return held is not None and held["cells"] < ROWS_CELLS
 
 
-def keep_rows(path: Path, mark, sheets: dict, cells: int) -> None:
+def keep_rows(path: Path, mark, sheets: dict, cells: int, refs=None) -> None:
     """The rows of `path`'s transcript sheets, `sheets` by name as (the columns, the rows from the second, each as
     the first read gave it), read at `mark`: kept for `read_cards` when inside `rows_handed` and within the bound."""
     held = ROWS_KEPT.get()
     if held is None or mark is None or held["cells"] + cells > ROWS_CELLS:
         return
     held["cells"] += cells
-    held["books"][str(path)] = (mark, sheets, cells)
+    held["books"][str(path)] = (mark, sheets, cells, refs or {})
 
 
-def take_rows(path: Path) -> dict | None:
+def take_rows(path: Path) -> tuple[dict, dict] | None:
     """The rows kept for `path`, taken out of the table, when the file still has the mark they were read at."""
     held = ROWS_KEPT.get()
     if held is None:
@@ -791,7 +791,7 @@ def take_rows(path: Path) -> dict | None:
         st = Path(path).stat()
     except OSError:
         return None
-    return got[1] if (st.st_mtime_ns, st.st_size, st.st_ino) == got[0] else None
+    return (got[1], got[3]) if (st.st_mtime_ns, st.st_size, st.st_ino) == got[0] else None
 
 
 class HandedSheet:
@@ -841,7 +841,9 @@ def read_cards(workbook: Path, explore: bool = False, turns: bool = False, form:
     # in a project of two or more timepoints the sheets of the timepoint in scope alone (see SCOPE)
     placed, here = placed_sheets(workbook), timepoint_now()
     try:
-        for ws in (book.worksheets if book is not None else [HandedSheet(t, c, r) for t, (c, r) in handed.items()]):
+        import workbook as wb_mod
+        index = wb_mod.es_index(book) if book is not None else handed[1]
+        for ws in (book.worksheets if book is not None else [HandedSheet(t, c, r) for t, (c, r) in handed[0].items()]):
             if (placed or here > 1) and placed.get(ws.title, 1) != here:
                 continue
             cols = ws.cols if isinstance(ws, HandedSheet) else detect_columns(ws)
@@ -875,6 +877,11 @@ def read_cards(workbook: Path, explore: bool = False, turns: bool = False, form:
                     cards.append({"key": card_key(ws.title, r, i), "sheet": ws.title, "row": r,
                                   "line": i, "text": text, "seconds": seconds, "time": timecode(seconds, form)})
             spread_quotes(ws.title, spoken, quotes, cards, form, workbook)
+        if index:
+            scope = index.get(str(here), {"last": 0, "live": {}, "retired": {}})
+            wb_mod.reconcile_es(scope, {c["key"]: wb_mod.es_digest(c["text"]) for c in cards})
+            for card in cards:
+                card["sid"] = "ES" + str(scope["live"][card["key"]][1])
     finally:
         if book is not None:
             book.close()
@@ -2195,10 +2202,8 @@ def keep_canvas(board: dict, state: dict, at: str | None = None) -> dict:
 
 
 def short_ids(cards: list[dict]) -> dict[str, str]:
-    """Each statement's short id, `ES1` on, in the order `read_cards` reads them, sheet by sheet and
-    down each sheet in transcript order, worked out afresh on every read, so the same workbook
-    always gives the same ids."""
-    return {c["key"]: f"ES{i}" for i, c in enumerate(cards, start=1)}
+    """Use saved references, adopting transcript order on an untouched legacy workbook."""
+    return {c["key"]: c.get("sid", f"ES{i}") for i, c in enumerate(cards, start=1)}
 
 
 def ai_reasons(version: dict, cards: dict) -> dict[str, str]:

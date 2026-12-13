@@ -7306,7 +7306,7 @@ def turn_write(p: Project, args) -> tuple:
             wb_mod.save_turn(book, args.sheet, first,
                              "\n".join(changing["es"]) if "es" in changing and not paired else None,
                              "\n".join(changing["en"]) if "en" in changing else None, None,
-                             pairs=pairs if paired else None, was=turn["version"])
+                             pairs=pairs if paired else None, was=turn["version"], lines=moves_lines)
         except wb_mod.StaleTurn:
             raise cli.Refused(_w("STALE_WRITE")) from None
         progress = rounds_mod.load_progress(book)

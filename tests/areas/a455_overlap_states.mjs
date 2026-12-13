@@ -88,12 +88,12 @@ try {
   await p.evaluate(() => { thClearSel(); thFit(); }); await p.wait(900);
   const keys = await p.evaluate(() => ({ loose: thLooseCards(TH.v), pet: TH.v.groups[0].members.filter((m) => TH.v.cards[m]) }));
   const a = await rect(keys.loose[0]); const t1 = await rect(keys.pet[1]);
-  await drag([a[0] + 40, a[1] + 15], [t1[0] + t1[2] - 15, t1[1] + 14], 'a drop on a PET card\'s edge');
+  await drag([a[0] + a[2] / 2, a[1] + Math.min(15, a[3] / 2)], [t1[0] + t1[2] - 15, t1[1] + 14], 'a drop on a PET card\'s edge');
   const l1 = await rect(keys.loose[1]); const l2 = await rect(keys.loose[2]);
-  await drag([l1[0] + 40, l1[1] + 15], [l2[0] + l2[2] - 10, l2[1] + 12], 'a drop on a loose card\'s edge');
+  await drag([l1[0] + l1[2] / 2, l1[1] + Math.min(15, l1[3] / 2)], [l2[0] + l2[2] - 10, l2[1] + 12], 'a drop on a loose card\'s edge');
   const l3 = await rect(keys.loose[3]); const l4 = await rect(keys.loose[4]);
   const target = await rect(keys.loose[4]);
-  await drag([l3[0] + 40, l3[1] + 15], [l4[0] + l4[2] / 2, l4[1] + l4[3] / 2], 'a drop on a card\'s middle');
+  await drag([l3[0] + l3[2] / 2, l3[1] + Math.min(15, l3[3] / 2)], [l4[0] + l4[2] / 2, l4[1] + l4[3] / 2], 'a drop on a card\'s middle');
   out.stacked = await p.evaluate((k) => (thStacks(TH.v)[k] || []).length, keys.loose[4]);
   const after = await rect(keys.loose[4]);
   out.targetMoved = Math.abs(after[0] - target[0]) + Math.abs(after[1] - target[1]) > 2;

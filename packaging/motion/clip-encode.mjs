@@ -26,6 +26,7 @@ mkdirSync(dirname(resolve(o.out)), { recursive: true });
 // one recording on a steady 30 a second, cut and scaled, as a near-lossless intermediate
 function steady(raw, tag, { from = 0, to = 0 } = {}) {
   const meta = JSON.parse(readFileSync(join(raw, 'frames.json'), 'utf8'));
+  if (meta.cadence?.some((d) => d.stalled)) throw new Error('Uneven drag. Recapture before encoding ' + raw);
   const end = to || meta.end;
   const frames = meta.frames;
   const list = [];
@@ -42,7 +43,8 @@ function steady(raw, tag, { from = 0, to = 0 } = {}) {
   }
   list.push(`file '${join(resolve(raw), last)}'\nduration ${(run / FPS).toFixed(6)}`, `file '${join(resolve(raw), last)}'`);
   const txt = join(work, `${tag}.txt`);
-  writeFileSync(txt, list.join('\n') + '\n');
+  // Image demuxers default to 25 fps. Keep the 30 fps timestamps selected above.
+  writeFileSync(txt, list.join('\n').replace(/^file .*$/gm, `$&\noption framerate ${FPS}`) + '\n');
   const s = meta.scale;
   const crop = o.crop ? o.crop.split(',').map(Number).map((v) => Math.round(v * s)) : null;
   const vf = [crop ? `crop=${crop[2]}:${crop[3]}:${crop[0]}:${crop[1]}` : null, `scale=${o.width}:-2:flags=lanczos`, `fps=${FPS}`, 'format=yuv420p'].filter(Boolean).join(',');
