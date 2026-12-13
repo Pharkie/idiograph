@@ -853,7 +853,7 @@
 .th-stage.th-status-shorter .th-zoomer .th-mode, .th-stage.th-status-shorter .th-zoomer .th-mode + .th-zoom-sep,
 .th-stage.th-status-shorter .th-zoomer .th-map-sep, .th-stage.th-status-shorter .th-zoomer .th-map-btn,
 .th-stage.th-status-shorter .th-zoomer .th-help-sep, .th-stage.th-status-shorter .th-zoomer .th-help { display: none; }
-.th-stage.th-status-lean .th-zoomer .th-quotes-btn, .th-stage.th-status-lean .th-zoomer .th-notes-btn,
+.th-stage.th-status-lean .th-zoomer .th-text-btn, .th-stage.th-status-lean .th-zoomer .th-quotes-btn, .th-stage.th-status-lean .th-zoomer .th-notes-btn,
 .th-stage.th-status-lean .th-zoomer .th-close-btn { display: none; }
 .th-stage.th-status-trim .th-stat[data-stat="pets"] { display: none; }
 .th-stage.th-status-least .th-stat-total, .th-stage.th-status-least .th-part:not([data-stat="placed"], [data-stat="unplaced"]) { display: none; }
@@ -1015,6 +1015,15 @@
 .th-zoomer .th-quotes-btn[data-quotes="off"] .th-quotes-mark { visibility: hidden; }
 .th-zoomer .th-quotes-btn:not([data-quotes="full"]) .th-qm-full, .th-zoomer .th-quotes-btn[data-quotes="full"] .th-qm-short { display: none; }
 .th-qmenu .th-qway.on { color: var(--ink); font-weight: 600; }
+/* Statement text on cards (cardtext, 13 December 2026): its button just left of Quotes, two ways, Full and Short, its
+   mark four lines for Full and two for Short, and no pressed state, since Full is how every install starts. Full lifts
+   the four-line clamp of each card's statement, so the card grows to the statement's whole length, and Short is
+   the clamp as it always was. A card is measured after it is drawn, so the room for the taller cards is made as it is
+   for the quotes (thRoomClear). */
+.th-zoomer .th-text-btn:not([data-text="full"]) .th-qm-full, .th-zoomer .th-text-btn[data-text="full"] .th-qm-short { display: none; }
+.th-zoomer .th-text-btn .th-quotes-mark { display: inline-flex; flex: none; margin-left: -2px; }
+.th-zoomer .th-text-btn .th-quotes-mark svg { width: 8px; height: 12px; }
+.th-stage.th-text-full .th-card .th-text { display: block; -webkit-line-clamp: none; overflow: visible; }
 /* Notes on cards (20 October), on the GETs board alone, pressed in the same way while the notes show */
 .th-zoomer .th-notes-btn[aria-pressed="true"] { background: var(--paper-sunk); border-color: var(--rule-firm); color: var(--ink); }
 .th-zoomer .th-notes-btn[hidden] { display: none; }

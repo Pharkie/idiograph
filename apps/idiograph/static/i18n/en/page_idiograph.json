@@ -261,6 +261,8 @@
   "page_idiograph.screens.minimap": "Minimap",
   "page_idiograph.screens.quotes_cards": "Quotes on cards",
   "page_idiograph.screens.quotes": "Quotes",
+  "page_idiograph.screens.text_cards": "Statement text on cards",
+  "page_idiograph.screens.text": "Text",
   "page_idiograph.screens.exploratory_notes_cards": "Exploratory notes on cards",
   "page_idiograph.screens.notes": "Notes",
   "page_idiograph.screens.close_pairs_right_click": "Close pairs. Right-click to set the gap",

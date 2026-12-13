@@ -13173,6 +13173,11 @@ SETTINGS_DEFAULTS = (
         # and with them on, each quote whole rather than cut at three lines (Adam, 30 October: "full quotes on
         # each card without having to click anything"), the button's third state. Off on a new install, kept
         "card_quotes_full": False,
+        # Statement text on cards (cardtext, 13 December 2026, Adam: "the default should be full ES with an option to
+        # abbreviate it"): each statement on a canvas board's cards whole, or cut at four lines when this is True,
+        # from the status bar's Text button just left of Quotes. Kept as Short, so a new install and a file with no key
+        # read as Full
+        "card_text_short": False,
         # Notes on cards (Adam, 20 October, from a tester's feedback): each statement card on the GETs board shows its
         # passage's exploratory notes, from its button beside Quotes. Off on a new install, his last choice kept
         "card_notes": False,
@@ -13252,6 +13257,7 @@ def read_settings(cfg: dict, saved: dict) -> None:
     cfg["minimap"] = minimap_mode(cfg.get("minimap"))
     cfg["card_quotes"] = saved.get("card_quotes") is True
     cfg["card_quotes_full"] = saved.get("card_quotes_full") is True
+    cfg["card_text_short"] = saved.get("card_text_short") is True
     cfg["card_notes"] = saved.get("card_notes") is True
     cfg["card_compact"] = saved.get("card_compact") is True
     cfg["es_quotes"] = saved.get("es_quotes") is not False
@@ -13298,7 +13304,7 @@ def save_settings(cfg: dict, body: dict) -> None:
     # the PETs table's export's ticks, each sent alone from Export or the print view, and the boards' bars
     for name in ("larger_passage", "export_not_placed", "export_binned", "export_stacked",
                  "export_for_sending", "export_descriptions", "export_portrait", "export_participants", "card_quotes",
-                 "card_quotes_full", "card_notes", "card_compact", "es_quotes", "close_pairs", "traj_notes"):
+                 "card_quotes_full", "card_text_short", "card_notes", "card_compact", "es_quotes", "close_pairs", "traj_notes"):
         if name in body:
             cfg[name] = bool(body[name])
     if body.get("traj_quotes") in ("off", "short", "full"):
@@ -13648,7 +13654,7 @@ def codes_print_view(query: dict) -> tuple[int, bytes, str]:
 OWN_SETTINGS = ("interviewer", "round_minutes", "daily_target", "ai_prompt", "pets_provider", "pets_model",
                 "nudges", "work_in_rounds", "larger_passage", "export_not_placed", "export_binned",
                 "export_stacked", "export_for_sending", "export_descriptions", "export_portrait",
-                "export_participants", "card_quotes", "card_quotes_full",
+                "export_participants", "card_quotes", "card_quotes_full", "card_text_short",
                 "es_quotes", "close_pairs", "traj_quotes", "traj_notes",
                 "close_gap", "status_counts", "palette_place", "palette_docked", "arrange_way", "minimap",
                 "statements_columns", "columns_hidden", "columns_stacked", "stack_top", "stack_split")

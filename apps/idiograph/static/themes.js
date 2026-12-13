@@ -1911,6 +1911,7 @@ const TH = {
   roomShown: null,    // where everything showed once the room was last made, to tell what an act moved since
   kqpop: null,        // the card whose quote shows whole beside it
   qmenu: false,       // the quotes' menu of Off, Short and Full is open (30 October)
+  tmenu: false,       // the statement text's menu of Full and Short is open (cardtext)
   pairs: [],          // the board's close pairs as the canvas last drew them (20 October)
   pairAt: null,       // the pair the status bar's stepping is on, by its two keys
   linkHot: null,      // the card under the pointer, whose close pairs' lines are lit
@@ -2456,6 +2457,8 @@ function thStackEdges(held) {
 function thRender() {
   if (!TH.v) return;
   const v = TH.v;
+  // the statements' way set on the stage before a card is drawn, since each is measured as it shows
+  thTextClass();
   const world = $('th-world');
   // what a drag carried, were it still out, is drawn afresh in the world with the rest
   thCarryDrop();
@@ -2633,6 +2636,72 @@ const TH_QUOTES_CYCLE = {
 const TH_QUOTES_TIPS = { off: 'themes.quotes_way.off', short: 'themes.quotes_way.short', full: 'themes.quotes_way.full' };
 const TH_QUOTES_ROWS = { off: 'themes.quotes_way.off_row', short: 'themes.quotes_way.short_row', full: 'themes.quotes_way.full_row' };
 
+/* Statement text on cards (cardtext, 13 December 2026, Adam, from a card whose statement ended in an ellipsis: "really
+   I need the full ES ... the default should be full ES with an option to abbreviate it to make the cards shorter"): a
+   button just left of Quotes on the board's status bar, two ways only, Full and Short, no Off, since the words are the
+   primary fact about a card. Full lets each card grow to its statement's whole length and is the way on every install,
+   one with no setting kept included; Short is the four-line clamp the cards always had. It is built as Quotes is, through
+   cycleWire: a click takes the other way, a right click or a press held opens the menu of the two, the tooltip names the
+   way. Kept in the settings as `card_text_short`, so a file with no key reads as Full. A view, so nothing is a step of
+   undo, and the cards drawn again at their new heights are measured and the room made (thRoomClear) as it is for
+   the quotes, so no two outlines meet in either way. */
+const TH_TEXT_WAYS = ['full', 'short'];
+const thTextWay = () => (TH.config && TH.config.card_text_short === true ? 'short' : 'full');
+const TH_TEXT_TIPS = { full: 'themes.text_way.full', short: 'themes.text_way.short' };
+const TH_TEXT_ROWS = { full: 'themes.text_way.full_row', short: 'themes.text_way.short_row' };
+const TH_TEXT_CYCLE = {
+  ways: TH_TEXT_WAYS,
+  now: () => thTextWay(),
+  set: (way) => thTextSet(way),
+  head: () => t('themes.text_way.head'),
+  row: (way) => t(TH_TEXT_ROWS[way]),
+  bar: () => $('th-status'),
+  open: (show, x) => thTextMenu(show, x),
+};
+
+/* a way chosen, kept in the settings at once */
+function thTextSet(way) {
+  if (!TH_TEXT_WAYS.includes(way) || !TH.live || TH.drag) return;
+  thKqClose();
+  thStatusSave('card_text_short', way === 'short');
+}
+
+/* the stage told which way the statements show, which the cards are drawn and measured under */
+function thTextClass() {
+  const stage = $('th-stage');
+  if (stage && stage.classList) stage.classList.toggle('th-text-full', thTextWay() === 'full');
+}
+
+/* The button as the way stands, its mark four lines for Full and two for Short, its tooltip "Statement text: full" */
+function thTextButton() {
+  thTextClass();
+  const btn = $('th-text-btn');
+  if (!btn) return;
+  const way = thTextWay();
+  const said = t(TH_TEXT_TIPS[way]);
+  btn.dataset.text = way;
+  btn.title = said;
+  btn.setAttribute('aria-label', said);
+}
+
+function thTextMenu(open, x) {
+  const menu = $('th-tmenu');
+  if (!menu) return;
+  TH.tmenu = !!open;
+  TH_TEXT_CYCLE.menu = menu;
+  if (TH_TEXT_CYCLE.btn) cycleMenu(TH_TEXT_CYCLE, !!open, x);
+  else {
+    menu.hidden = !open;
+    if (open) cycleMenuDraw(TH_TEXT_CYCLE);
+  }
+  thTextButton();
+}
+
+function thTextMenuDraw() {
+  TH_TEXT_CYCLE.menu = $('th-tmenu');
+  if (TH_TEXT_CYCLE.menu) cycleMenuDraw(TH_TEXT_CYCLE);
+}
+
 /* Notes on cards (Adam, 20 October, from a tester's feedback: "if you're gonna be able to turn on and off the quote
    ... you should also be able to turn on and off where the exploratory notes show"): on the GETs board each
    statement card shows its passage's exploratory notes under its quote, three lines at most, the whole in its
@@ -2755,7 +2824,9 @@ function thQuotesMenuDraw() {
 /* the cards drawn again with their quotes or without, short or whole, what makes room for them easing there */
 function thQuotesDraw() {
   thQuotesButton();
+  thTextButton();
   if (TH.qmenu) thQuotesMenuDraw();
+  if (TH.tmenu) thTextMenuDraw();
   const notes = $('th-notes-btn');
   if (notes) notes.setAttribute('aria-pressed', String(thNotesOn()));
   thCompactButton();
@@ -4261,6 +4332,7 @@ function thStatusDraw() {
   box.title = said.length ? t('themes.status.tip', { said: said.join('. ') }) : '';
   // Quotes on cards, among the view tools, pressed in while the quotes show, its mark saying short or full
   thQuotesButton();
+  thTextButton();
   // and Close pairs beside it, on the PETs board alone
   const close = $('th-close-btn');
   if (close) { close.setAttribute('aria-pressed', String(thCloseOn())); close.hidden = TH.mode === 'gets'; }
@@ -4313,7 +4385,7 @@ async function thStatusSave(key, value, more = {}) {
     if (S.libConfig) Object.assign(S.libConfig, all);
   }
   if (key === 'palette_place' || key === 'palette_docked') thPalettePlace(); else if (key === 'arrange_way') thPaletteState();
-  else if (key === 'card_quotes' || key === 'card_quotes_full' || key === 'card_notes' || key === 'card_compact') thQuotesDraw();
+  else if (key === 'card_quotes' || key === 'card_quotes_full' || key === 'card_text_short' || key === 'card_notes' || key === 'card_compact') thQuotesDraw();
   else if (key === 'close_pairs' || key === 'close_gap') thCloseDraw(); else thStatusDraw();
   if (TH.smenu) thStatusMenuDraw();
   if (TH.cpmenu) thCloseMenuDraw();
@@ -10689,7 +10761,7 @@ function thDragStart() {
     // `home` is the place it makes way in and `layout` the board's as the drop would leave it, each move's
     TH.drag = { moving, grabbed, starts, nest, cards, frames: thBodiesFor(v, moving, TH.layout),
       before: lifted || thSnap(v, TH.removed), lifted: !!lifted, was: thLabelBoxes(TH.layout),
-      from: thSpots(v), x0: p.x0, y0: p.y0, dx: 0, dy: 0, alt: !!p.alt, lean: 0, lastX: p.x0, still: null,
+      from: thSpots(v), x0: p.x0, y0: p.y0, vx0: TH.view.x, vy0: TH.view.y, dx: 0, dy: 0, alt: !!p.alt, lean: 0, lastX: p.x0, still: null,
       tip: thLeavers(v, moving).size > 0, tipUnit: thTipUnit(v, moving, p.item.id), tipX: p.x0, tipY: p.y0,
       slides: new Map(), seen: null, raf: 0, hitNow: null, next: null, step: 0, placedAt: 0, home: null, layout: null,
       trail: grabbed.size < moving.size ? { x: 0, y: 0, t: 0, raf: 0 } : null, pts: [] };
@@ -10698,6 +10770,8 @@ function thDragStart() {
     thCarry(TH.drag);
     thCarrying(moving.size > 1);
     thSideArm(true);
+    thEdgeArm(TH.drag, (e) => { const d = TH.drag; if (d) { d.next = e; thDragStep(d); } },
+      () => !!(TH.drag && TH.drag.hitNow && (TH.drag.hitNow.discard || TH.drag.hitNow.wait)));
   } finally {
     TH.picking = false;
   }
@@ -10851,11 +10925,84 @@ function thWayTick(now) {
   thMergeShow(d.hitNow);
 }
 
+/* Edge pan (edgepan, 13 December 2026, Adam, 10 December: dragging a card to the canvas's edge scrolls the canvas, as
+   a calendar's event dragged past the week's edge goes on to the next). While a card, a selection, a theme or a note
+   is dragged on the canvas, or a row from the sidebar, a pointer within TH_EDGE_BAND of an edge of the stage, or past
+   it, pans the canvas that way, the faster the nearer the edge and the further past it, both ways at a corner. It
+   stops at the drop, with Esc and when the pointer comes back. The stage's box is read once as the drag begins and
+   again if the window is resized or scrolled, never as the pointer moves (area 378). A dragged card keeps to the
+   pointer in the world, since thDragMove takes the pan since the pick-up off the pointer's travel. `o` is the drag or
+   the sidebar's pull, `after(e)` places what it carries again for the pointer `e`, `blocked()` says the pointer is
+   over a sidebar's drop and not at the edge. */
+const TH_EDGE_BAND = 56;
+const TH_EDGE_SPEED = 600;
+const TH_EDGE_RAMP = 250;
+function thEdgeArm(o, after, blocked) {
+  const stage = thStage();
+  const g = { box: null, raf: 0, t: 0, since: 0, x: 0, y: 0, e: null, after, blocked, fit: null };
+  g.fit = () => { const r = stage.getBoundingClientRect(); g.box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; };
+  g.fit();
+  if (typeof window.addEventListener === 'function') window.addEventListener('resize', g.fit);
+  if (typeof document.addEventListener === 'function') document.addEventListener('scroll', g.fit, true);
+  o.edge = g;
+}
+
+function thEdgeStop(o) {
+  const g = o && o.edge;
+  if (!g) return;
+  o.edge = null;
+  cancelAnimationFrame(g.raf);
+  if (typeof window.removeEventListener === 'function') window.removeEventListener('resize', g.fit);
+  if (typeof document.removeEventListener === 'function') document.removeEventListener('scroll', g.fit, true);
+}
+
+/* how far into the band the pointer is on each axis, -2 to 2, negative toward the left or the top, from the stage's box
+   as it was read, with no layout read */
+function thEdgeLean(g) {
+  const b = g.box;
+  const band = Math.max(8, Math.min(TH_EDGE_BAND, (b.right - b.left) / 4, (b.bottom - b.top) / 4));
+  const axis = (p, lo, hi) => (p < lo + band ? -Math.min(2, (lo + band - p) / band)
+    : p > hi - band ? Math.min(2, (p - (hi - band)) / band) : 0);
+  if (g.blocked()) return { x: 0, y: 0 };
+  return { x: axis(g.x, b.left, b.right), y: axis(g.y, b.top, b.bottom) };
+}
+
+/* each pointer move of the drag or the pull: where it is is kept and the pan's frames are asked for while it is in the band */
+function thEdgeNote(o, e) {
+  const g = o.edge;
+  if (!g) return;
+  g.x = e.clientX;
+  g.y = e.clientY;
+  g.e = e;
+  if (g.raf) return;
+  const lean = thEdgeLean(g);
+  if (lean.x || lean.y) g.raf = requestAnimationFrame((now) => thEdgeTick(o, now));
+}
+
+function thEdgeTick(o, now) {
+  const g = o.edge;
+  if (!g) return;
+  g.raf = 0;
+  const lean = thEdgeLean(g);
+  if (!lean.x && !lean.y) { g.t = 0; g.since = 0; return; }
+  const dt = g.t ? Math.max(0, Math.min(50, now - g.t)) : 16;
+  g.t = now;
+  g.since += dt;
+  // a pointer that has just come into the band starts gently, so a grab near the edge does not lurch
+  const ramp = Math.min(1, 0.25 + 0.75 * g.since / TH_EDGE_RAMP);
+  TH.view.x -= lean.x * TH_EDGE_SPEED * ramp * dt / 1000;
+  TH.view.y -= lean.y * TH_EDGE_SPEED * ramp * dt / 1000;
+  thView();
+  if (g.e) g.after(g.e);
+  if (o.edge === g) g.raf = requestAnimationFrame((t) => thEdgeTick(o, t));
+}
+
 function thDragMove(e, now) {
   const d = TH.drag;
   const v = TH.v;
-  d.dx = (e.clientX - d.x0) / TH.view.z;
-  d.dy = (e.clientY - d.y0) / TH.view.z;
+  // the canvas panned since the pick-up (see thEdgeArm) moves the world under the pointer, so the card keeps to it
+  d.dx = (e.clientX - d.x0 - (TH.view.x - d.vx0)) / TH.view.z;
+  d.dy = (e.clientY - d.y0 - (TH.view.y - d.vy0)) / TH.view.z;
   // the pointer's own move, which a rest a margin from the neighbours may shift (see thNearRest)
   d.free = { dx: d.dx, dy: d.dy };
   d.alt = e.altKey;
@@ -10886,6 +11033,7 @@ function thDragQueue(e) {
   const d = TH.drag;
   if (!d) return;
   thDragPoints(d, e);
+  thEdgeNote(d, e);
   d.next = e;
   if (!d.step) d.step = requestAnimationFrame((now) => thDragStep(d, now));
 }
@@ -11004,6 +11152,7 @@ function thDragCancel() {
   const shown = thSpots(d.seen || v);
   thPreview(v, thSize, Object.assign({}, d, { dx: 0, dy: 0 }), null);
   clearTimeout(d.still);
+  thEdgeStop(d);
   cancelAnimationFrame(d.raf);
   cancelAnimationFrame(d.step);
   if (d.trail) cancelAnimationFrame(d.trail.raf);
@@ -11039,6 +11188,7 @@ function thDragEnd(e) {
   thPreview(v, thSize, d, thWayHome(v, d.moving, d.nest, hit, d.alt));
   const alt = d.alt;
   clearTimeout(d.still);
+  thEdgeStop(d);
   cancelAnimationFrame(d.raf);
   cancelAnimationFrame(d.step);
   if (d.trail) cancelAnimationFrame(d.trail.raf);
@@ -11648,9 +11798,10 @@ function thKeyDown(e) {
   if (TH.pmenu) { if (e.key === 'Escape') { e.preventDefault(); thPairMenuClose(); return; } thPairMenuClose(); }
   // and the status bar's menus, the quotes' three ways, Close pairs' gap and the counts: Esc puts them away here, as
   // the line above stops every key before the document's own Esc for them hears it (30 October)
-  if (e.key === 'Escape' && (TH.qmenu || TH.cpmenu || TH.smenu)) {
+  if (e.key === 'Escape' && (TH.qmenu || TH.tmenu || TH.cpmenu || TH.smenu)) {
     e.preventDefault();
     if (TH.qmenu) thQuotesMenu(false);
+    if (TH.tmenu) thTextMenu(false);
     if (TH.cpmenu) thCloseMenu(false);
     if (TH.smenu) thStatusMenu(false);
     return;
@@ -13946,6 +14097,15 @@ function thSPullMove(e) {
     }
   }
   thPullFollow(p, e);
+  if (!p.edge && TH.face !== 'table') thEdgeArm(p, (ev) => thSPullTarget(ev),
+    () => !!(p.last && p.last.target && p.last.target.closest && p.last.target.closest('#th-cpanel')));
+  p.last = e;
+  thEdgeNote(p, e);
+  thSPullTarget(e);
+}
+
+/* the theme a row on its way would go into lit, as the pointer is or as the canvas pans under it */
+function thSPullTarget(e) {
   const hit = TH.face === 'table' ? null : thTargetAt(e.clientX, e.clientY);
   for (const el of Object.values(TH.els.frames)) el.classList.remove('target');
   if (hit && hit.group && TH.els.frames[hit.group]) TH.els.frames[hit.group].classList.add('target');
@@ -13955,6 +14115,7 @@ function thSPullEnd(e, cancel = false) {
   const p = TH.spull;
   if (!p) return;
   TH.spull = null;
+  thEdgeStop(p);
   for (const el of Object.values(TH.els.frames || {})) el.classList.remove('target');
   for (const el of document.querySelectorAll('#th-cpanel .ts-lifted')) el.classList.remove('ts-lifted');
   if (!p.ghost) { if (!cancel) thSideClick(p.key, p.sec, e); return; }
@@ -15960,6 +16121,9 @@ function themesBoot() {
   // the menu in both, as Close pairs' does its gap
   TH_QUOTES_CYCLE.menu = $('th-qmenu');
   cycleWire($('th-quotes-btn'), TH_QUOTES_CYCLE);
+  // Statement text beside it, Full and Short, wired through the same code (cardtext)
+  TH_TEXT_CYCLE.menu = $('th-tmenu');
+  cycleWire($('th-text-btn'), TH_TEXT_CYCLE);
   $('th-notes-btn').addEventListener('pointerdown', (e) => e.preventDefault());
   $('th-notes-btn').onclick = () => thNotesToggle();
   // Compact, on a thematic analysis project's board (themesbuild)

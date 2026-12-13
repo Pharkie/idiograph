@@ -772,6 +772,9 @@
   <!-- the quotes' three ways (30 October): Off, Short and Full, the one in use ticked, from a right click on
        Quotes among the status bar's view tools, or in way B from a click on it -->
   <div class="row-menu th-cpmenu th-qmenu" id="th-qmenu" role="menu" aria-label="{{page_idiograph.screens.quotes_cards}}" hidden></div>
+  <!-- the statement text's two ways (cardtext): Full and Short, the one in use ticked, from a right click on Text
+       among the status bar's view tools or a press held -->
+  <div class="row-menu th-cpmenu th-qmenu" id="th-tmenu" role="menu" aria-label="{{page_idiograph.screens.text_cards}}" hidden></div>
   <!-- the minimap's Auto, On and Off, from a right click on Minimap or a press held (viewfix, cycleWire) -->
   <div class="row-menu th-cpmenu th-qmenu" id="th-mmenu" role="menu" aria-label="{{page_idiograph.screens.minimap}}" hidden></div>
   <!-- a quote shown whole (Adam, 19 October, way A of the drawings): a click on the quote on a card opens
@@ -1020,6 +1023,11 @@
            board alone: a quick switch, pressed in while each code's card shows its name alone, off on a new install
            and kept in the settings -->
       <button type="button" class="th-compact-btn" id="th-compact-btn" tabindex="-1" title="{{codes.board.compact_tip}}" aria-label="{{codes.board.compact_tip}}" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="4" rx="1"/><rect x="4" y="11" width="16" height="4" rx="1"/><path d="M4 18.5h10"/></svg><span class="th-btn-word" aria-hidden="true">{{codes.board.compact}}</span></button>
+      <!-- Statement text on cards (cardtext, 13 December 2026, Adam: "the default should be full ES with an option to
+           abbreviate it"): a quick switch just left of Quotes, two ways only, Full and Short, Full on every install,
+           its mark after the word four lines for Full and two for Short, a right click or a press held opening
+           the menu of the two, as Quotes does -->
+      <button type="button" class="th-text-btn" id="th-text-btn" tabindex="-1" data-text="full" title="{{page_idiograph.screens.text_cards}}" aria-label="{{page_idiograph.screens.text_cards}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span class="th-btn-word" aria-hidden="true">{{page_idiograph.screens.text}}</span><span class="th-quotes-mark" aria-hidden="true"><svg class="th-qm-short" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" focusable="false"><path d="M1 4.5h6M1 7.5h3.5"/></svg><svg class="th-qm-full" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" focusable="false"><path d="M1 1.5h6M1 4.5h6M1 7.5h6M1 10.5h3.5"/></svg></span></button>
       <!-- Quotes on cards (Adam, 19 October, about 20:55): a quick switch among the view tools, pressed in
            while each statement card shows its quote, off on a new install and kept in the settings. Since 30
            October its three ways, Off, Short and Full, its mark after the word two lines for Short and four for
