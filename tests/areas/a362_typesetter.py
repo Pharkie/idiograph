@@ -210,7 +210,8 @@ def test_typesetter(scratch: Path):
           any("typesetter" in p for p in without) and not any("typesetter" in p for p in with_it), str(without))
     flow = support.text(".github/workflows/windows-installer.yml")
     check("362: CI's three test jobs install typst-py at the pin",
-          flow.count(f"typst=={typeset.TYPST_PY}") == 3)
+          f"typst=={typeset.TYPST_PY}" in support.text("requirements.txt").splitlines()
+          and flow.count("python -m pip install --disable-pip-version-check -r requirements.txt") == 3)
     daily = load("idiograph_362_mac_daily", support.source("packaging") / "mac_daily.py")
     app = Path("/x/Idiograph.app")
     check("362: mac_daily.py looks for the typesetter beside the server inside the app",

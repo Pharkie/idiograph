@@ -136,7 +136,7 @@ def make_release(folder: Path, version: str, key: Path, notes: Path, files: dict
             (source / name).write_bytes(f"a stand-in for {name}, which this check never runs\n".encode())
     out = folder / "signed"
     shutil.rmtree(out, ignore_errors=True)
-    done = subprocess.run([sys.executable, str(PACKAGING / "release.py"), f"v{version}", "--dry-run", "--test-key", str(key),
+    done = subprocess.run([sys.executable, str(PACKAGING / "release.py"), f"v{version}", "--dry-run", "--draft", "--test-key", str(key),
                            "--from", str(source), "--out", str(out), "--whats-new", str(notes)],
                           capture_output=True, text=True, encoding="utf-8")
     if done.returncode != 0:

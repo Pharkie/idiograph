@@ -4,7 +4,7 @@ the third Tauri build).
 
     python3 packaging/release.py v0.9.1 --dry-run   # everything but the upload, into build/release/v0.9.1
     python3 packaging/release.py v0.9.1             # and then the upload, the release public at once
-    python3 packaging/release.py v0.9.1 --draft     # the upload as a draft, which he publishes on GitHub
+    python3 packaging/release.py v0.9.1 --draft     # stage a draft without publishing it
 
 A version tag `v` and its number, pushed to the app's repository, builds both installers on GitHub's
 machines and puts them on a draft release there (`.github/workflows/windows-installer.yml`). This
@@ -12,10 +12,11 @@ script then:
 
 1. Collects the three files from that draft with `gh`: `Idiograph.dmg` for a first install on a Mac,
    `Idiograph.app.tar.gz`, the Mac app as Tauri's updater takes it, and `Idiograph-Setup.exe`, which
-   installs on Windows and updates there too. And, when the draft has them (the Linux job is allowed to
-   fail while it is new, linux57, 9 November 2026), `Idiograph-x86_64.AppImage`, the Linux download and
-   the file Tauri's updater replaces in place, and `Idiograph-amd64.deb` for Ubuntu, Debian and Mint,
-   which cannot update itself and is not in the manifest.
+   installs on Windows and updates there too. Public Idiograph releases also need both Linux files,
+   `Idiograph-x86_64.AppImage`, the Linux download and the file Tauri's updater replaces in place,
+   and `Idiograph-amd64.deb` for Ubuntu, Debian and Mint,
+   which cannot update itself and is not in the manifest. Partial builds can still be staged with
+   `--draft`. Use this script again with both files to publish them.
 2. Reads the notes for this version from `docs/whats-new.md`, its section of eight lines or fewer.
 3. Reads the update key from the macOS Keychain, `idiograph-update-key` and its password
    `idiograph-update-key-password`, which `packaging/make_update_key.sh` put there, through `security`
@@ -42,7 +43,7 @@ script then:
    rest, and an archived one is passed over too, so once idiograph-releases is archived the releases go
    to Pharkie/idiograph alone with nothing changed here.
 
-`--from <folder>` takes the three files from a folder in place of the draft. A folder a signing run
+`--from <folder>` takes the build files from a folder in place of the draft. A folder a signing run
 has already written, with `latest.json` and `notes.md` beside the files, is uploaded as it is, its
 signatures checked again with the public key and nothing signed twice: when an upload fails, the script
 says the line that finishes it, `release.py <tag> --from build/release/<tag>`. `--test-key
@@ -78,8 +79,10 @@ import struct
 import subprocess
 import sys
 import tarfile
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 TOOL = HERE.parent
@@ -211,33 +214,37 @@ def notes_for(version: str, text: str | None = None, app: str = app_identity.DEF
 
 # ── the files ───────────────────────────────────────────────────────────────────────────────────
 
-def collect(tag: str, into: Path, source: Path | None, app: str = app_identity.DEFAULT) -> dict[str, Path]:
-    """The three files of the app's version, and the Linux AppImage and .deb when the release has them, from
-    the codebase's draft release, or from `source`, into `into`."""
-    files, linux = names(app)["files"], names(app)["linux_files"]
+def collect(tag: str, into: Path, source: Path | None, app: str = app_identity.DEFAULT, *,
+            draft: bool = False) -> dict[str, Path]:
+    """Check the current input before copying it. A previous run in `into` must never fill a missing slot."""
+    named = names(app)
+    files, linux = named["files"], named["linux_files"]
     into.mkdir(parents=True, exist_ok=True)
-    if source:
-        for name in (*files, *linux):
-            if (source / name).is_file() and (into / name).resolve() != (source / name).resolve():
-                shutil.copyfile(source / name, into / name)
-    else:
-        run_gh(["release", "download", tag, "--repo", APP_REPO, "--dir", str(into), "--clobber",
-                *[arg for name in files for arg in ("--pattern", name)]])
-        # the Linux files on their own, since gh refuses a pattern that matches nothing and a release
-        # whose Linux job failed has none (that, and only that, is not a fault)
-        try:
-            run_gh(["release", "download", tag, "--repo", APP_REPO, "--dir", str(into), "--clobber",
-                    *[arg for name in linux for arg in ("--pattern", name)]], capture=True)
-        except subprocess.CalledProcessError as exc:
-            if "no assets match" not in (exc.stderr or "") + (exc.stdout or ""):
-                raise
-    missing = [name for name in files if not (into / name).is_file()]
-    if missing:
-        raise Refused(f"The release {tag} lacks {', '.join(missing)}.")
-    held = [name for name in (*files, *linux) if (into / name).is_file()]
-    if names(app)["linux"] not in held:
-        say("Note: the release has no Linux AppImage, so it goes out for the Mac and Windows alone.")
-        held = [name for name in held if name not in linux]
+    with (nullcontext(source) if source else TemporaryDirectory(dir=into)) as folder:
+        here = Path(folder)
+        if source is None:
+            download = ["release", "download", tag, "--repo", APP_REPO, "--dir", str(here)]
+            run_gh([*download, *[arg for name in files for arg in ("--pattern", name)]])
+            # CI can still produce a draft without Linux. Distinguish that from a failed download.
+            try:
+                run_gh([*download, *[arg for name in linux for arg in ("--pattern", name)]], capture=True)
+            except subprocess.CalledProcessError as exc:
+                if "no assets match" not in (exc.stderr or "") + (exc.stdout or ""):
+                    raise
+        held = [name for name in (*files, *linux) if (here / name).is_file() and (here / name).stat().st_size]
+        required = (*files, *linux) if app == "idiograph" and not draft else files
+        missing = [name for name in required if name not in held]
+        if missing:
+            raise Refused(f"The release {tag} lacks {', '.join(missing)}. Supply the missing files before publishing.")
+        if named["linux"] not in held:
+            say("Note: no Linux AppImage. Only the Mac and Windows files will be included.")
+            held = [name for name in held if name not in linux]
+        # A later --from of a partial draft must not pick up a stale Linux file next to the new ones.
+        if any(name not in held and (into / name).is_file() for name in linux):
+            raise Refused(f"{into} holds Linux files absent from this build. Use an empty --out folder.")
+        for name in held:
+            if (into / name).resolve() != (here / name).resolve():
+                shutil.copyfile(here / name, into / name)
     return {name: into / name for name in held}
 
 
@@ -370,6 +377,8 @@ def check_manifest(data: dict, public: str, files: dict[str, Path], version: str
     wrong = []
     if data.get("version") != version:
         wrong.append(f"the version {data.get('version')} is not {version}")
+    if names(app)["linux"] in files and "linux-x86_64" not in data.get("platforms", {}):
+        wrong.append("there is no linux-x86_64 update for the AppImage")
     if MAC_PLATFORM not in data.get("platforms", {}):
         wrong.append(f"there is no {MAC_PLATFORM}")
     for platform in sorted(data.get("platforms", {})):
@@ -379,6 +388,8 @@ def check_manifest(data: dict, public: str, files: dict[str, Path], version: str
         name = entry.get("url", "").rsplit("/", 1)[-1]
         if not entry.get("url", "").startswith(f"https://github.com/{repo}/releases/download/"):
             wrong.append(f"{platform}'s address is not on {repo}")
+        if platform == "linux-x86_64" and name != names(app)["linux"]:
+            wrong.append("linux-x86_64 must name the AppImage")
         if name not in files:
             wrong.append(f"{platform} names {name}, which is not in the release")
             continue
@@ -559,8 +570,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--which", metavar="TAG_OR_APP", help="say only which app a tag or a name is, as the workflow reads it")
     ap.add_argument("--app", choices=list(app_identity.APPS), help="the app released, which the tag names already")
     ap.add_argument("--dry-run", action="store_true", help="everything but the upload, saying what it would publish")
-    ap.add_argument("--draft", action="store_true", help="upload as a draft, published by hand on GitHub")
-    ap.add_argument("--from", dest="source", help="take the three files from this folder, not the draft release")
+    ap.add_argument("--draft", action="store_true", help="stage a draft without publishing it")
+    ap.add_argument("--from", dest="source", help="take the build files from this folder, not the draft release")
     ap.add_argument("--out", help="the folder the files and latest.json go in, build/release/<tag> by default")
     ap.add_argument("--test-key", help="a check's throwaway key pair in this folder, never the Keychain's")
     ap.add_argument("--whats-new", help="with --test-key, a check's own notes in place of the app's What's new")
@@ -589,7 +600,7 @@ def main(argv: list[str] | None = None) -> int:
     date, notes = notes_for(version, Path(args.whats_new).read_text(encoding="utf-8") if args.whats_new else None, app)
     source = Path(args.source).expanduser().resolve() if args.source else None
     out = Path(args.out).expanduser().resolve() if args.out else TOOL / "build" / "release" / args.tag
-    files = collect(args.tag, out, source, app)
+    files = collect(args.tag, out, source, app, draft=args.draft)
     if source and (source / MANIFEST).is_file():
         return finish(args, app, version, source, out, files)
     if MAC_ARCH not in mac_archs(files[named["mac_update"]]):

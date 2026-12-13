@@ -1,0 +1,5 @@
+# Python runtime for source launches and CI. Frozen builds use their own Typst helper.
+openpyxl==3.1.5
+et_xmlfile==2.0.0
+cryptography==50.0.2
+typst==0.15.2

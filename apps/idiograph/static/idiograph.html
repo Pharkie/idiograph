@@ -2004,8 +2004,9 @@
         <input id="wt-appr-name" type="text" maxlength="120" spellcheck="false" autocomplete="name"></div>
       <div class="wt-join-name"><label class="wt-h" for="wt-appr-institution">{{team.approval.field_institution}}</label>
         <input id="wt-appr-institution" type="text" maxlength="160" spellcheck="false" autocomplete="organization"></div>
+      <p class="fineprint" id="wt-appr-privacy">{{team.approval.privacy}} <a href="https://idiograph.app/privacy#relay-requests" target="_blank" rel="noopener">{{team.approval.privacy_link}}</a></p>
       <label class="wt-h" for="wt-appr-purpose">{{team.approval.field_purpose}}</label>
-      <textarea id="wt-appr-purpose" rows="3" maxlength="1000" spellcheck="true"></textarea>
+      <textarea id="wt-appr-purpose" aria-describedby="wt-appr-privacy" rows="3" maxlength="1000" spellcheck="true"></textarea>
       <div class="wt-join-name"><label class="wt-h" for="wt-appr-email">{{team.approval.field_email}}</label>
         <input id="wt-appr-email" type="email" maxlength="200" spellcheck="false" autocomplete="email"></div>
       <p class="fineprint wt-first" id="wt-appr-use">{{team.approval.use_before}}<a href="https://idiograph.app/acceptable-use" target="_blank" rel="noopener">{{team.approval.use_link}}</a>{{team.approval.use_after}}</p>

@@ -14,7 +14,7 @@
    starts with who leads and Stop working together. */
 
 const WT = { p: null, view: null, yourName: '', poll: null, invite: null, joining: null, start: null, joinFolder: '', pending: null,
-  answered: {}, rowPoll: null, pageTimer: null, pageTeam: null, pageAnswered: {}, starting: false };
+  issued: new Map(), answered: {}, rowPoll: null, pageTimer: null, pageTeam: null, pageAnswered: {}, starting: false };
 // the invite and join cards ask about every 10 seconds, well inside the relay's 30 invite calls a minute from one address
 const WT_POLL_MS = 10000;
 // open invites in People and on the project's page ask about their answers every 30 seconds, a call for each invite
@@ -237,6 +237,7 @@ async function wtCancelInvite(inv) {
   const got = await wtCall({ op: 'cancel', invite: inv.invite });
   if (!got) return;
   delete WT.answered[inv.invite];
+  if (WT.issued.get(WT.p.id)?.got.invite === inv.invite) { WT.issued.delete(WT.p.id); wtAskLine(); }
   if (WT.invite === inv.invite) { wtStop(); WT.invite = null; hide('wt-invite-card'); }
   if (WT.view) wtPeople(WT.view);
   wtPageLook();
@@ -376,28 +377,42 @@ function wtHandOver(others, right, hand) {
   pick.focus();
 }
 
-async function wtCall(body, after) {
-  try {
-    const got = await api('/api/team', wtBody(body));
-    wtSaid('');
-    if (got.team) wtDraw(got.team);
-    return got;
-  } catch (err) {
-    if (refusedAs(err, 'relay_needs_approval')) {
-      wtSaid('');
-      wtAskOpen(async () => {
-        const again = await wtCall(body);
-        if (again) await (after ? after(again) : wtInviteAfter(body, again));
-      });
+/* Keep the original operation waiting for approval. Returning failure here would make Home undo
+   its first "on" before the invitation could be retried. Bind every attempt to the original project. */
+const WT_RETIRED = Symbol('invitation superseded by a settings change');
+
+async function wtCall(body, said = wtSaid, p = WT.p) {
+  const request = { ...projectBody(p), ...body };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const got = await api('/api/team', request);
+      // A deliberate stop or change to folder sharing supersedes any pending relay invitation.
+      if (body.op === 'off' || (body.op === 'set' && body.route === 'folder')) {
+        if (WT.issued.delete(p.id)) wtAskLine();
+        if (WT.ask?.p.id === p.id) wtAskFinish(WT_RETIRED);
+      }
+      if (WT.p?.id === p.id) {
+        said('');
+        if (got.team) wtDraw(got.team);
+      }
+      return got;
+    } catch (err) {
+      if (!attempt && refusedAs(err, 'relay_needs_approval')) {
+        if (WT.ask) said(t('team.approval.other', { project: WT.ask.p.name }), true);
+        else {
+          const outcome = await wtAskOpen(p);
+          if (outcome === WT_RETIRED) return WT_RETIRED;
+          if (outcome) continue;
+        }
+      } else if (WT.p?.id === p.id) {
+        const message = needsRestart(err) ? RESTART_LINE : err.message;
+        if (said === wtInviteSaid && $('wt-invite-card').hidden) say(message, 6000);
+        else said(message, !needsRestart(err));
+      }
       return null;
     }
-    wtSaid(needsRestart(err) ? RESTART_LINE : err.message, !needsRestart(err));
-    return null;
   }
 }
-
-/* what follows an invite made once approval has come: its card, as the press would have shown it */
-const wtInviteAfter = async (body, got) => { if (body.op === 'invite') wtInviteShow(got, !!body.own); };
 
 const wtSet = (changes) => wtCall({ op: 'set', ...changes });
 
@@ -479,25 +494,7 @@ const wtRouteBody = (pick) => (pick.route === 'folder'
   ? { route: 'folder', folder: pick.folder, folder_must_exist: true } : { route: 'relay' });
 
 /* a call made from the invite's card: its refusal said in the card's own line, never thrown */
-async function wtCardCall(body, after) {
-  try {
-    const got = await api('/api/team', wtBody(body));
-    if (got.team) wtDraw(got.team);
-    return got;
-  } catch (err) {
-    if (refusedAs(err, 'relay_needs_approval')) {
-      // the request asked for first, then the same call again by itself
-      wtInviteSaid('');
-      wtAskOpen(async () => {
-        const again = await wtCardCall(body);
-        if (again) await (after ? after(again) : wtInviteAfter(body, again));
-      });
-      return null;
-    }
-    wtInviteSaid(needsRestart(err) ? RESTART_LINE : err.message, !needsRestart(err));
-    return null;
-  }
-}
+const wtCardCall = (body, p) => wtCall(body, wtInviteSaid, p);
 
 function wtStep(own, initial, go) {
   WT.invite = null;
@@ -550,8 +547,11 @@ function wtStep(own, initial, go) {
     const pick = { route, folder: route === 'folder' ? folder : '' };
     const changed = route !== first || (route === 'folder' && folder !== (initial.folder || ''));
     lock(true);
-    let ok = false;
-    try { ok = await go(pick, changed); } finally { lock(false); }
+    const unlock = () => lock(false);
+    WT.unlock = unlock;
+    try { await go(pick, changed); } finally {
+      if (WT.unlock === unlock) { unlock(); WT.unlock = null; }
+    }
   };
   $('wt-rs').hidden = false;
   show('wt-invite-card');
@@ -575,10 +575,19 @@ function wtInviteShow(got, own) {
   WT.poll = setInterval(wtAnswers, WT_POLL_MS);
 }
 
-async function wtMakeInvite(own) {
-  const got = await wtCardCall({ op: 'invite', own });
+async function wtMakeInvite(own, p = WT.p, said = wtInviteSaid) {
+  const got = await wtCall({ op: 'invite', own }, said, p);
+  if (got === WT_RETIRED) return true; // Home must not roll back the new settings.
   if (!got) return false;
-  wtInviteShow(got, own);
+  // A delayed success belongs to the project that sent it, even if another page now has focus.
+  // Offer the existing result on return instead of making a second invitation.
+  if (wtAskHere(p)) {
+    WT.p = p;
+    wtInviteShow(got, own);
+  } else {
+    WT.issued.set(p.id, { p, got, own, approved: true });
+    wtAskLine();
+  }
   return true;
 }
 
@@ -610,17 +619,16 @@ function wtRouteChange() {
 
 /* an invite from Project settings, Working together on: the first one asks the route first */
 async function wtInvite(own) {
+  if (wtAskResume(WT.p)) return;
   const v = WT.view || {};
   if (v.first_invite) {
     wtStep(own, { route: v.route, folder: v.folder }, async (pick, changed) => {
-      if (changed && !await wtCardCall({ op: 'set', ...wtRouteBody(pick) }, () => wtMakeInvite(own))) return false;
+      if (changed && !await wtCardCall({ op: 'set', ...wtRouteBody(pick) })) return false;
       return wtMakeInvite(own);
     });
     return;
   }
-  const got = await wtCall({ op: 'invite', own });
-  if (!got) return;
-  wtInviteShow(got, own);
+  await wtMakeInvite(own, WT.p, wtSaid);
 }
 
 /* whether someone has answered: the six digits, and They differ and They match */
@@ -672,91 +680,166 @@ function wtAskStop() {
   if (WT.askPoll) { clearInterval(WT.askPoll); WT.askPoll = null; }
 }
 
-function wtAskShut() {
+/* A single pending action for this window. The relay holds the actual application even if
+   the user leaves the app. Never let a late response finish a different action. */
+function wtAskFinish(approved) {
+  const ask = WT.ask;
+  WT.ask = null;
   wtAskStop();
-  WT.askRetry = null;
   hide('wt-appr-card');
+  wtAskLine();
+  if (ask) ask.finish(approved);
 }
 
-/* Close, Cancel and the X: while the request is waiting the card is put away and the wait goes on (the poll and the
-   refused call kept, as Escape and a press outside leave them); before it is sent, or once it is declined, they end it */
 function wtAskClose() {
   if (!$('wt-appr-wait').hidden && WT.askPoll) { hide('wt-appr-card'); return; }
-  wtAskShut();
+  wtAskFinish(false);
 }
 
-/* the state drawn: waiting is asked about again, approved shuts the card and goes on, declined says so and stops */
+function wtAskHere(p) {
+  if (!$('projset').hidden) return WT.p?.id === p.id;
+  return !$('library').hidden && !$('home-project').hidden && wtPageProject()?.id === p.id;
+}
+
+function wtAskResume(p) {
+  const issued = WT.issued.get(p?.id);
+  if (issued && wtAskHere(p)) {
+    WT.issued.delete(p.id);
+    WT.p = p;
+    wtAskLine();
+    wtInviteShow(issued.got, issued.own);
+    return true;
+  }
+  const ask = WT.ask;
+  if (!ask || ask.p.id !== p?.id) return false;
+  if (ask.approved && wtAskHere(p)) {
+    WT.p = ask.p;
+    wtAskFinish(true);
+  } else {
+    show('wt-appr-card');
+    if (ask.error) wtAskLook();
+  }
+  return true;
+}
+
+/* Keep the status and a way back on the originating project's page, even when the card is closed. */
+function wtAskLine() {
+  const lines = $('wt-team');
+  if (!lines) return;
+  $('wt-appr-line')?.remove();
+  const id = wtPageProject()?.id;
+  const ask = WT.issued.get(id) || WT.ask;
+  if (ask && ask.p.id === id && (ask.approved || WT.askPoll)) {
+    const line = document.createElement('span');
+    line.id = 'wt-appr-line';
+    line.setAttribute('role', 'status');
+    line.append(ask.error || (ask.approved ? t('team.approval.approved') : t('team.approval.waiting')));
+    if (ask.approved || ask.error) {
+      const label = ask.approved ? t('team.approval.continue') : t('team.approval.retry');
+      line.appendChild(wtButton(label, () => { if (ask === WT.ask || WT.issued.get(id) === ask) wtAskResume(ask.p); }));
+    }
+    lines.appendChild(line);
+  }
+  lines.hidden = !lines.childElementCount;
+}
+
 function wtAskState(state) {
-  $('wt-appr-form').hidden = true;
-  $('wt-appr-wait').hidden = false;
+  const ask = WT.ask;
+  wtAskStop();
+  ask.error = '';
   if (state === 'approved' || state === 'allowed') {
-    const again = WT.askRetry;
-    wtAskShut();
-    if (again) again();
+    ask.approved = true;
+    if (wtAskHere(ask.p)) wtAskResume(ask.p);
+    else { hide('wt-appr-card'); wtAskLine(); }
     return;
   }
+  $('wt-appr-form').hidden = true;
+  $('wt-appr-wait').hidden = false;
   $('wt-appr-state').textContent = state === 'declined' ? t('team.approval.state_declined') : t('team.approval.state_waiting');
   $('wt-appr-state').dataset.failed = '';
-  wtAskStop();
-  if (state !== 'declined') WT.askPoll = setInterval(wtAskLook, WT_ASK_MS);
+  if (state === 'declined') {
+    // Stop the action immediately, including Home's rollback. Never open a dialog over another project.
+    const shown = !$('wt-appr-card').hidden;
+    wtAskFinish(false);
+    if (shown) show('wt-appr-card');
+    else say($('wt-appr-state').textContent, 6000);
+    return;
+  }
+  WT.askPoll = setInterval(wtAskLook, WT_ASK_MS);
+  wtAskLine();
 }
 
 async function wtAskLook() {
-  let got;
+  const ask = WT.ask;
+  if (!ask || ask.checking || ask.approved) return;
+  ask.checking = true;
   try {
-    got = await api('/api/team', wtBody({ op: 'request_state' }));
+    const got = await api('/api/team', { ...ask.project, op: 'request_state' });
+    if (WT.ask !== ask) return;
+    const state = (got.approval || {}).state;
+    if (state === 'none') {
+      wtAskStop();
+      wtAskLine();
+      if (wtAskHere(ask.p)) wtAskForm();
+      else wtAskFinish(false);
+    } else if (state !== 'waiting' || ask.error) wtAskState(state);
   } catch (err) {
-    // a refusal is said, and the quiet asking stops: pressing the invite again starts it afresh
-    wtAskStop();
-    $('wt-appr-form').hidden = true;
-    $('wt-appr-wait').hidden = false;
-    $('wt-appr-state').textContent = needsRestart(err) ? RESTART_LINE : err.message;
-    return;
-  }
-  const state = (got.approval || {}).state;
-  if (state === 'none') { wtAskOpen(WT.askRetry); return; }
-  wtAskState(state);
+    if (WT.ask !== ask) return;
+    // A lost connection is temporary. Keep polling and offer an immediate retry on Home.
+    ask.error = needsRestart(err) ? RESTART_LINE : err.message;
+    $('wt-appr-state').textContent = ask.error;
+    wtAskLine();
+  } finally { ask.checking = false; }
 }
 
-async function wtAskOpen(retry) {
-  WT.askRetry = retry || null;
-  wtAskStop();
-  $('wt-appr-kicker').textContent = (WT.p && WT.p.name) || '';
+function wtAskForm() {
+  $('wt-appr-name').value = WT.yourName || '';
+  $('wt-appr-institution').value = '';
+  $('wt-appr-purpose').value = '';
+  $('wt-appr-email').value = '';
+  $('wt-appr-form').hidden = false;
+  $('wt-appr-wait').hidden = true;
+  $('wt-appr-go').disabled = false;
+  show('wt-appr-card');
+  $('wt-appr-name').focus();
+}
+
+async function wtAskOpen(p) {
+  const ask = { p, project: projectBody(p) };
+  const result = new Promise((resolve) => { ask.finish = resolve; });
+  WT.ask = ask;
+  $('wt-appr-kicker').textContent = p.name || '';
   wtAskSaid('');
   let state = 'none';
-  try { state = ((await api('/api/team', wtBody({ op: 'request_state' }))).approval || {}).state || 'none'; } catch (err) {
-    // the relay could not be asked: said in the card, the form kept for when it can be
-    state = 'none';
-    wtAskSaid(needsRestart(err) ? RESTART_LINE : err.message);
+  try {
+    state = ((await api('/api/team', { ...ask.project, op: 'request_state' })).approval || {}).state || 'none';
+  } catch (err) {
+    if (WT.ask === ask) wtAskSaid(needsRestart(err) ? RESTART_LINE : err.message);
   }
-  if (state === 'allowed') { wtAskState('allowed'); return; }
-  if (state === 'none' || state === 'approved') {
-    // the fields as the page knows them: the researcher's name from Settings, the rest empty
-    $('wt-appr-name').value = WT.yourName || '';
-    $('wt-appr-institution').value = '';
-    $('wt-appr-purpose').value = '';
-    $('wt-appr-email').value = '';
-    $('wt-appr-form').hidden = false;
-    $('wt-appr-wait').hidden = true;
-    $('wt-appr-go').disabled = false;
+  if (WT.ask !== ask) return result;
+  if (!wtAskHere(p)) { wtAskFinish(false); return result; }
+  // Keep the route step locked until the approval card can replace it.
+  if (WT.unlock) { WT.unlock(); WT.unlock = null; hide('wt-invite-card'); }
+  if (state === 'none') wtAskForm();
+  else {
     show('wt-appr-card');
-    $('wt-appr-name').focus();
-    return;
+    wtAskState(state);
   }
-  show('wt-appr-card');
-  wtAskState(state);
+  return result;
 }
 
 async function wtAskSend() {
-  const body = { op: 'request', name: $('wt-appr-name').value, institution: $('wt-appr-institution').value,
+  const ask = WT.ask;
+  if (!ask || $('wt-appr-go').disabled) return;
+  const body = { ...ask.project, op: 'request', name: $('wt-appr-name').value, institution: $('wt-appr-institution').value,
     purpose: $('wt-appr-purpose').value, email: $('wt-appr-email').value };
   wtAskSaid('');
   $('wt-appr-go').disabled = true;
   try {
-    const got = await api('/api/team', wtBody(body));
-    if (got.approval.state === 'allowed') { wtAskState('allowed'); return; }
-    wtAskState(got.approval.state);
+    const got = await api('/api/team', body);
+    if (WT.ask === ask) wtAskState(got.approval.state);
   } catch (err) {
+    if (WT.ask !== ask) return;
     wtAskSaid(needsRestart(err) ? RESTART_LINE : err.message);
     $('wt-appr-go').disabled = false;
   }
@@ -963,7 +1046,7 @@ function wtPageDraw(team) {
   // is on, never a member's
   if (!team || !team.lead) { clearInterval(WT.pageTimer); WT.pageTimer = null; WT.pageAnswered = {}; }
   if (team && !team.lead && $('hp-invite')) $('hp-invite').hidden = true;
-  if (!team) return;
+  if (!team) { wtAskLine(); return; }
   if (team.lead && !WT.pageTimer) wtPageWatch();
   const tags = team.tags || {};
   $('hp-list').querySelectorAll(':scope > li.prow').forEach((li) => {
@@ -1011,7 +1094,7 @@ function wtPageDraw(team) {
     }
     lines.appendChild(span);
   }
-  lines.hidden = !said.length;
+  wtAskLine();
 }
 
 /* ── Join a project on Home (teamjoin, 20 November 2026, Adam's rulings after teamflow's drawings p1, p2 and p5) ──
@@ -1290,7 +1373,7 @@ function wtPageReopen(inv, got) {
    when Settings holds none, and opens the invite's card. A project that cannot start that way here (a join begun
    and not finished, a computer the list does not name) opens Project settings, where the section says why. */
 async function wtPageInvite(p) {
-  if (!p || p.demo || !p.id) return;
+  if (!p || p.demo || !p.id || wtAskResume(p)) return;
   WT.p = p;
   let got;
   try {
@@ -1315,7 +1398,8 @@ async function wtPageInvite(p) {
   const refresh = async () => {
     // the page's own lines and tags as they now stand
     try {
-      wtPageDraw((await api('/api/team', wtBody({ op: 'show' }))).sync || null);
+      const got = await api('/api/team', { ...projectBody(p), op: 'show' });
+      if (wtPageProject()?.id === p.id) wtPageDraw(got.sync || null);
     } catch (err) { /* the page keeps its lines until it is opened again */ }
   };
   if (kept) {
@@ -1330,18 +1414,18 @@ async function wtPageInvite(p) {
   // written, and turned back off if the press cannot finish (inviteroute)
   const start = WT.start || {};
   wtStep(false, { route: start.route, folder: start.folder }, async (pick) => {
-    const on = await wtCardCall({ op: 'on', name, ...wtRouteBody(pick) });
+    const on = await wtCardCall({ op: 'on', name, ...wtRouteBody(pick) }, p);
     if (!on) return false;
     if (name) WT.yourName = name;
     // a team kept alone keeps its own route, which `on` leaves as it was: the choice is then set as Project settings sets it
     const view = on.team || {};
     const differs = pick.route !== (view.route || 'relay') || (pick.route === 'folder' && pick.folder !== view.folder);
-    let ok = !differs || !!await wtCardCall({ op: 'set', ...wtRouteBody(pick) });
-    if (ok) ok = await wtMakeInvite(false);
+    let ok = !differs || !!await wtCardCall({ op: 'set', ...wtRouteBody(pick) }, p);
+    if (ok) ok = await wtMakeInvite(false, p);
     if (!ok) {
       const said = $('wt-invite-said').textContent;
       const failed = !$('wt-invite-said').hidden;
-      await wtCardCall({ op: 'off' });
+      await wtCardCall({ op: 'off' }, p);
       if (failed) wtInviteSaid(said, true);
     }
     await refresh();

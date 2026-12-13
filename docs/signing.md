@@ -17,7 +17,20 @@ Written 21 November 2026. The signing is built into the repository and switched 
    - Variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_POLICY_SLUG`, `SIGNPATH_CONFIG_SLUG` (the first configuration) and `SIGNPATH_INSTALLER_CONFIG_SLUG` (the second). None of these is secret.
    - Variable `SIGNPATH_ENABLED` set to `true`. Delete it, or set anything else, to switch signing off again.
 3. On the next release, approve the two requests in SignPath, the programs and then the installer, each within two hours of its request (`wait-for-completion-timeout-in-seconds: 7200`).
-4. Then change the Windows first-open text on the Download page, which says the preview is not signed, and the policy page's sentence that signing is switched on once approved.
+4. Complete the first-open checks below before promoting the draft.
+
+## Before publishing each Idiograph release
+
+Download the final installer and disk image from the draft for the intended tag. Check those same files on clean Windows and macOS accounts. Record the tag, filenames, signing results and first-open messages in the release Bead. Repeat if the assets change.
+
+| Download | Evidence to check | What readers should see |
+| --- | --- | --- |
+| Windows installer | Check the final installer’s Authenticode status and publisher against the approved signing request. Compare with the finish stage in `build_windows.py`. | For a valid signed build, name the actual publisher and remove the unsigned-preview claim. For an intentionally unsigned preview, say so explicitly. |
+| Mac disk image | Check the bundled app’s Developer ID and the disk image’s notarisation and stapling results against `build_mac.py`. | For a signed and notarised build, remove the unsigned-preview instructions. Describe any warning actually observed on a fresh account. |
+
+If a signature is invalid, the publisher differs or a planned signing step did not complete, hold the draft and resolve the discrepancy. A signature on an updater file in `latest.json` verifies an update separately. It does not establish either installer’s signing status.
+
+Compare **both** platforms with the README, the first-open sections of `site/holding/download.html` and `docs/manual.md`. Check the current Windows signing statement in `site/holding/signing.html`. If the manual changes, regenerate it with `packaging/site_whats_new.py`. Run areas 142, 173 and 405. Check both transitions when switching signing on or off, including the case where only one platform changes. Verify the published guidance matches the downloaded files after publication.
 
 ## The window's marker
 

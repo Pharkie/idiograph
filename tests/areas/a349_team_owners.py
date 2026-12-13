@@ -21,6 +21,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from . import support
 from .support import check, skip
@@ -119,6 +120,19 @@ def trace(who: dict) -> dict:
             "unread": state.get("unread"), "dropped": log}
 
 
+def measured_push(root, *, dry_run=True):
+    """Count bytes read to fingerprint files. Sending them under lock is a separate read."""
+    import team_sync
+    with patch.object(team_sync, "sha256", wraps=team_sync.sha256) as digest:
+        result = team_sync.push(root, now=True, dry_run=dry_run)
+    paths = [call.args[0].resolve() for call in digest.call_args_list]
+    measured = sum(p.stat().st_size for p in paths)
+    unique = sum(p.stat().st_size for p in set(paths))
+    check("349: preparing a copy reads each file at most once for hashing",
+          measured == unique and len(paths) == len(set(paths)), f"{measured} bytes read, {unique} unique")
+    return result, set(paths)
+
+
 def test_team_owners(scratch: Path):
     print("\n349. Working together's owners and versions: the first full copy, a change reaching the other's copy, "
           "a write to another's participant refused, a version applied only when newer, what came in and waits "
@@ -185,8 +199,22 @@ def test_team_owners(scratch: Path):
         recording = lead["root"] / "P1 - Wren" / "P1 Wren.m4a"
         recording.write_bytes(os.urandom(1300 * 1024))
 
-        # 1. the first full copy
+        # 1. the first full copy, including a hold before any version has gone
+        root = lead["root"]
+        fresh, reads = measured_push(root)
+        st = team_sync.load_state(root)
+        st["hold"] = team_sync.hold_of("blocked")
+        team_sync.save_state(root, st)
+        held, held_reads = measured_push(root, dry_run=False)
+        check("349: a fresh and a held first copy each fingerprint both owners' workbooks and the lead's recording",
+              sorted(fresh["due"]) == ["P1 - Wren", "P2 - Fern", "gets"] and held["held"] == "blocked"
+              and not held["sent"] and reads == held_reads
+              and {book(lead, 1, "Wren").resolve(), book(lead, 2, "Fern").resolve(), recording.resolve()} <= reads)
+        st["hold"] = {}
+        team_sync.save_state(root, st)
         sent = call(lead, op="send")
+        idle, idle_reads = measured_push(root)
+        check("349: an unchanged copy hashes no files", not idle["due"] and not idle_reads, str(idle_reads))
         took = call(member, op="send")
         pairs = [(book(lead, 1, "Wren"), book(member, 1, "Wren")), (book(lead, 2, "Fern"), book(member, 2, "Fern")),
                  (progress(lead, 1, "Wren"), progress(member, 1, "Wren")), (recording, member["root"] / "P1 - Wren" / "P1 Wren.m4a"),
@@ -637,6 +665,10 @@ def app_paths(lead, member, call, mark, at, hub, loop):
     st["copied"], st["copying"] = [], {"for": others, "done": ["P1 - Wren"]}
     team_sync.save_state(lead["root"], st)
     mark(lead, 1, "Wren")
+    pending, reads = measured_push(lead["root"])
+    check("349: resuming fingerprints the changed progress and unfinished workbook, skipping the unchanged workbook",
+          "P1 - Wren" in pending["due"] and progress(lead, 1, "Wren").resolve() in reads
+          and book(lead, 2, "Fern").resolve() in reads and book(lead, 1, "Wren").resolve() not in reads, str(reads))
     resumed = call(lead, op="send")
     after = state_of(lead)
     check("349: a first full copy stopped partway sends what it had not sent, and a change since to what it had "

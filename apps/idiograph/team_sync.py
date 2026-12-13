@@ -488,7 +488,7 @@ def mine(root: Path, data: dict, every: bool = False) -> list[dict]:
         except board_history.HistoryAway:
             # a History not all here yet waits, never sent in part (review 4)
             continue
-        recs = recordings_of(case) if data.get("recordings") is True else []
+        recs = recordings_of(case) if own and data.get("recordings") is True else []
         out.append({"what": p["folder"], "files": files, "lock": case / "Working" / locks.NAME, "own": own,
                     "recordings": recs})
     if gets_owner(roster) == me or every:
@@ -799,8 +799,9 @@ def push(root: Path, now: bool = False, dry_run: bool = False, recordings: bool 
     lead = me == str(roster.get("lead") or "")
     others = sorted(d["id"] for m in team_mod.roster_members(roster) for d in m.get("devices") or []
                     if isinstance(d, dict) and d.get("id") and d.get("id") != dev.get("id"))
-    own = mine(root, data)
     fresh = [d for d in others if d not in state["copied"]]
+    inventory = mine(root, data, every=lead and bool(fresh))
+    own = [item for item in inventory if item["own"]]
     copying = state["copying"] if state["copying"].get("for") == others else {"for": others, "done": []}
     done = set(copying.get("done") or []) if fresh else set()
     if fresh:
@@ -809,10 +810,11 @@ def push(root: Path, now: bool = False, dry_run: bool = False, recordings: bool 
         # first copy. One stopped partway (the relay's day used, no connection) goes on from where it stopped, and
         # what changed since it went, of what the copy has sent already, goes as ever (the review's A1)
         first = [dict(item, print=prints(item["files"], {}), first=True)
-                 for item in (mine(root, data, every=True) if lead else own) if item["what"] not in done]
-        items = first + [item for item in waiting(root, data, state, own) if item["what"] in done]
+                 for item in inventory if item["what"] not in done]
+        # Only completed items need a change check. Unfinished files were just fingerprinted above.
+        completed = [item for item in own if item["what"] in done]
+        items = first + waiting(root, data, state, completed)
     else:
-        first = []
         items = waiting(root, data, state, own)
     items = [item for item in items if state["too_large"].get(item["what"]) != print_key(item["print"])]
     first_left = {item["what"] for item in items if item.get("first")}

@@ -79,6 +79,25 @@ def test_site_whats_new():
     check("get.js starts no download on load: no click it makes, no download link, no reading the address",
           ".click(" not in get_js and "'download'" not in get_js and "location" not in get_js
           and "history." not in get_js)
+    check("Linux visitors get the same two labelled downloads with or without scripts",
+          'id="fo-linux"' in dl and "os === 'linux' && full" in get_js
+          and "line.after(linux.querySelector('.linux-options'))" in get_js
+          and re.search(r'Idiograph-amd64\.deb">[^<]+<span>Ubuntu, Debian or Mint</span><span>Manual updates</span>', dl)
+          and re.search(r'Idiograph-x86_64\.AppImage">[^<]+<span>Linux x86-64</span><span>Updates itself</span>', dl))
+    home = files[site / "index.html"]
+    lead = home.partition('<video')[0]
+    check("the IPA film and the RTA demos are both identified before the player, which starts paused",
+          'id="film-label">IPA film' in lead and 'aria-labelledby="film-label"' in home
+          and 'href="features.html#f-a-thematic-analysis-demo"' in lead
+          and 'id="f-a-thematic-analysis-demo"' in files[site / "features.html"]
+          and '<video' in home and not re.search(r'<video[^>]*autoplay', home))
+    readme = support.source("README.md").read_text(encoding="utf-8")
+    before, _, shots = readme.partition("<details>")
+    check("GitHub readers see the warning, download and demo task before the optional walkthrough",
+          all(term in before for term in ("Keep backups", "https://idiograph.app/download", "Living with a dog",
+                                          "Watch the IPA film"))
+          and all(f"docs/images/{image}.webp" in shots.partition("</details>")[0]
+                  for image in ("statements", "pets", "gets")))
     check("the Download page holds both first-open steps, the version and the other links, and the latest version",
           'id="fo-mac"' in dl and 'id="fo-windows"' in dl and 'id="get-other"' in dl
           and f'<p class="get-version">Version {sw.releases((support.TOOL / "docs" / "whats-new.md").read_text(encoding="utf-8"), json.loads((support.TOOL / "versions.json").read_text(encoding="utf-8"))["idiograph"])[0]["version"]}</p>' in dl)
@@ -180,6 +199,18 @@ def test_site_privacy(sw, files, site):
           and "ico.org.uk" in page and "Cloudflare" in page and "its London service, Amazon SES" in page)
     check("the privacy page covers updates by email, Send feedback, Working together and the site itself",
           all(f'<h2 id="{a}">' in page for a in ("site", "updates", "feedback", "working-together", "rights")))
+    requests = page.partition('<h2 id="relay-requests">')[2].partition('<h2')[0]
+    form = support.source("apps/idiograph/static/idiograph.html").read_text(encoding="utf-8")
+    policy = (site / "acceptable-use.html").read_text(encoding="utf-8")
+    check("the request form and policy link to the readable application record separately from project files",
+          'href="https://idiograph.app/privacy#relay-requests"' in form
+          and 'aria-describedby="wt-appr-privacy"' in form and '{{team.approval.privacy}}' in form
+          and 'href="privacy.html#relay-requests"' in policy and 'href="acceptable-use.html"' in requests
+          and "encrypted files" in requests and "authorities" in requests)
+    check("the notice covers unanswered, decided and withdrawn applications and the lifetime of the last project",
+          all(term in requests for term in ("unanswered requests after 90 days", "30 days after I approve or decline",
+                                            "90 days after that decision", "90 days after its last project",
+                                            "approval or withdrawal")))
     check("the home, Download and signing pages link the privacy page",
           all('href="privacy.html"' in (site / n).read_text(encoding="utf-8")
               for n in ("index.html", "download.html", "signing.html")))
@@ -215,7 +246,8 @@ def test_site_updates_form(sw, files, site):
     check("the form carries the consent version, the honeypot named website, a link to the privacy page, and is "
           "hidden until its script shows it",
           f'data-consent="{sw.UPDATES_CONSENT}"' in form and 'name="website"' in form and 'tabindex="-1"' in form
-          and 'href="privacy.html"' in form and 'hidden>' in form.splitlines()[0])
+          and 'href="privacy.html#updates"' in form and 'hidden>' in form.splitlines()[0]
+          and 'id="updates"' in files[site / "privacy.html"])
     check("the form is on the home page and What's new, and not on Download",
           sorted(sw.UPDATES_PAGES) == ["index.html", "whats-new.html"]
           and 'id="up"' not in files[site / "download.html"] and "updates.js" not in files[site / "download.html"])

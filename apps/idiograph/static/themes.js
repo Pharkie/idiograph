@@ -5857,7 +5857,8 @@ function gtTwinSay(twin) {
 function thStep(before, what, note) {
   if (typeof unsayUndo === 'function') unsayUndo();
   // an act that made two cards of one item in a label is put back, nothing kept of it
-  const twin = TH.v && gtNewTwin(before, thSnap(TH.v, TH.removed));
+  const after = thSnap(TH.v, TH.removed);
+  const twin = gtNewTwin(before, after);
   if (twin) {
     TH.removed = thPut(TH.v, before);
     thPruneSel();
@@ -5865,7 +5866,7 @@ function thStep(before, what, note) {
     gtTwinSay(twin);
     return;
   }
-  TH.undo.push(Object.assign({ before, after: thSnap(TH.v, TH.removed), what }, note ? { note } : {}));
+  TH.undo.push(Object.assign({ before, after, what }, note ? { note } : {}));
   if (TH.undo.length > TH_UNDO_DEPTH) TH.undo.shift();
   TH.redo.length = 0;
   TH.worked = true;

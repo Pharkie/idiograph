@@ -1302,7 +1302,8 @@ export class Counter extends DurableObject {
     const known = this.sql.exec('SELECT COUNT(*) AS c FROM requests WHERE device = ?', device).one().c;
     if (!known) return { ok: false };
     const has = this.sql.exec('SELECT COUNT(*) AS c FROM starts WHERE device = ?', device).one().c;
-    this.sql.exec("UPDATE requests SET state = 'revoked', decided = ?, idle = ? WHERE device = ? AND state = 'approved'", now(), has ? null : now(), device);
+    // Withdrawal starts the idle period only. Keep the decision time for the reply email's original deadline.
+    this.sql.exec("UPDATE requests SET state = 'revoked', idle = ? WHERE device = ? AND state = 'approved'", has ? null : now(), device);
     return { ok: true, revoked: had };
   }
 

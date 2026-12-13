@@ -154,6 +154,9 @@ def test_release(scratch):
     universal = window.update_tarball(fake_app(base / "app-both", "Idiograph", FAT), builds / release.MAC_UPDATE)
     (builds / release.WINDOWS).write_bytes(b"MZ an installer of the check's own")
     (builds / release.DMG).write_bytes(b"a disk image of the check's own")
+    (builds / release.LINUX).write_bytes(b"an AppImage")
+    (builds / release.DEB).write_bytes(b"a Debian installer")
+    assets = [*release.FILES, *release.LINUX_FILES, release.MANIFEST]
     out = base / "out"
     said = subprocess.run([sys.executable, str(support.source("packaging/release.py")), "v0.9.1", "--from", str(builds),
                            "--test-key", str(key_dir), "--out", str(out), "--dry-run"],
@@ -164,12 +167,12 @@ def test_release(scratch):
     except SystemExit as exc:
         date, notes = "", f"refused: {exc}"
     platforms = manifest.get("platforms", {})
-    files = {n: out / n for n in release.FILES}
-    check("173: a dry run collects the three files, signs both update files with the throwaway key, writes latest.json "
+    files = {n: out / n for n in (*release.FILES, *release.LINUX_FILES)}
+    check("173: a dry run collects the five files, signs all three update files with the throwaway key, writes latest.json "
           "in Tauri's form with the notes of whats-new.md, and uploads nothing",
           said.returncode == 0 and manifest.get("version") == "0.9.1" and manifest.get("notes") == notes
           and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", manifest.get("pub_date", "")) is not None
-          and sorted(platforms) == ["darwin-aarch64", "windows-x86_64"]
+          and sorted(platforms) == ["darwin-aarch64", "linux-x86_64", "windows-x86_64"]
           and platforms["windows-x86_64"]["url"] == "https://github.com/Pharkie/idiograph/releases/download/v0.9.1/Idiograph-Setup.exe"
           and platforms["darwin-aarch64"]["url"].endswith("/v0.9.1/Idiograph.app.tar.gz")
           and "Dry run: nothing uploaded." in said.stdout
@@ -196,7 +199,7 @@ def test_release(scratch):
     intel = base / "intel"
     intel.mkdir()
     window.update_tarball(fake_app(base / "app-intel", "Idiograph", INTEL), intel / release.MAC_UPDATE)
-    for name in (release.WINDOWS, release.DMG):
+    for name in (release.WINDOWS, release.DMG, *release.LINUX_FILES):
         shutil.copyfile(builds / name, intel / name)
     refused = subprocess.run([sys.executable, str(support.source("packaging/release.py")), "v0.9.1", "--from", str(intel),
                               "--test-key", str(key_dir), "--out", str(base / "out-intel"), "--dry-run"],
@@ -295,11 +298,10 @@ def test_release(scratch):
     creates = [a for a in asked if a[:2] == ["release", "create"]]
     create = creates[0] if creates else []
     check("173: the upload makes the releases repository's first commit when it has none, then the release with the "
-          "three files and latest.json, published, with the notes, and a version already there is refused",
+          "five files and latest.json, published, with the notes, and a version already there is refused",
           uploaded == 0 and asked[0][:2] == ["release", "view"] and any(a[:3] == ["api", "-X", "PUT"] for a in asked)
           and create[:5] == ["release", "create", "v0.9.1", "--repo", "Pharkie/idiograph"]
-          and "--draft" not in create and [Path(a).name for a in create[-4:]] == ["Idiograph.dmg", "Idiograph.app.tar.gz",
-                                                                                  "Idiograph-Setup.exe", "latest.json"]
+          and "--draft" not in create and [Path(a).name for a in create[-6:]] == assets
           and "--notes-file" in create
           and [a[:2] for a in asked].index(["api", "-X"]) < asked.index(create), str(asked)[:500])
 
@@ -324,7 +326,7 @@ def test_release(scratch):
           and "### The first time you open it" in old_notes
           and "| Mac with Apple Silicon (M1 or later) | [Idiograph.dmg](https://github.com/Pharkie/idiograph/releases/download/v0.9.1/Idiograph.dmg) |" in own_notes
           and "| Windows | [Idiograph-Setup.exe](https://github.com/Pharkie/idiograph/releases/download/v0.9.1/Idiograph-Setup.exe) |" in own_notes
-          and "AppImage" not in own_notes and ".deb" not in own_notes
+          and all(f"/v0.9.1/{name}" in own_notes for name in release.LINUX_FILES)
           and "https://github.com/Pharkie/idiograph-releases/releases/download/v0.9.1/Idiograph.dmg" in old_notes
           and "Pharkie/idiograph/" not in old_notes,
           f"{old} | {own_notes} | {old_notes}"[:900])
@@ -394,8 +396,7 @@ def test_release(scratch):
           "signed twice, while a file changed since is refused",
           str(failed).startswith("refused: The upload to Pharkie/idiograph failed")
           and f"python3 packaging/release.py v0.9.1 --from {out.resolve()}" in str(failed) and len(sigs) == 3
-          and resumed == 0 and [Path(a).name for a in resumed_create[-4:]] == ["Idiograph.dmg", "Idiograph.app.tar.gz",
-                                                                              "Idiograph-Setup.exe", "latest.json"]
+          and resumed == 0 and [Path(a).name for a in resumed_create[-6:]] == assets
           and Path(resumed_create[resumed_create.index("--notes-file") + 1]) == (out / "notes.md").resolve()
           and all((out / n).read_bytes() == b for n, b in sigs.items())
           and str(refused_tamper).startswith(f"refused: latest.json in {tampered.resolve()} is wrong")

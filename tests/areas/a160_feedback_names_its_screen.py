@@ -159,5 +159,6 @@ console.log(JSON.stringify(out));
     check("160: the card's small type says the screen's name goes too, and nothing from the participants",
           "Sent with the app's version, your system and the name of this screen. Nothing from your participants goes." in card)
     check("160: the README's Privacy says a note carries the screen it came from, the README under 1,000 words",
-          "which carries your words, the app's version, your system, the screen it came from and the time, and nothing "
-          "from your projects" in privacy and len(readme.split()) < 1000, f"{len(readme.split())} words")
+          all(detail in privacy for detail in ("your feedback note", "reply address", "the app's version", "your system",
+                                                "the screen it came from", "the time", "No project files are attached"))
+          and len(readme.split()) < 1000, f"{len(readme.split())} words")

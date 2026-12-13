@@ -35,6 +35,7 @@ def test_distclone(scratch):
     workflow_path = support.source(".github/workflows/windows-installer.yml")
     workflow = read(workflow_path) if workflow_path.exists() else ""
     pinned = re.search(r'"(openpyxl==[0-9.]+)"', build_src)
+    requirements = read(support.source("requirements.txt")).splitlines()
     pin = pinned.group(1) if pinned else "openpyxl, pinned nowhere"
 
     # ── A. two invented trees: a repo copy with the app two folders below its root, its .venv at the
@@ -189,8 +190,8 @@ def test_distclone(scratch):
     else:
         skip("141: the first run's setup and its refusals", "no bash on this system")
     check("141: the setup is made as .venv-setup and takes the name .venv only once openpyxl is in it, at build_mac.py's pin",
-          f'OPENPYXL="{pin}"' in run_sh and '"$FOUND" -m venv "$SETUP"' in run_sh
-          and '-m pip install --disable-pip-version-check -q "$OPENPYXL"' in run_sh
+          pin in requirements and '"$FOUND" -m venv "$SETUP"' in run_sh
+          and '-m pip install --disable-pip-version-check -q -r "$HERE/requirements.txt"' in run_sh
           and 'rm -rf "$HERE/.venv" && mv "$SETUP" "$HERE/.venv"' in run_sh
           and run_command.rstrip().endswith('exec /bin/bash "$(dirname "$0")/run.sh" "$@"'))
 
@@ -206,8 +207,8 @@ def test_distclone(scratch):
     check("141, updated 18 October (180): run.bat sets up as .venv-setup, renames it only after pip, which installs "
           "et_xmlfile beside openpyxl, and a failure removes it and says so in one line",
           '%PY% -m venv "%HERE%.venv-setup" || goto failed' in run_bat
-          and f'-m pip install --disable-pip-version-check -q "%OPENPYXL%" "%ET_XMLFILE%" "%CRYPTOGRAPHY%" || goto failed' in run_bat
-          and f'set "OPENPYXL={pin}"' in run_bat and 'ren "%HERE%.venv-setup" .venv || goto failed' in run_bat
+          and '-m pip install --disable-pip-version-check -q -r "%HERE%requirements.txt" || goto failed' in run_bat
+          and pin in requirements and 'ren "%HERE%.venv-setup" .venv || goto failed' in run_bat
           and ':failed\nif exist "%HERE%.venv-setup" rmdir /s /q "%HERE%.venv-setup"' in run_bat
           and "Idiograph could not set itself up, so nothing was kept." in run_bat
           and 'set "IDIOGRAPH_START=run.bat"' in run_bat)
@@ -333,6 +334,7 @@ def test_distclone(scratch):
           and suite.count('python-version: "3.11"') == 1 == mac.count('python-version: "3.11"') == linux.count('python-version: "3.11"')
           and windows.count("timeout-minutes:") == 1 == mac.count("timeout-minutes:") == linux.count("timeout-minutes:")
           and workflow.count("cache: pip") == 6 and "matrix" not in workflow and workflow.replace("secrets.SIGNPATH_API_TOKEN", "").count("secrets") == 0
-          and workflow.count(f"python -m pip install --disable-pip-version-check {pin}") == 3
+          and workflow.count("python -m pip install --disable-pip-version-check -r requirements.txt") == 3
+          and all("python tests/check_source.py" in job for job in (suite, linux))
           and workflow.count("python tests/test_idiograph.py") == 3 and "git config --global core.autocrlf false" in suite
           and not support.source(".github/workflows/tests.yml").exists())

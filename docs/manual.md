@@ -110,26 +110,29 @@ before you send one.
 
 ### What leaves your computer
 
-Your words leave your computer only in these cases, and only when you ask for them.
+You can analyse interviews offline. These features use a connection.
 
-The update check sends GitHub your internet address and the version of Idiograph you have. It never sends your
+If you enable update checks, Idiograph sends GitHub your internet address and the version of Idiograph you have. It never sends your
 work. Send feedback sends your note, your reply address if you give one, the app's version, your system and
-the name of the screen you were on to Idiograph's author. Nothing of your participants goes, and no picture of
-the screen is taken.
+the name of the screen you were on to Idiograph's author. No screenshot or project files are attached.
+Leave participant details out of your note. If you sign up for email updates, Idiograph keeps your email
+address and signup details.
 
 The AI features are off on a new install. When you turn them on and press AI suggest, Idiograph sends that one
 passage, or that one PET or GET, to the provider you chose (see [AI and agents](#ai-and-agents)). An AI agent
 you use yourself sends whatever it reads to its own provider, which can be a whole participant.
 
-Working together sends the updates between your teammates through the relay at idiograph.app, or through a shared
-folder. Everything is sealed on your computer before it goes, so neither the relay nor anyone who can open the
-shared folder can read the words. The relay sees each computer's internet address, and the times, sizes and
-number of the messages. It never sees names, pseudonyms or file names. Someone who can open the shared folder
-sees sealed files with their sizes and times.
+Working together encrypts project changes and any recordings you choose to share before sending them to
+your teammates through a relay or shared folder. The relay sees each computer's internet address and the times,
+sizes and number of messages. Someone with access to the shared folder sees encrypted files, sizes and times.
+
+If the relay asks for approval, its operator can read the name, institution, email and purpose you submit.
+Leave participant details out of your request. The privacy notice linked from the form
+explains what the relay at idiograph.app keeps. For a different relay, ask its operator.
 
 The first time you play a demo's recording, the player says how large the demo's recordings are and offers to
 download them from GitHub. In Settings, Check key and the list of models send your AI key to the provider it
-belongs to, and nothing of your work. Nothing else is sent or fetched.
+belongs to, and nothing of your work.
 
 ### Your AI key
 
@@ -657,7 +660,7 @@ already shares, such as OneDrive or Dropbox. Either way, everything is sealed on
 
 ### The relay
 
-Anyone with Idiograph can work together through the relay at idiograph.app, and there is no code to type.
+The relay at idiograph.app may ask the lead for approval to start a project. Joining by invitation needs no application.
 Turning Working together on puts nothing on the relay. The lead's first invite starts the project there, and
 invites still decide who joins.
 

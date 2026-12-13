@@ -5,27 +5,31 @@
 # The app's folder is this file's own. Its Python environment, .venv, is looked for beside it
 # first, as a downloaded copy keeps it, and then two folders up, at the root of the repo the folder
 # sits in, from where the server starts as it always has. With neither, the first run makes .venv
-# beside it with the first Python it finds of 3.11 or later and installs openpyxl into it, so the
+# beside it with the first Python it finds of 3.11 or later and installs the source dependencies, so the
 # second run starts at once. The setup is made under another name and takes the name .venv only
-# once openpyxl is in it, so a setup that fails or is stopped never leaves a .venv behind.
+# once installation succeeds, so a setup that fails or is stopped never leaves a .venv behind.
 HERE="$(cd "$(dirname "$0")" && pwd)" || exit 1
-# the versions packaging/build_mac.py pins, so the app runs on the same openpyxl either way, and on
-# the same et_xmlfile, which openpyxl writes with when there is no lxml, as GitHub's suite pins it
-OPENPYXL="openpyxl==3.1.5"
-ET_XMLFILE="et_xmlfile==2.0.0"
-# and cryptography, which seals Working together's messages
-CRYPTOGRAPHY="cryptography==50.0.2"
 PYTHON_ORG="https://www.python.org/downloads/"
 # Quit in Settings names the file the app was started from as the way to open it again
 export IDIOGRAPH_START="${IDIOGRAPH_START:-run.sh}"
 
+# Older copies installed the workbook and sharing packages but omitted the PDF and image exporter.
+# Repair only that omission. An offline upgrade must still let someone open an existing study.
+ensure_typst() {
+  "$1" -c "import typst" 2>/dev/null && return
+  "$1" -m pip install --disable-pip-version-check -q -c "$HERE/requirements.txt" typst ||
+    echo "PDF and image export need Typst. Open Idiograph again with an internet connection to install it." >&2
+}
+
 if [ -x "$HERE/.venv/bin/python3" ]; then
+  ensure_typst "$HERE/.venv/bin/python3"
   cd "$HERE" || exit 1
   exec "$HERE/.venv/bin/python3" server.py "$@"
 fi
 if [ -x "$HERE/../../.venv/bin/python3" ]; then
   cd "$HERE/../.." || exit 1
   ROOT="$(pwd)"
+  ensure_typst ".venv/bin/python3"
   exec ".venv/bin/python3" "${HERE#"$ROOT"/}/server.py" "$@"
 fi
 
@@ -59,7 +63,7 @@ echo "Setting up Idiograph, once. It takes a minute."
 SETUP="$HERE/.venv-setup"
 rm -rf "$SETUP"
 if "$FOUND" -m venv "$SETUP" \
-    && "$SETUP/bin/python3" -m pip install --disable-pip-version-check -q "$OPENPYXL" "$ET_XMLFILE" "$CRYPTOGRAPHY" \
+    && "$SETUP/bin/python3" -m pip install --disable-pip-version-check -q -r "$HERE/requirements.txt" \
     && rm -rf "$HERE/.venv" && mv "$SETUP" "$HERE/.venv"; then
   cd "$HERE" || exit 1
   exec "$HERE/.venv/bin/python3" server.py "$@"

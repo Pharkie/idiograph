@@ -60,22 +60,31 @@
   <p>Cloudflare stores the notes.</p>
 
   <h2 id="working-together">Working together</h2>
-  <p>Working together passes your project&#x27;s changes between your team&#x27;s computers through a relay at idiograph.app. Everything is sealed on your computer before it leaves, and the relay cannot read it. It never sees names, pseudonyms, words or file names.</p>
-  <p>The relay keeps the sealed messages and files, each computer&#x27;s public key, a random id for the project, and the times, sizes and number of the messages. It sees each computer&#x27;s internet address when it connects. It keeps an address only for the day that address started a project, so that one address cannot start too many, and deletes it after that day.</p>
-  <p>A message or file is deleted once every computer on the project has read it. Anything older than 90 days is deleted, read or not.</p>
-  <p>The relay keeps this only to pass your updates on, once you turn Working together on. The lawful basis is my legitimate interest in running the service you asked for.</p>
-  <p>Cloudflare runs the relay, and keeps what it holds in the European Union. If your team shares a folder instead, nothing reaches the relay.</p>
+  <p>When you turn on Working together, your computer encrypts project changes and any recordings you choose to share. Your teammates can read them. The relay at idiograph.app cannot read the contents, including participant names, pseudonyms and file names.</p>
+  <p>The relay keeps the encrypted messages and files, each computer&#x27;s public key, a random project id, and the times, sizes and number of messages. It sees your internet address when you connect. It keeps that address for the rest of the day if you start a project or request approval, to limit how many starts and requests come from one address.</p>
+  <p>The relay deletes a message or file once every computer on the project has read it. It deletes anything still unread after 90 days.</p>
+  <p>Cloudflare runs this relay and stores its data in the European Union. If your team runs its own relay, ask its operator what they keep. If you use a shared folder, your updates go through that folder. Neither option sends your project to my relay.</p>
+
+  <h2 id="relay-requests">Asking to start a project</h2>
+  <p>When idiograph.app asks for approval, I read your name, institution, email address and what you want to use the project for. These details are separate from your encrypted files. Please leave participant details out of your request. You can join an existing project by invitation without applying.</p>
+  <ul>
+    <li>I delete unanswered requests after 90 days.</li>
+    <li>I keep your email address so I can reply. I delete it 30 days after I approve or decline your request. If I decline, I delete the rest of the request 90 days after that decision.</li>
+    <li>After approval I keep your name, institution and purpose with your computer&#x27;s public key until 90 days after its last project is deleted. This still applies if I withdraw approval. If the computer has no projects, the 90 days run from approval or withdrawal.</li>
+  </ul>
+  <p>While approval is in use, I keep a record of which computer started each project and when, until that project is deleted. I can review who started a project and how much it sends, remove a project or withdraw approval. I may share these records with the authorities under the <a href="acceptable-use.html">acceptable use policy</a>.</p>
+  <p>I use these details to run the relay, review requests and manage its use. The lawful basis is my legitimate interest in running the service you asked for.</p>
 
   <h2 id="app">The app on your computer</h2>
   <p>Idiograph keeps your projects on your own computer, and I never see them. While update checking is on, the app asks GitHub whether a newer version is out, and GitHub sees your internet address and your version. With the AI features on, it sends what you ask to the AI provider you chose. Those services&#x27; own privacy policies apply there. The <a href="manual.html#what-leaves-your-computer">manual</a> lists everything the app sends.</p>
 
   <h2 id="sharing">Who I share it with</h2>
-  <p>I never sell anything about you. I share it only with Cloudflare and Amazon, which store and send it for me.</p>
+  <p>I never sell anything about you. Cloudflare and Amazon process the information described above for me. I may also share the relay records described <a href="#relay-requests">above</a> with the authorities.</p>
 
   <h2 id="rights">Your rights</h2>
   <p>You can ask me for a copy of what I keep about you, and ask me to correct it or delete it. You can withdraw your consent to the emails at any time. Write to <a href="mailto:hello@idiograph.app">hello@idiograph.app</a>, and I will answer within a month.</p>
   <p>If you are unhappy with how I handle your data, you can complain to the Information Commissioner&#x27;s Office, the UK&#x27;s regulator, at <a href="https://ico.org.uk">ico.org.uk</a>.</p>
-  <p class="pv-date">Last changed on 23 November 2026.</p>
+  <p class="pv-date">Last changed on 13 December 2026.</p>
   <div class="fp-foot">
   <div class="get" id="get">
     <p class="get-line" id="get-line">Idiograph is for Mac, Windows and Linux computers.</p>

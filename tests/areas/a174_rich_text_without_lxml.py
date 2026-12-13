@@ -530,5 +530,6 @@ def test_rich_text_without_lxml(scratch):
     pins = re.findall(r'"((?:openpyxl|et_xmlfile)==[0-9.]+)"', build_src.split("PINS = ", 1)[-1].split("\n", 1)[0])
     check("174: GitHub's suite, on Windows, a Mac and Linux, installs openpyxl and et_xmlfile at the versions the "
           "build pins, et_xmlfile being the writer openpyxl uses without lxml",
-          len(pins) == 2 and workflow.count("python -m pip install --disable-pip-version-check " + " ".join(pins)) == 3,
+          len(pins) == 2 and set(pins) <= set(support.text("requirements.txt").splitlines())
+          and workflow.count("python -m pip install --disable-pip-version-check -r requirements.txt") == 3,
           str(pins))

@@ -25,10 +25,9 @@
     return e;
   };
   const plain = (text) => { line.textContent = text; };
-  const offer = (label, file, note, alt) => {
+  const offer = (label, file, note) => {
     const row = el('p', 'get-row');
     row.appendChild(el('a', 'dl', label, full ? FILES + file : 'download.html'));
-    if (full && alt) row.appendChild(el('a', 'dl-alt', alt[0], FILES + alt[1]));
     line.replaceWith(row);
     if (full && note) row.after(el('p', 'get-note', note));
     if (other) other.textContent = 'Other downloads';
@@ -58,7 +57,14 @@
   };
 
   if (os === 'windows') offer('Download for Windows', 'Idiograph-Setup.exe');
-  else if (os === 'linux') offer('Download for Linux', 'Idiograph-amd64.deb', 'The .deb is for Ubuntu, Debian and Mint.', ['Other Linux: AppImage', 'Idiograph-x86_64.AppImage']);
+  else if (os === 'linux' && full) {
+    // Move the same choices that are available without scripting. The browser cannot identify a distribution.
+    const linux = document.getElementById('fo-linux');
+    plain('Choose a download for Linux (x86-64)');
+    line.after(linux.querySelector('.linux-options'));
+    linux.remove();
+    if (other) other.textContent = 'Other downloads';
+  } else if (os === 'linux') offer('Download for Linux');
   else if (os === 'phone') plain('Idiograph is a desktop app for Mac, Windows and Linux. Visit this page on one of those computers to download it.');
   else if (os === 'mac') {
     intelMac().then((intel) => {

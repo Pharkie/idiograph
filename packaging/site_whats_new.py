@@ -238,7 +238,7 @@ def updates_form() -> str:
             'name="website" type="text" tabindex="-1" autocomplete="off"></div>\n'
             '      <p class="up-said" id="up-said" role="status" tabindex="-1"></p>\n'
             '    </form>\n'
-            '    <p class="up-small">Every email has a link to leave the list. The <a href="privacy.html">privacy page</a> '
+            '    <p class="up-small">Every email has a link to leave the list. The <a href="privacy.html#updates">email privacy notice</a> '
             'says what is kept.</p>\n'
             '  </section>\n')
 

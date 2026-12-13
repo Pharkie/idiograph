@@ -100,12 +100,12 @@ console.log(JSON.stringify({ page: run(true), none: run(false) }));
     # ── H. et_xmlfile pinned where the app sets itself up
     run_sh, run_bat = read(support.source("run.sh")), read(support.source("run.bat"))
     pin = next((p for p in build_mac.PINS if p.startswith("et_xmlfile==")), "")
-    suite_pin = re.findall(r"et_xmlfile==[0-9.]+", read(support.source(".github/workflows/windows-installer.yml")))
+    suite_pin = re.findall(r"et_xmlfile==[0-9.]+", read(support.source("requirements.txt")))
     check("180: run.sh and run.bat install et_xmlfile at 2.0.0 beside openpyxl, the version the build and GitHub's "
           "suite pin, so a copy run from source writes as the suite tests it",
           pin == "et_xmlfile==2.0.0" and set(suite_pin) == {pin}
-          and f'ET_XMLFILE="{pin}"' in run_sh and '-q "$OPENPYXL" "$ET_XMLFILE"' in run_sh
-          and f'set "ET_XMLFILE={pin}"' in run_bat and '-q "%OPENPYXL%" "%ET_XMLFILE%" "%CRYPTOGRAPHY%" || goto failed' in run_bat
+          and '-q -r "$HERE/requirements.txt"' in run_sh
+          and '-q -r "%HERE%requirements.txt" || goto failed' in run_bat
           and b"\r\n" in support.source("run.bat").read_bytes() and support.source("run.bat").read_bytes().count(b"\n") == support.source("run.bat").read_bytes().count(b"\r\n"))
 
 

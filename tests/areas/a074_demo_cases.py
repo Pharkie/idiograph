@@ -18,6 +18,61 @@ from .support import TOOL, check, same_workbook, skip, suite_text
 import idiograph_routes
 
 
+def check_demo_trail(root, book):
+    """Follow the two passages used in docs/demo-trail.md on the reset copy, through both PDF exports."""
+    import gets
+    import pdftext
+    import themes
+    import typeset
+
+    statement = "The dog's joy worth the worry"
+    sub = "A wordless closeness, proved by what it costs her"
+    group = "Holding on to the dog through what it costs, or letting her go"
+    cards = {c["text"]: c for c in themes.read_cards(book)["cards"]}
+    field = cards[statement]
+    night = cards["Closest to the dog on the night it cost her"]
+    rows = {r["row"]: r for r in wb_mod.read_case(book)["sheets"][0]["rows"]}
+    passage = rows[field["row"]]
+    check("74: Juno's 07:11 passage and its statement both carry the cost of letting the dog run",
+          field["time"] == "07:11" and passage["text"].startswith("On the bottom field, yes.")
+          and "twenty minutes of worry" in passage["pairs"][field["line"]]["kq"])
+
+    groups = themes.boards_of(themes.load(book))[0]["groups"]
+    closeness = next(g for g in groups if g["label"] == sub)
+    pair = {field["key"], night["key"]}
+    parent = next(g for g in groups if closeness["id"] in g["members"])
+    check("74: the field and night statements share a sub-theme under Juno's Caught PET",
+          pair <= set(closeness["members"]) and parent["label"] == "“Caught” going soft for the dog she said no to")
+
+    data = gets.load(root)
+    board = gets.boards_of(data)[0]
+    theme = next(g for g in gets.table(data, board, list(data["cases"])) if g["label"] == group)
+    people = {row["case"]: row for row in theme["rows"]}
+    juno = people["Juno"]
+    check("74: the GET uses Juno's sub-theme and chooses the second passage at 10:47 for her table row",
+          any(it["kind"] == "sub" and it["title"] == sub and pair <= set(it["lines"]) for it in juno["items"])
+          and juno["chosen"] and juno["quote"]["key"] == night["key"] and night["time"] == "10:47"
+          and juno["quote"]["text"] == rows[night["row"]]["pairs"][night["line"]]["kq"])
+    check("74: the same GET compares Mabel keeping Pepper with Rowan giving up Skye",
+          any(it["title"] == "Holding on to Pepper, and to her own say over her life" for it in people["Mabel"]["items"])
+          and any(it["title"] == "Giving her up, and not knowing “whether I failed her”" for it in people["Rowan"]["items"]))
+
+    if not typeset.available():
+        return skip("74: the demo evidence in the exported PDFs", "typst-py is not installed")
+
+    def export(**options):
+        body = dict(workbook=str(book), board=board["id"], op="pdf", detail="full", participants=False, **options)
+        answer = idiograph_routes.api_gets_boards(body)
+        pages = pdftext.pages_text((root / answer["name"]).read_bytes())
+        return " ".join(" ".join(pages).split())
+
+    table = export(what="table").partition(group)[2]
+    trail = export(what="trail", get=theme["id"])
+    check("74: the exported GET table shows Juno's sub-theme with the night quote, and the trail keeps the field",
+          all(s in table for s in ("Juno", sub, "I think because it cost me something.", "10:47"))
+          and all(s in trail for s in (sub, statement, "07:11", "twenty minutes of worry")))
+
+
 def test_demo_cases(scratch):
     print("\n74. The demo as a finished project: Juno, Rowan and Mabel built from their sources, annotated, their PETs "
           "marked complete, the GETs across them marked complete, the Demo rows, Reset demo for all three, the guard, "
@@ -352,6 +407,7 @@ def test_demo_cases(scratch):
               and (work / "idiograph-gets.json").read_bytes() == (shipped / "pristine" / make_demo.GETS_FILE).read_bytes()
               and themes_mod.themes_path(mabel).read_bytes()
               == (shipped / "pristine" / "Working" / "Mabel - EN & ES.themes.json").read_bytes())
+        check_demo_trail(work, server_mod.DEMO_WORKBOOK)
     finally:
         (server_mod.DEMO_DIR, server_mod.DEMO_CASE, server_mod.DEMO_WORKBOOK, server_mod.SHIPPED_DEMO,
          server_mod.DEMO_PROJECT, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY) = kept

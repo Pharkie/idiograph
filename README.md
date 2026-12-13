@@ -1,40 +1,43 @@
 # Idiograph
 
-[![A few seconds of Idiograph's film](docs/images/film-preview.webp)](https://idiograph.app)
+Idiograph is free, open-source software for Interpretative Phenomenological Analysis (IPA) and
+reflexive thematic analysis (RTA). Analyse interviews offline on Mac, Windows or Linux.
 
-Idiograph is software for Interpretative Phenomenological Analysis (IPA) and reflexive thematic
-analysis (RTA). It is for researchers who analyse their own interviews. It runs on your own Mac, Windows or Linux computer.
+> ⚠️ **Early preview.** Your data could be damaged or lost. Keep backups and try the demos first.
+> Send feedback by email or with the bug button.
 
-- Free
-- Open source
-- No cloud
-- Flexible
+**[Download Idiograph](https://idiograph.app/download)** · [Installation instructions](#which-file-do-i-need) · [Watch the IPA film (66 seconds)](https://idiograph.app/#film-box)
 
-When you make a project, you choose its method:
+**Try it first.** On Home, open *Living with a dog* (IPA). Read a passage beside its experiential
+statement, then find that statement on the PETs board. Open the RTA demo to compare the same interview.
 
-- **IPA** has three screens. Experiential statements shows the transcript a passage at a time, with
-  your statements, quotes and notes. PETs and GETs group them into themes.
+[![Watch the IPA film showing the journey from transcript to theme](docs/images/film-preview.webp)](https://idiograph.app/#film-box)
+
+## Choose a method
+
+- **IPA** starts with experiential statements, quotes and notes beside the transcript. Group statements
+  into personal experiential themes (PETs), then compare across interviews in group experiential themes (GETs).
 - **Longitudinal IPA** adds PETs at each timepoint, LPETs, LGETs and Trajectories.
-- **Reflexive thematic analysis** follows Braun and Clarke. Its screens are Coding, the Code list and
-  Themes.
+- **Reflexive thematic analysis** follows Braun and Clarke. Its screens are Coding, the Code list and Themes.
 
-![Experiential statements](docs/images/statements.webp)
+<details>
+<summary>Follow the IPA demo in three screenshots</summary>
 
-![A PET on the canvas](docs/images/pets.webp)
+The fictional interviews and analysis were made with AI. These pictures illustrate the software.
 
-![GETs on the canvas](docs/images/gets.webp)
+![Experiential statements beside the transcript](docs/images/statements.webp)
 
-The pictures show the demo, which was made with AI. They show the app, not how to do IPA.
+![A personal experiential theme on the canvas](docs/images/pets.webp)
 
-> ⚠️ This is an early preview, a proof of concept to explore what software for IPA can be. It has not been fully tested or reviewed, so please don't rely on it for anything important: your data could be damaged or lost, so keep copies of your work. It is not yet a replacement for the software you use day to day. Tell me what you think with the bug button or by email. Please keep it to yourself for now: don't share it or post about it.
+![Group experiential themes across participants](docs/images/gets.webp)
+
+</details>
 
 ## Three principles
 
-1. **Human first, AI assisted.** The analyst makes every decision. The AI suggests statements, codes or titles, and you weigh each one: take it, change it or ignore it. It is always the assistant and never the author.
-
-2. **Your files, your machine.** Idiograph writes into the Excel workbook you already use, so your supervisor can read the table. It is built for GDPR. Participant data stays on your computer unless you send a passage to an AI model. There is no account and no subscription. The AI features run on your own key or a local model.
-
-3. **Flexible.** The defaults follow each method's key literature. If you work differently, you can change them in a project's settings.
+1. **Human first.** You decide which suggestions to keep, change or ignore.
+2. **Your files, your machine.** Work offline in Excel workbooks your supervisor can read. No account or subscription required.
+3. **Flexible.** Project settings let you adapt the method’s defaults.
 
 ## Which file do I need?
 
@@ -42,10 +45,10 @@ The pictures show the demo, which was made with AI. They show the app, not how t
 | --- | --- |
 | Mac with Apple Silicon (M1 or later) | [Idiograph.dmg](https://github.com/Pharkie/idiograph/releases/latest/download/Idiograph.dmg) |
 | Windows | [Idiograph-Setup.exe](https://github.com/Pharkie/idiograph/releases/latest/download/Idiograph-Setup.exe) |
-| Linux: Ubuntu or Debian | [Idiograph-amd64.deb](https://github.com/Pharkie/idiograph/releases/latest/download/Idiograph-amd64.deb) |
-| Linux: any other | [Idiograph-x86_64.AppImage](https://github.com/Pharkie/idiograph/releases/latest/download/Idiograph-x86_64.AppImage) |
+| Ubuntu, Debian or Mint (x86-64, manual updates) | [Idiograph-amd64.deb](https://github.com/Pharkie/idiograph/releases/latest/download/Idiograph-amd64.deb) |
+| Linux AppImage (x86-64, self-updating) | [Idiograph-x86_64.AppImage](https://github.com/Pharkie/idiograph/releases/latest/download/Idiograph-x86_64.AppImage) |
 
-Each link gets the newest version, which updates itself.
+Each link gets the latest release.
 
 ### Mac
 
@@ -58,7 +61,7 @@ More info, then Run anyway. You only do this once.
 
 ### Linux
 
-Make `Idiograph-x86_64.AppImage` executable and run it. Ubuntu 24.04 needs `libfuse2t64` for that.
+Make `Idiograph-x86_64.AppImage` executable and run it. It updates itself. Ubuntu 24.04 needs `libfuse2t64` for that.
 Ubuntu, Debian and Mint can install `Idiograph-amd64.deb` instead, which does not update itself.
 
 ### From source
@@ -83,19 +86,29 @@ file is in its `Source` folder, Idiograph offers to "make a workbook" from it.
 
 ## AI
 
-The AI features are off until you turn them on in Settings. They suggest statements, codes and
-titles, and they change nothing by themselves. They run on your own key, or free with Ollama or LM Studio on your computer. An AI agent can work on a project through the command line or Claude Desktop
-once the project's settings allow it. It sends what it reads to its provider.
-[docs/agents.md](docs/agents.md) is its guide.
+AI suggestions are off by default. Use your own provider key or run a model locally with Ollama or LM Studio.
+[Agent access](docs/agents.md) through the command line or Claude Desktop needs separate project permission.
 
 ## Privacy
 
-Idiograph's page loads nothing from the internet. Only two things leave your computer, and only when you
-press a control. With the AI switch on, an AI control sends its prompt to your chosen provider, and a
-local model sends none. The bug in each top bar sends a feedback
-note, which carries your words, the app's version, your system, the screen it came from and the time,
-and nothing from your projects. Once a day Idiograph asks GitHub for a newer version. GitHub sees your
-internet address and version number, not your work. When you press Download on a demo's player, it fetches the recordings from GitHub. Settings asks Anthropic which models a stored key can use. It sends nothing of yours.
+You can analyse interviews offline. Here’s what leaves your computer when you use connected features.
+
+| Feature | What goes where |
+| --- | --- |
+| AI suggestions | A local model processes prompts on your computer. A remote provider receives the prompt and relevant project material. |
+| Agent access | The agent can send everything it reads to its provider, including whole interviews. |
+| Working together | Teammates receive encrypted project updates and, if selected, recordings through a shared folder or relay. The relay sees connection and transfer details. |
+| Relay approval | The operator can read your name, institution, email and purpose. Leave participant details out. |
+| Update checks | When enabled, automatic checks give GitHub your internet address and app version. |
+| Demo downloads | GitHub receives your request for recordings. |
+| Check key or list models | The chosen provider receives your key. |
+| Email updates | If you subscribe, Idiograph stores your address and signup details. |
+
+When you press Send, Idiograph sends the author your feedback note and any reply address you give,
+along with the app's version, your system, the screen it came from and the time. No project files are
+attached. Leave participant details out of your note.
+
+See the [manual](docs/manual.md#what-leaves-your-computer) and [privacy notice](https://idiograph.app/privacy).
 
 ## Contributing
 

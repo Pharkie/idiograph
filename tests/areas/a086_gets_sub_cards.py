@@ -250,7 +250,10 @@ let asked = null;
 async function api(route, body) { asked = [route, body]; if (reply instanceof Error) throw reply; return reply; }
 thFlush = async () => {};
 thVmenu = () => {};
-thDone = (before, what) => { thStep(before, what); };
+let snapshots = 0;
+const capture = thSnap;
+thSnap = (...args) => { snapshots++; return capture(...args); };
+thDone = (before, what) => { snapshots = 0; thStep(before, what); };
 const out = {};
 const drag = gtCardFrom(ENTRY, 'sub', 'g3');
 out.drag = [drag.key, drag.kind, drag.text, drag.statements, gtKicker(drag), gtKicker(SERVED)];
@@ -263,6 +266,8 @@ TH.gets = { cases: [ENTRY] };
   reply = { op: 'subs', board: 'b3', added: ADDED };
   await gtAddSubs();
   const step = TH.undo[0] || {};
+  TH.v.cards['Wren/g1'].x = 77;
+  out.snapshot = [snapshots, step.after.cards['Wren/g1'].x !== 77];
   out.add = { asked, n: TH.undo.length, what: step.what, before: Object.keys((step.before || {}).cards || {}),
     after: Object.keys((step.after || {}).cards || {}), removed: (step.before || {}).removed, z: TH.z, said: said.slice() };
   reply = new Error('Every sub-theme has a card on this board already, so nothing was added.');
@@ -281,6 +286,8 @@ TH.gets = { cases: [ENTRY] };
             check("86: in node, a sub-theme's card is the one the Cases panel's drag makes, its kicker Sub-theme and the case",
                   out_node.get("drag") == ["Wren/g3", "sub", "Early light in the hall", 3, "Sub-theme \u00b7 Wren", "Sub-theme \u00b7 Wren"],
                   run.stderr.strip()[:300] or str(out_node.get("drag")))
+            check("86: one post-edit snapshot serves validation and undo and stays independent of later edits",
+                  out_node.get("snapshot") == [1, True], str(out_node.get("snapshot")))
             keys2 = [c["key"] for c in list(added.values())[:2]]
             got = out_node.get("add") or {}
             check("86: in node, Add every sub-theme asks the server and lands its cards as one step of undo",

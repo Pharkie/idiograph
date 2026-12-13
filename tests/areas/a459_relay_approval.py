@@ -85,12 +85,18 @@ def operator_post(url: str, route: str, body: dict | None = None, key: str | Non
 def test_relay_approval(scratch: Path):
     print("\n459. Starting a project on the relay needs the operator's approval where the relay asks: the request, "
           "its state, approve, decline, revoke, the record of who started each, and the app's request flow (relayprivate)")
+    node = shutil.which("node")
+    if node:
+        ui = subprocess.run([node, str(support.source("tests/areas/a459_invite.mjs"))],
+                            capture_output=True, text=True, encoding="utf-8", timeout=30)
+        check("459: Home waits for approval on the right project through close, disconnect and switch, "
+              "resumes once and rolls back only its own cancelled or declined start",
+              ui.returncode == 0 and "Home invitation approval passed" in ui.stdout, ui.stderr or ui.stdout)
     try:
         import cryptography  # noqa: F401
     except ImportError:
         return skip("459: the relay's approval", "no cryptography in this Python")
     from .a342_relay import miniflare_folder
-    node = shutil.which("node")
     folder = miniflare_folder()
     if not node or not folder:
         return skip("459: the relay's approval", "no node or no Miniflare on this machine")
@@ -258,7 +264,13 @@ def email_kept(url: str) -> None:
     now = listed()
     check("459: a decided request keeps its reply email at first", now[ids[0]]["email"] == "ada@example.org"
           and now[ids[1]]["email"] == "bo@example.org", now)
-    time.sleep(5)
+    decision = now[ids[0]]["decided"]
+    time.sleep(2)
+    operator_post(url, f"/operator/starters/{devs[0].device}/revoke")
+    withdrawn = listed()[ids[0]]
+    check("459: withdrawal keeps the original reply deadline", withdrawn["state"] == "revoked"
+          and withdrawn["decided"] == decision, withdrawn)
+    time.sleep(3)
     now = listed()
     check("459: after its time the reply email is blanked and the request stays, a waiting one keeping its email",
           now[ids[0]]["email"] == "" and now[ids[1]]["email"] == "" and now[ids[0]]["name"] == "Ada"
@@ -388,10 +400,6 @@ def app_side(scratch: Path, url: str, off_url: str) -> None:
         finally:
             rt.RELAY_URL = kept_url
             team.DEVICE_PATH = None
-        page = (Path(__file__).resolve().parents[2] / "apps/idiograph/static/team.js").read_text(encoding="utf-8")
-        check("459: the card's Close, Cancel and X are one way of closing, which keeps the wait going while it waits",
-              all(f"$('{i}').onclick = wtAskClose;" in page for i in ("wt-appr-cancel", "wt-appr-close", "wt-appr-done"))
-              and "if (!$('wt-appr-wait').hidden && WT.askPoll) { hide('wt-appr-card'); return; }" in page)
         from family import i18n
         shown = i18n.fill((Path(__file__).resolve().parents[2] / "apps/idiograph/static/idiograph.html").read_text(encoding="utf-8"))
         line = re.search(r'<p class="fineprint wt-first" id="wt-appr-use">(.*?)</p>', shown, re.S)

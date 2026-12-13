@@ -99,10 +99,12 @@ jobs:
           cache-dependency-path: |
             .github/workflows/windows-installer.yml
             packaging/build_mac.py
+            requirements.txt
+      - run: python tests/check_source.py
       # openpyxl and et_xmlfile at the build's own pins, with no lxml, so openpyxl writes with the
       # writer the installers ship (area 174), and typst-py, the typesetting engine of a run from source, at
       # the version whose Typst the installers' typesetter is pinned to (typst1, 9 November 2026)
-      - run: python -m pip install --disable-pip-version-check openpyxl==3.1.5 et_xmlfile==2.0.0 cryptography==50.0.2 typst==0.15.2
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt
       - run: python tests/test_idiograph.py
 
       # the installer, on the Python the app then carries
@@ -395,7 +397,8 @@ jobs:
           cache-dependency-path: |
             .github/workflows/windows-installer.yml
             packaging/build_mac.py
-      - run: python -m pip install --disable-pip-version-check openpyxl==3.1.5 et_xmlfile==2.0.0 cryptography==50.0.2 typst==0.15.2
+            requirements.txt
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt
       - run: python tests/test_idiograph.py
 
   # Linux, on every pull request: the suite, then the parts of ./verify that need no real data.
@@ -414,7 +417,9 @@ jobs:
           cache-dependency-path: |
             .github/workflows/windows-installer.yml
             packaging/build_mac.py
-      - run: python -m pip install --disable-pip-version-check openpyxl==3.1.5 et_xmlfile==2.0.0 cryptography==50.0.2 typst==0.15.2
+            requirements.txt
+      - run: python tests/check_source.py
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt
       - run: python tests/test_idiograph.py
       - name: Every .py compiles
         run: git ls-files -z '*.py' | xargs -0 python -m py_compile

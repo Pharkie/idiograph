@@ -1,12 +1,12 @@
 """Area 355: the Linux download's updates and its release (linux57, 9 November 2026, builds 5 and 7 of the Linux
 plan). `packaging/release.py` knows `linux-x86_64` beside `darwin-*` and `windows-x86_64`: the AppImage is the Linux
 download and the file Tauri's updater replaces in place, signed with the same key and bound to the version, and the
-.deb goes out beside it, unsigned and not in the manifest. A release whose Linux job failed has neither, and goes
-out for the Mac and Windows alone. Here, on any machine: a fake release with all three systems through a dry run
+.deb goes out beside it, unsigned and not in the manifest. A draft may lack either file. Public Idiograph releases
+require both. Here, on any machine: a fake release with all three systems through a dry run
 with a throwaway key (the manifest's entries, each signature checked against its own file, no signature for the
 .deb), the same without the Linux files, a changed AppImage refused, the names for Sift and Trace, the files
 collected from a draft with a `gh` of the check's own (a draft with no Linux files tolerated, any other failure
-not), the upload carrying the six files and latest.json, `release.py --which`, and the workflow read as text: the
+not), the upload carrying the five files and latest.json, `release.py --which`, and the workflow read as text: the
 steps of the release job in order, the Linux job's `ok` output, `linux-server` for a dispatch alone, and the
 README's Linux line under 1,000 words. What only GitHub's machines prove (the AppImage itself, the artifact
 hand-over) is not here. All made-up files. Nothing here uses a participant's words."""
@@ -94,9 +94,9 @@ def test_linux_release(scratch: Path):
     (builds / release.DEB).write_bytes(b"!<arch> a .deb of the check's own")
     out = base / "out"
 
-    def dry(source: Path, to: Path):
+    def dry(source: Path, to: Path, *options):
         done = subprocess.run([sys.executable, str(support.source("packaging/release.py")), "v0.9.1", "--from", str(source),
-                               "--test-key", str(key_dir), "--out", str(to), "--dry-run"],
+                               "--test-key", str(key_dir), "--out", str(to), "--dry-run", *options],
                               capture_output=True, text=True, encoding="utf-8", timeout=300)
         manifest = json.loads(read(to / "latest.json")) if (to / "latest.json").is_file() else {}
         return done, manifest
@@ -130,12 +130,17 @@ def test_linux_release(scratch: Path):
           release.check_manifest(manifest, public, tampered, "0.9.1") == ["linux-x86_64's signature does not check against Idiograph-x86_64.AppImage"]
           and any("is not on Pharkie/idiograph" in w for w in release.check_manifest(moved, public, files, "0.9.1")))
 
+    swapped = json.loads(json.dumps(manifest))
+    swapped["platforms"]["linux-x86_64"] = platforms["windows-x86_64"]
+    check("355: a resumed manifest cannot direct Linux users to the signed Windows installer",
+          "linux-x86_64 must name the AppImage" in release.check_manifest(swapped, public, files, "0.9.1"))
+
     plain = base / "plain"
     plain.mkdir()
     for name in release.FILES:
         shutil.copyfile(builds / name, plain / name)
-    done_plain, manifest_plain = dry(plain, base / "out-plain")
-    check("355: a release whose Linux job failed, with no AppImage and no .deb, still goes out for the Mac and Windows alone, "
+    done_plain, manifest_plain = dry(plain, base / "out-plain", "--draft")
+    check("355: a draft whose Linux job failed, with no AppImage and no .deb, can still be staged, "
           "saying so, with no linux-x86_64",
           done_plain.returncode == 0 and sorted(manifest_plain.get("platforms", {})) == ["darwin-aarch64", "windows-x86_64"]
           and "no Linux AppImage" in done_plain.stdout and "AppImage" not in done_plain.stdout.split("Would publish", 1)[-1],
@@ -144,14 +149,27 @@ def test_linux_release(scratch: Path):
     lone.mkdir()
     shutil.copytree(plain, lone, dirs_exist_ok=True)
     shutil.copyfile(builds / release.DEB, lone / release.DEB)
-    done_lone, manifest_lone = dry(lone, base / "out-lone")
+    done_lone, manifest_lone = dry(lone, base / "out-lone", "--draft")
     check("355: a .deb alone, with no AppImage, is not shipped, since nothing updates from it and the AppImage is the Linux download",
           done_lone.returncode == 0 and "linux-x86_64" not in manifest_lone.get("platforms", {})
           and "Idiograph-amd64.deb" not in done_lone.stdout.split("Would publish", 1)[-1], done_lone.stdout[-400:])
 
+    image = base / "image-only"
+    shutil.copytree(plain, image)
+    shutil.copyfile(builds / release.LINUX, image / release.LINUX)
+    for partial, absent in [(plain, release.LINUX_FILES), (lone, [release.LINUX]), (image, [release.DEB])]:
+        # Reuse the earlier full output so stale files cannot rescue an incomplete input.
+        refused, _ = dry(partial, out)
+        check(f"355: public dry run refuses {partial.name} even with old builds in the output",
+              refused.returncode != 0 and all(n in refused.stderr for n in absent), refused.stderr[-400:])
+
+    stale_draft, _ = dry(image, out, "--draft")
+    check("355: a partial draft cannot retain an old .deb for a later --from",
+          stale_draft.returncode != 0 and "empty --out" in stale_draft.stderr, stale_draft.stderr[-400:])
+
     # ── B. the names for each app, and release.py --which
     sift, trace = release.names("sift"), release.names("trace")
-    check("355: Sift and Trace name their own Linux files, and the .deb is never among the files a release must hold",
+    check("355: Sift and Trace name their own Linux files, separate from the Mac and Windows files",
           sift["linux"] == "Sift-x86_64.AppImage" and sift["deb"] == "Sift-amd64.deb"
           and trace["linux_files"] == ("Trace-x86_64.AppImage", "Trace-amd64.deb")
           and release.names()["linux"] == release.LINUX and release.names()["deb"] == release.DEB
@@ -168,11 +186,11 @@ def test_linux_release(scratch: Path):
     gh = base / "gh_stub.py"
     gh.write_text(GH_STUB, encoding="utf-8")
 
-    def collect_with(state, into):
+    def collect_with(state, into, draft=False):
         kept = release.GH
         try:
             release.GH = [sys.executable, str(gh), state]
-            got = release.collect("v0.9.1", into, None)
+            got = release.collect("v0.9.1", into, None, draft=draft)
             result = sorted(got)
         except (SystemExit, subprocess.CalledProcessError) as exc:
             result = f"stopped: {type(exc).__name__}"
@@ -180,12 +198,13 @@ def test_linux_release(scratch: Path):
             release.GH = kept
         return result
     both = collect_with("both", base / "got-both")
-    nolinux = collect_with("nolinux", base / "got-nolinux")
+    blocked = collect_with("nolinux", base / "got-both")
+    nolinux = collect_with("nolinux", base / "got-nolinux", draft=True)
     broken = collect_with("broken", base / "got-broken")
-    check("355: collecting a draft takes the Linux files when it has them, goes on without them when gh says no asset "
+    check("355: public collection requires fresh Linux files, staging a draft tolerates no asset "
           "matches, and stops on any other failure rather than taking a half release for a whole one",
           both == sorted((*release.FILES, *release.LINUX_FILES)) and nolinux == sorted(release.FILES)
-          and broken == "stopped: CalledProcessError", f"{both} | {nolinux} | {broken}")
+          and blocked == "stopped: Refused" and broken == "stopped: CalledProcessError", f"{both} | {nolinux} | {broken}")
     for log in base.glob("gh_stub.py.*.log"):
         log.unlink()
 
@@ -201,17 +220,23 @@ def test_linux_release(scratch: Path):
         log = Path(f"{gh}.up.log")
         asked = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
         log.unlink(missing_ok=True)
-        return done, next((a for a in asked if a[:2] == ["release", "create"]), [])
-    sent, create = upload(builds, base / "out-up")
-    shutil.rmtree(base / "out-up-plain", ignore_errors=True)
-    sent_plain, create_plain = upload(plain, base / "out-up-plain")
-    check("355: the upload carries the Linux AppImage and .deb with the three files and latest.json when the release has "
-          "them, and the three files and latest.json alone when it has not",
-          sent == 0 and [Path(a).name for a in create[-6:]] == ["Idiograph.dmg", "Idiograph.app.tar.gz", "Idiograph-Setup.exe",
-                                                               "Idiograph-x86_64.AppImage", "Idiograph-amd64.deb", "latest.json"]
-          and sent_plain == 0 and [Path(a).name for a in create_plain[-4:]] == ["Idiograph.dmg", "Idiograph.app.tar.gz",
-                                                                               "Idiograph-Setup.exe", "latest.json"],
-          f"{sent} {create[-6:]} | {sent_plain} {create_plain[-4:]}")
+        return done, asked
+    sent, asked = upload(builds, base / "out-up")
+    create = next((a for a in asked if a[:2] == ["release", "create"]), [])
+    check("355: the public upload carries both Linux downloads with the three files and latest.json",
+          sent == 0 and [Path(a).name for a in create[-6:]] == [*release.FILES, *release.LINUX_FILES, release.MANIFEST],
+          f"{sent} {create[-6:]}")
+    # Check the real publication path, including a signed draft resumed with --from.
+    for source in (plain, lone, image, base / "out-plain"):
+        result, asked = upload(source, base / "out-up")
+        check(f"355: {source.name} lacks Linux files so cannot become the public release",
+              str(result).startswith("refused: The release v0.9.1 lacks") and not asked, str(result))
+    stale = base / "out-plain"
+    for name in release.LINUX_FILES:
+        shutil.copyfile(builds / name, stale / name)
+    result, asked = upload(stale, base / "out-up")
+    check("355: adding Linux files to a previously signed Mac and Windows draft requires signing again",
+          "no linux-x86_64 update" in str(result) and not asked, str(result))
 
     # ── D. the workflow, read as text
     workflow = read(support.source(".github/workflows/windows-installer.yml"))
@@ -245,6 +270,10 @@ def test_linux_release(scratch: Path):
 
     # ── E. the README's line
     readme = read(support.source("README.md"))
+    download = read(support.source("site/holding/download.html"))
+    latest = f"https://github.com/{release.names()['repo']}/releases/latest/download/"
+    check("355: the site and README offer the two Linux filenames required on the public release",
+          all(latest + name in download and latest + name in readme for name in release.LINUX_FILES))
     linux = readme.split("### Linux", 1)[1].split("###", 1)[0] if "### Linux" in readme else ""
     check("355: the README tells a Linux user what to download, the AppImage first and the .deb for Ubuntu, Debian and Mint, "
           "and the FUSE line for Ubuntu 24.04, and stays under 1,000 words",
