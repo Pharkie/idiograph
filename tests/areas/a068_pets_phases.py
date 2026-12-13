@@ -50,13 +50,11 @@ def test_pets_phases(scratch):
         return {str(p): (p.read_bytes(), p.stat().st_mtime_ns) for p in sorted(root.rglob("*")) if p.is_file()}
 
     try:
-        check("177: Mark PETs complete with no themes file and no Current board is refused, and nothing is written",
-              refused(lambda: op("complete")) == themes_mod.NO_CURRENT and not tfile(juno).exists())
-        op("new")
-        before = tfile(juno).read_bytes()
-        check("177: and so is it on a file whose boards have none marked current, the file as it was",
-              refused(lambda: op("complete")) == themes_mod.NO_CURRENT and tfile(juno).read_bytes() == before)
-        op("choose", id="v1")
+        check("177: the first board can be marked complete directly",
+              op("complete")["complete"]["board"] == "v1")
+        op("reopen")
+        made = op("new")
+        check("177: creating a board leaves the first one primary", made["chosen"] == "v1")
         boards = held()["boards"]
         marked = op("complete")
         file = held()
@@ -82,10 +80,10 @@ def test_pets_phases(scratch):
         op("rename", id="v1", name="Mornings board")
         check("177: the mark names the board by the name it has now while the file holds it, the record as it was",
               themes_mod.complete_of(held())["name"] == "Mornings board" and held()["complete"] == rec)
-        unmarked = op("choose", id=None)
-        check("177: unmarking the Current board leaves the record as it stands",
-              unmarked["chosen"] is None and held()["complete"] == rec and unmarked["complete"]["board"] == "v1")
-        check("177: with no Current board left, the mark stays and Reopen is still there to take it off",
+        moved = op("choose", id="v2")
+        check("177: changing primary leaves completion tied to the original board",
+              moved["chosen"] == "v2" and held()["complete"] == rec and moved["complete"]["board"] == "v1")
+        check("177: completing twice does not silently move the mark",
               refused(lambda: op("complete")) == "" and held()["complete"] == rec)
         op("delete", id="v1")
         gone = held()
@@ -136,7 +134,7 @@ def test_pets_phases(scratch):
               by_case["Juno"]["current"] and not by_case["P8 - Wren"]["current"]
               and by_case["P8 - Wren"]["board"] == "v1" and by_case["P8 - Wren"]["chosen"]
               and by_case["P8 - Wren"]["board_name"] == "Board 1"
-              and by_case["Juno"]["board"] == held()["current"] and not by_case["Juno"]["chosen"])
+              and by_case["Juno"]["board"] == held()["current"] and by_case["Juno"]["chosen"])
         table = idiograph_routes.PRINT_PATH + "?" + urlencode({"workbook": server_mod.rel_path(wren), "board": "v1", "auto": "0"})
         check("178: Open as table is that board's print view with the dialog shut",
               by_case["P8 - Wren"]["table"] == table and "auto=0" in table
@@ -189,7 +187,7 @@ def test_pets_phases(scratch):
     check("177: the entries go through the board op, never the autosave, and the mark fires the third level of confetti once",
           "thBoardOp(mark ? 'complete' : 'reopen')" in marker and "if (mark && TH.done && !was) { confetti(3);" in marker
           and "if (!TH.doneable) { thVsaid(RESTART_LINE); return; }" in marker and "/api/themes-save" not in marker
-          and "else if (what === 'pets-done') thPetsDone(true);" in js and "else if (what === 'pets-reopen') thPetsDone(false);" in js
+          and "if (what === 'pets-done') thPetsDone(true);" in js and "else if (what === 'pets-reopen') thPetsDone(false);" in js
           and "function confetti(" not in js)
     check("177: the screen takes the mark from every answer, and a server from before it sends none",
           "TH.done = data.complete || null;" in fn(js, "thLoad")
@@ -227,6 +225,7 @@ def test_pets_phases(scratch):
                             "function caseMarks(" + fn(app, "caseMarks") + "\n}",
                             tpick("const TH_TICK_ICON = "), tpick("const TH_CHOSEN_ICON = "), tpick("const TH_SPARK_ICON = "),
                             "function thWithAi(" + fn(js, "thWithAi") + "\n}",
+                            "function thPhaseDraw(" + fn(js, "thPhaseDraw") + "\n}",
                             "function thVmenuDraw(" + fn(js, "thVmenuDraw") + "\n}",
                             "function thCasemenuDraw(" + fn(js, "thCasemenuDraw") + "\n}"])
         script = scratch / "phases-check.js"
@@ -243,9 +242,9 @@ def test_pets_phases(scratch):
             "const es = '2026-10-03T14:05:00';\n"
             "const out = { none: caseMarks({}), es: caseMarks({ complete: es }), pets: caseMarks({ pets_complete: rec }),\n"
             "  both: caseMarks({ complete: es, pets_complete: rec }), old: caseMarks({ complete: null, pets_complete: { board: 'v1' } }) };\n"
-            "thVmenuDraw(); out.open = $('th-vmenu').innerHTML;\n"
-            "TH.chosen = null; thVmenuDraw(); out.none_chosen = $('th-vmenu').innerHTML;\n"
-            "TH.done = rec; thVmenuDraw(); out.done = $('th-vmenu').innerHTML;\n"
+            "thVmenuDraw(); thPhaseDraw(); out.open = $('th-vmenu').innerHTML + '<div class=\"row-menu-rule\"></div>' + $('th-phase').innerHTML;\n"
+            "TH.chosen = null; thVmenuDraw(); thPhaseDraw(); out.none_chosen = $('th-vmenu').innerHTML + '<div class=\"row-menu-rule\"></div>' + $('th-phase').innerHTML;\n"
+            "TH.done = rec; thVmenuDraw(); thPhaseDraw(); out.done = $('th-vmenu').innerHTML + '<div class=\"row-menu-rule\"></div>' + $('th-phase').innerHTML;\n"
             "thCasemenuDraw([{ path: 'a', case: 'Juno', board_name: 'Board 2', chosen: false, current: true, table: '/t?a' },\n"
             "  { path: 'b', case: 'P8 - Wren', board_name: 'Board 1', chosen: true, current: false, table: '/t?b' }]);\n"
             "out.cases = $('th-casemenu').innerHTML; out.kept = TH.cases.length; out.left = $('th-casemenu').style.left;\n"
@@ -264,10 +263,10 @@ def test_pets_phases(scratch):
                                   'PETs marked complete, 4 Oct 2026, on Board 1.">Participant complete</span>')
                   and out["none"] == "" and out["old"] == "", str([out["both"], out["none"], out["old"]]))
             foot_of = lambda h: h.split('<div class="row-menu-rule"></div>')[-1]
-            check("177: in node, with a Current board the menu ends on Mark PETs complete, and with none it is disabled",
-                  'data-vop="pets-done" title="Mark the PETs on Board 1 complete. It is the Current board.">Mark PETs complete</button>'
+            check("177: in node, with a Primary board the status bar offers Mark PETs complete, and with none it is disabled",
+                  'data-vop="pets-done" title="Mark the PETs on Board 1 complete. It is the primary board.">Mark PETs complete</button>'
                   in foot_of(out["open"])
-                  and 'data-vop="pets-done" disabled title="Mark a board as current first">Mark PETs complete</button>' in foot_of(out["none_chosen"])
+                  and 'data-vop="pets-done" disabled title="Choose a primary board first">Mark PETs complete</button>' in foot_of(out["none_chosen"])
                   and "th-vdone" not in out["open"], foot_of(out["open"])[:300])
             row_v1 = out["done"].split('data-switch="v1"', 1)[1].split("</button>", 1)[0] if 'data-switch="v1"' in out["done"] else ""
             check("177: in node, marked, the board it was marked on shows the tick, PETs complete and the date, and the entry reads Reopen PETs",
@@ -279,5 +278,5 @@ def test_pets_phases(scratch):
             check("178: in node, the switcher ticks this case, offers the other as a button, and Open as table on both",
                   rows_html.count(">Open as table</button>") == 2 and rows_html.count('data-case="') == 1
                   and 'data-case="1"' in rows_html and '<div class="th-vitem on">' in rows_html
-                  and rows_html.count('th-vchosen-word">Current</span>') == 1 and out["kept"] == 2
+                  and rows_html.count('th-vchosen-word">Primary</span>') == 1 and out["kept"] == 2
                   and out["left"] == "94px" and spark not in rows_html, rows_html[:300])

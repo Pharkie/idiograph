@@ -1,4 +1,5 @@
 {
+  "server.primary_board_required": "Choose a primary board. Nothing changed.",
   "server.selection_inside_passage_select_phrase": "That selection is not inside this passage. Select the phrase again.",
   "server.sheet_called": "No sheet called {sheet} in {name}.",
   "server.clear_formatting_words_differ": "Clearing the formatting would have changed the words of {file}, so nothing was changed.",
@@ -69,7 +70,7 @@
   "server.revision_hash_differs": "That revision is not the one asked for, so nothing was changed.",
   "server.board_changed_conversation_canvas_saved": "This board changed in a conversation, so the canvas was not saved over it. The canvas is kept in History. Show the change to carry on.",
   "server.board_longer_themes_file_nothing": "That board is no longer in the themes file, so nothing was written.",
-  "server.board_marked_current_pets_were": "No board is marked current, so the PETs were not marked complete.",
+  "server.board_marked_current_pets_were": "Choose a primary board before marking PETs complete.",
   "server.gets_file_nothing_written": "{name} is not a GETs file, so nothing was written.",
   "server.nothing_changed_s_pets_since": "Nothing has changed in {who_case}'s PETs since they came in, so nothing was taken.",
   "server.take_would_change_board": "Taking {who_case}'s changes would change the board {board}'s own {what}, so nothing was taken.",

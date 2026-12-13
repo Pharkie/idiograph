@@ -40,18 +40,21 @@ try {
   const rows = () => p.evaluate(() => {
     const m = document.getElementById('th-vmenu');
     const name = (e) => (e.querySelector('.th-vlabel') || {}).textContent;
+    const current = m.querySelector('.th-vitem.on');
+    const archive = current?.querySelector('[data-vop="archive"]');
+    const unarchive = current?.querySelector('[data-vop="unarchive"]');
     return {
-      head: (m.querySelector('.th-vhead') || {}).textContent,
+      head: m.querySelector('.th-vhead')?.firstChild?.textContent.trim(),
       fold: m.querySelector('.th-vshelf') ? m.querySelector('.th-vshelf').textContent.replace(/^[^A-Za-z]+/, '') : null,
       expanded: m.querySelector('.th-vshelf') ? m.querySelector('.th-vshelf').getAttribute('aria-expanded') === 'true' : null,
-      // the rows before the Archived fold are the active boards, those after it the archived
-      active: [...m.querySelectorAll('.th-vitem')].filter((e) => !e.querySelector('.th-varchmark')).map(name),
-      archived: [...m.querySelectorAll('.th-vitem')].filter((e) => e.querySelector('.th-varchmark')).map(name),
-      marks: m.querySelectorAll('.th-varchmark').length,
-      archiveOff: m.querySelector('[data-vop="archive"]') ? m.querySelector('[data-vop="archive"]').disabled : null,
-      hasUnarchive: !!m.querySelector('[data-vop="unarchive"]'),
-      hasArchive: !!m.querySelector('[data-vop="archive"]'),
-      tickedMark: !!m.querySelector('.th-vitem.on .th-varchmark'),
+      // Each archived row has its own Unarchive control. The active rows each have Archive.
+      active: [...m.querySelectorAll('.th-vitem')].filter((e) => !e.querySelector('[data-vop="unarchive"]')).map(name),
+      archived: [...m.querySelectorAll('.th-vitem')].filter((e) => e.querySelector('[data-vop="unarchive"]')).map(name),
+      marks: m.querySelectorAll('[data-vop="unarchive"]').length,
+      archiveOff: archive ? archive.disabled : null,
+      hasUnarchive: !!unarchive,
+      hasArchive: !!archive,
+      tickedMark: !!current?.querySelector('.th-vcheck svg'),
     };
   });
   const toast = () => p.evaluate(() => (document.getElementById('toast-live') || document.getElementById('toast') || {}).textContent || '');
@@ -62,13 +65,13 @@ try {
   out.onMany = r0.archiveOff === false;
   // Archive on the board on the canvas
   out.firstName = await p.evaluate(() => TH.meta.name);
-  await p.evaluate(() => document.querySelector('#th-vmenu [data-vop="archive"]').click());
+  await p.evaluate(() => document.querySelector('#th-vmenu .th-vitem.on [data-vop="archive"]').click());
   await p.wait(1800);
   out.movedTo = await p.evaluate(() => TH.meta.name);
   out.toast = await toast();
   // and again, leaving one active board
   await open();
-  await p.evaluate(() => document.querySelector('#th-vmenu [data-vop="archive"]').click());
+  await p.evaluate(() => document.querySelector('#th-vmenu .th-vitem.on [data-vop="archive"]').click());
   await p.wait(1800);
   await open();
   const r1 = await rows();
@@ -90,7 +93,7 @@ try {
     await clipShot(shotPath.replace(/\.png$/, '-after.png'));
   }
   // choose an archived board: it opens as normal
-  await p.evaluate(() => [...document.querySelectorAll('#th-vmenu [data-switch]')].find((e) => e.querySelector('.th-varchmark')).click());
+  await p.evaluate(() => document.querySelector('#th-vmenu [data-vop="unarchive"]').closest('.th-vitem').querySelector('[data-switch]').click());
   await p.wait(1800);
   out.opened = await p.evaluate(() => TH.meta.name);
   await open();
@@ -99,7 +102,7 @@ try {
   out.hasArchive = r3.hasArchive;
   out.tickedMark = r3.tickedMark;
   // Unarchive
-  await p.evaluate(() => document.querySelector('#th-vmenu [data-vop="unarchive"]').click());
+  await p.evaluate(() => document.querySelector('#th-vmenu .th-vitem.on [data-vop="unarchive"]').click());
   await p.wait(1500);
   const r4 = await rows();
   out.afterUn = { fold: r4.fold, active: r4.active, hasArchive: r4.hasArchive };

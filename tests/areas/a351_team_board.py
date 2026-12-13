@@ -177,6 +177,12 @@ def test_team_board(scratch: Path):
               and all(b.get(themes.OWN) for b in wren_boards)
               and not themes.themes_path(wren).exists(), json.dumps([saved1, saved2])[:400])
 
+        local = support.board_file(team_board.own_file(wren))
+        second = dict(first, id="other")
+        combined = themes.with_own(None, dict(local, boards=wren_boards + [second], current="other"))
+        check("351: the first private board stays primary when a second is open before the owner has boards",
+              local.get("chosen") == took and themes.chosen_of(combined) == took, str(took))
+
         # Curt's own boards of Hollis, made in his copy with the one writer on (ownboards, 9 November 2026): Hollis is
         # Adam's, so they are kept apart in Curt's team folder, and Adam's PETs file in Curt's copy is never written
         import workbook as wb_guard

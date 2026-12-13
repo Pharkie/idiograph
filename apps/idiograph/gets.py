@@ -1326,6 +1326,8 @@ def assemble(root: Path, books: list[dict], when: str, light: bool = False) -> t
     if not boards_of(data):
         data["boards"] = [blank_board(data, FIRST_BOARD, FIRST_NAME, when)]
         data["current"] = FIRST_BOARD
+    # Preserve the legacy source before a save, switch or import changes the canvas.
+    data["chosen"] = themes.chosen_of(data)
     return data, cases, disk, taken
 
 
@@ -1759,7 +1761,7 @@ def said_list(names: list[str]) -> str:
 def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool = False) -> dict:
     """One change to the boards, as the PETs screen's ops make one, and the screen's state after:
     `new`, every card back in the pile, `duplicate`, `rename`, `note`, `switch`, `delete`, never the
-    last, `choose`, the Current board or none, `complete`, GETs marked complete, refused while any
+    last, `choose`, a primary board, `complete`, GETs marked complete, refused while any
     case of the study is not in from its marked board unchanged, and `reopen`. Every op is an act,
     so every case not yet in comes in first. With `dry_run` (26 October, for the agents' gets ops)
     every check is made and nothing is written: the answer is the op, the board on the canvas after
@@ -1774,10 +1776,11 @@ def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool
     current = str(data.get("current")) if str(data.get("current")) in ids else ids[0]
     vid = str(body.get("id") or current)
     target = next((b for b in boards if str(b.get("id")) == vid), None)
-    clearing = op == "choose" and body.get("id") in (None, "")
+    if op == "choose" and not body.get("id"):
+        raise WorkbookError(i18n.t("server.primary_board_required"))
     # an agent's new board or copy leaves the board on the canvas where it was, unless it asks (see `themes.version_op`)
     kept = current if body.get("keep_canvas") is True and current in ids else ""
-    if target is None and op not in ("new", "complete", "reopen") and not clearing:
+    if target is None and op not in ("new", "complete", "reopen"):
         raise WorkbookError(i18n.t("server.board_gone_gets_changed"))
     if op == "complete":
         if themes.complete_of(data) is None:
@@ -1807,21 +1810,13 @@ def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool
         boards.insert(boards.index(target) + 1, copy)
         current = kept or copy["id"]
     elif op == "rename":
-        name = " ".join(str(body.get("name") or "").split())
-        if not name:
-            raise WorkbookError(i18n.t("server.board_needs_name_nothing_changed"))
-        if any(str(b.get("name") or "").strip().lower() == name.lower() and b is not target for b in boards):
-            raise WorkbookError(i18n.t("server.another_board_called_already_nothing", name=name))
-        target.update(name=name, updated=when)
+        themes.rename_board(boards, target, body, when)
     elif op == "note":
         target.update(note=str(body.get("note") or "").strip(), updated=when)
     elif op == "switch":
         current = vid
     elif op == "choose":
-        if clearing:
-            data.pop("chosen", None)
-        else:
-            data["chosen"] = vid
+        data["chosen"] = vid
     elif op == "delete":
         if len(boards) == 1:
             raise WorkbookError(i18n.t("server.last_board_cannot_deleted_nothing"))
@@ -1832,9 +1827,7 @@ def version_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool
         if current == vid:
             current = str(themes.board_after_delete(boards, at).get("id"))
         if str(data.get("chosen")) == vid:
-            data.pop("chosen", None)
-            if len(boards) == 1:
-                data["chosen"] = str(boards[0].get("id"))
+            data["chosen"] = themes.primary_after_delete(boards, current, themes.board_after_delete(boards, at))
     elif op == "archive":
         # as on the PETs screen: nothing the board holds changes, and the canvas goes to the most recently used
         # active board when the board archived is on it (see `themes.version_op`)
@@ -4912,7 +4905,7 @@ def propose(root: Path, books: list[dict], version: dict, note: str, keep_canvas
     the next `Board N` name, with its note, no participant notes or sticky notes, and made current.
     Every other board stays as it was."""
     when = themes.now_iso()
-    data, cases, _disk, _taken = assemble(root, books, when)
+    data, cases, disk, _taken = assemble(root, books, when)
     boards = boards_of(data)
     bid = _next_board(boards)
     board = dict(version, id=bid, name=themes.board_name(boards), note=str(note or "").strip(), created=when,
@@ -4924,6 +4917,10 @@ def propose(root: Path, books: list[dict], version: dict, note: str, keep_canvas
     kept.pop("notes", None)
     boards.append(kept)
     data["boards"] = boards
+    # On first import assemble supplied only a placeholder. Use the actual grouping as the
+    # source for the next phase even if the agent leaves the blank canvas open.
+    if not boards_of(disk):
+        data["chosen"] = bid
     # an agent's import leaves the board on the canvas where it was, unless it asked (see `themes.version_op`)
     if not (keep_canvas and str(data.get("current")) in [str(b.get("id")) for b in boards[:-1]]):
         data["current"] = bid

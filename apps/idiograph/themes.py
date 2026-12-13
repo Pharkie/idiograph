@@ -35,12 +35,10 @@ line (see `board_history`):
     {"id": "r1", "at": "...", "name": "", "auto": true, "kind": "before_restoring", "slots": {"when": "12:04"},
      "state": {"cards": {...}, "groups": [...], "discarded": [...], "picks": {...}, "quoted": {...}}}
 
-`current` is the board on the canvas. `chosen` is the Current board, the one he is going with,
-the one to send a supervisor, set and cleared only through the `choose` op, and through `delete`,
-which gives it to the last board left when the Current board goes, never by a save, and a file
-with none marked carries none. `complete` is the PETs phase marked complete, set by the
-`complete` op on the Current board, naming that board and its name, and taken off by `reopen`. It
-stays as it stands when that board is unmarked or deleted, and a file with no mark carries none.
+`current` is the board on the canvas. `chosen` identifies the primary board independently.
+For old files without a valid choice, use the same active board as the existing export fallback.
+Opening is read-only. Preserve that choice before changing the canvas. The separate `complete`
+record still names the board the phase was completed on, even after another board becomes primary.
 
 `case` is the case by its pseudonym: a folder named `P<n> - Pseudonym-Secondname` is written as
 `P<n> - Pseudonym`, so the cross-case step can name it and the second name never reaches the file.
@@ -497,7 +495,7 @@ def load(workbook: Path, move: bool = True) -> dict | None:
 
 def with_own(data: dict | None, mine: dict | None) -> dict | None:
     """The owner's file with this member's own boards after the owner's, each marked `OWN`, and the board on his
-    canvas his file's `current` when it names one of either. The owner's Current board and PETs mark stay his."""
+    canvas his file's `current` when it names one of either. The owner's Primary board and PETs mark stay his."""
     if data is None and mine is None:
         return None
     theirs = boards_of(data)
@@ -505,6 +503,9 @@ def with_own(data: dict | None, mine: dict | None) -> dict | None:
     own = [dict(b, **{OWN: True}) for b in boards_of(mine) if str(b.get("id")) not in ids]
     out = dict(data) if data is not None else {k: v for k, v in mine.items()
                                                if k not in ("boards", "chosen", "complete", "current")}
+    # Resolve the owner's implicit primary before overlaying the member's canvas.
+    if theirs or own:
+        out["chosen"] = chosen_of(data if theirs else mine)
     out["boards"] = theirs + own
     current = str((mine or {}).get("current") or "")
     if current and current in ids | {str(b.get("id")) for b in own}:
@@ -663,7 +664,7 @@ def unmarked(board: dict) -> dict:
 def write_own(workbook: Path, data: dict, mine: Path) -> Path:
     """A participant someone else works on, written on this member's install: his own boards, and the board on his
     canvas, into his own file, and the owner's file left as it is. A change to any of the owner's boards, a board of
-    his taken off, or his Current board or PETs mark changed, is the one writer's refusal. An own board whose id is
+    his taken off, or his Primary board or PETs mark changed, is the one writer's refusal. An own board whose id is
     not yet one of `OWN_ID`'s takes the next, the canvas following it."""
     held = read_file(themes_path(workbook))
     theirs = {str(b.get("id")): unmarked(b) for b in boards_of(held)}
@@ -677,7 +678,7 @@ def write_own(workbook: Path, data: dict, mine: Path) -> Path:
         return (d or {}).get("complete") if complete_of(d) else None
 
     if set(kept) != set(theirs) or any(not same(kept[k], theirs[k]) for k in theirs) \
-            or chosen_of(dict(data, boards=boards)) != chosen_of(held) or not same(complete(data), complete(held)):
+            or (theirs and chosen_of(data) != chosen_of(held)) or not same(complete(data), complete(held)):
         import workbook as wb_mod
         if wb_mod.WRITE_GUARD is not None:
             wb_mod.WRITE_GUARD(Path(workbook))
@@ -687,16 +688,21 @@ def write_own(workbook: Path, data: dict, mine: Path) -> Path:
     current = str(data.get("current") or "")
     taken = [str(b.get("id"))[len(OWN_ID):] for b in own_in if str(b.get("id")).startswith(OWN_ID)]
     n = max([int(x) for x in taken if x.isdigit()] + [0])
+    primary = chosen_of(data)
     for b in own_in:
         if not str(b.get("id")).startswith(OWN_ID):
             n += 1
             was, b["id"] = str(b.get("id")), f"{OWN_ID}{n}"
             current = b["id"] if current == was else current
+            if primary == was:
+                primary = data["chosen"] = b["id"]
     own = [unmarked(b) for b in own_in]
     before = read_file(mine) or {}
     out = {"schema": SCHEMA, "case": data.get("case") or before.get("case") or "", "workbook": Path(workbook).name,
            "created": str(before.get("created") or data.get("updated") or now_iso()),
            "updated": str(data.get("updated") or now_iso()), "current": current, "boards": own}
+    if own and not theirs:
+        out["chosen"] = primary
     return write_path(mine, out)
 
 
@@ -2444,13 +2450,19 @@ def next_active(boards: list[dict], data: dict | None, leaving: str, current_at:
     return sorted(live, key=lambda b: (abs(ids.index(str(b.get("id"))) - at), ids.index(str(b.get("id"))) > at))[0]
 
 
+def primary_after_delete(boards: list[dict], current: str, away: dict | None) -> str:
+    """Keep an active canvas as primary. With an archived canvas use the next active board."""
+    shown = next((b for b in boards if str(b.get("id")) == current and not archived_of(b)), None)
+    return str((shown or away or boards[0])["id"])
+
+
 def usable_version(data: dict | None) -> dict | None:
-    """The board an export or a GETs source takes when none is named: the board the file names as current, unless it
-    is archived, and then the most recently used active board (an archived board is taken only when it is named or
-    marked the Current board)."""
-    chosen = chosen_of(data)
-    if chosen:
-        return find_version(data, chosen)
+    """An explicit primary board can be archived. Older files prefer the last active board."""
+    chosen = (data or {}).get("chosen")
+    if chosen not in (None, ""):
+        board = find_version(data, chosen)
+        if board is not None:
+            return board
     board = current_version(data)
     if board is None or not archived_of(board):
         return board
@@ -2866,7 +2878,7 @@ def state(workbook: Path, case: str, read: dict | None = None, board: str | None
     merged = merge(read["cards"], version, read["quotes"])
     versions = [summary(v) for v in boards_of(data)]
     return {"schema": SCHEMA, "case": case, "workbook": workbook.name, "sheets": read["sheets"],
-            "current": version.get("id") or FIRST_VERSION, "chosen": chosen_of(data),
+            "current": version.get("id") or FIRST_VERSION, "chosen": chosen_of(data) or FIRST_VERSION,
             "complete": complete_of(data), "versions": versions or [summary(version)],
             "version": summary(normalise(version), version), "saved": saved, "quotes": read["quotes"],
             "history": history_list(version), "history_away": history_away(version),
@@ -2874,11 +2886,9 @@ def state(workbook: Path, case: str, read: dict | None = None, board: str | None
 
 
 def chosen_of(data: dict | None) -> str | None:
-    """The Current board's id, the one he is going with, or None when the file marks none or names
-    a board it no longer holds. Never the board on the canvas, which is `current`."""
-    chosen = (data or {}).get("chosen")
-    ids = {str(b.get("id")) for b in boards_of(data)}
-    return str(chosen) if chosen not in (None, "") and str(chosen) in ids else None
+    """The primary board, including the implicit choice in older files. Never write on read."""
+    board = usable_version(data)
+    return str(board["id"]) if board and board.get("id") else None
 
 
 def complete_of(data: dict | None) -> dict | None:
@@ -2905,24 +2915,22 @@ def pets_complete_of(workbook: Path) -> dict | None:
 
 
 def chosen_name(workbook: Path) -> str | None:
-    """The Current board's name for the case list's row, or None when the themes file marks none.
-
-    Read-only and cheap: `chosen` is written before `boards`, so a file whose head carries no
-    `chosen` is never parsed, and one that does is read for `chosen` and the boards' names alone. A
-    case with no themes file, or one that cannot be read, gives None, and nothing is ever written.
-    """
+    """Project lists read only the owner's file and never move its history."""
     try:
-        text = themes_path(workbook).read_text(encoding="utf-8")
+        data = json.loads(themes_path(workbook).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if '"chosen"' not in text.split('"boards"', 1)[0]:
-        return None
     try:
-        data = json.loads(text)
-    except ValueError:
+        data = migrate(data)
+        if not isinstance(data, dict) or not isinstance(data.get("boards"), list):
+            return None
+        return primary_name(data)
+    except (WorkbookError, ValueError, TypeError, AttributeError):
         return None
-    if not isinstance(data, dict):
-        return None
+
+
+def primary_name(data: dict) -> str | None:
+    """The Primary board's display name, including the fallback for older files."""
     vid = chosen_of(data)
     name = " ".join(str((find_version(data, vid) or {}).get("name") or "").split()) if vid else ""
     return name or None
@@ -2931,8 +2939,6 @@ def chosen_name(workbook: Path) -> str | None:
 def _file(workbook: Path, case: str, data: dict, versions: list[dict], current: str, when: str) -> dict:
     out = {"schema": SCHEMA, "case": case, "workbook": Path(workbook).name,
            "created": str(data.get("created") or when), "updated": when, "current": current}
-    # the Current board sits beside `current`, and only while it names a board the file holds, so
-    # a board deleted takes its mark with it
     chosen = chosen_of(dict(data, boards=versions))
     if chosen:
         out["chosen"] = chosen
@@ -5909,6 +5915,18 @@ def board_name(versions: list[dict], wanted: str = "") -> str:
     return f"{BOARD} {n}"
 
 
+def rename_board(boards: list[dict], target: dict, body: dict, when: str) -> None:
+    """Validate the name before changing either field. A name-only edit leaves the stored note untouched."""
+    name = " ".join(str(body.get("name") or "").split())
+    if not name:
+        raise WorkbookError(i18n.t("server.board_needs_name_nothing_changed"))
+    if any(str(b.get("name") or "").strip().lower() == name.lower() and b is not target for b in boards):
+        raise WorkbookError(i18n.t("server.another_board_called_already_nothing", name=name))
+    target.update(name=name, updated=when)
+    if "note" in body:
+        target["note"] = str(body.get("note") or "").strip()
+
+
 def proposal_name(versions: list[dict]) -> str:
     """The name a board laid out whole takes, `Board N`, as every new board's is. A name from before,
     `AI board 3`, stays as it is."""
@@ -5926,18 +5944,15 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
     copies a board, the current one unless `id` names another, under a new name, its sticky notes
     with it, with its own empty note and no history, and makes the copy current. `rename` and `note` change one board's
     name or note. `switch` makes another board current and changes nothing else. `delete` takes one
-    out, and is refused on the last: the board beside it becomes current when it was, and a board
-    marked as the Current board takes the mark with it, unless one board is left, which takes the
-    mark. A file that has only ever had one board marks nothing by itself. `choose` marks the board `id` names as the
-    Current board, `chosen` at the top of the file, and `id` of None clears the mark. It never
+    out, except the last active board. Deleting the primary board passes the choice to the
+    open active board or its active replacement. `choose` requires a board id and never
     touches `current`, and a duplicate never carries the mark. Every op but `new` names a board the
     file holds, or is refused. A case with no file yet is given its first
     board before the op, the one an open offers.
 
     `complete` marks the PETs phase complete on the Current board, `complete` at the top of the
-    file with the time, the board's id and its name, and is refused while no board is marked
-    current. `reopen` takes the mark off. Neither names a board. Marking PETs already marked keeps
-    the first time, and reopening with no mark writes nothing. Unmarking or deleting the board the
+    file with the time, the board's id and its name. `reopen` takes the mark off. Neither names a board. Marking PETs already marked keeps
+    the first time, and reopening with no mark writes nothing. Changing the primary or deleting the board the
     mark names leaves the mark as it stands.
 
     `propose` is a board laid out whole: `version` laid out by the server, added at the end under the
@@ -5970,10 +5985,13 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
     # an agent's new board or copy leaves the board on the canvas where it was (`keep_canvas`, 12 December 2026),
     # unless it asks for it with --show; the page never sends it, so its New board and Duplicate open the new board
     kept = current if body.get("keep_canvas") is True and current in ids else ""
-    # `choose` with no board named clears the mark, and so needs no board
-    clearing = op == "choose" and body.get("id") in (None, "")
-    if target is None and op not in ("new", PROPOSE, "complete", "reopen") and not clearing:
+    if op == "choose" and not body.get("id"):
+        raise WorkbookError(i18n.t("server.primary_board_required"))
+    if target is None and op not in ("new", PROPOSE, "complete", "reopen"):
         raise WorkbookError(i18n.t("server.board_gone_themes_changed"))
+    # Freeze the old choice before changing the canvas or adding an agent's board.
+    if versions:
+        data["chosen"] = chosen_of(dict(data, boards=versions))
     when = now_iso()
 
     # the PETs phase, the case's and no one board's: marked on the Current board, or the mark taken
@@ -6030,22 +6048,13 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
         versions.insert(versions.index(target) + 1, copy)
         current = kept or copy["id"]
     elif op == "rename":
-        name = " ".join(str(body.get("name") or "").split())
-        if not name:
-            raise WorkbookError(i18n.t("server.board_needs_name_nothing_changed"))
-        if any(str(v.get("name") or "").strip().lower() == name.lower() and v is not target for v in versions):
-            raise WorkbookError(i18n.t("server.another_board_called_already_nothing", name=name))
-        target.update(name=name, updated=when)
+        rename_board(versions, target, body, when)
     elif op == "note":
         target.update(note=str(body.get("note") or "").strip(), updated=when)
     elif op == "switch":
         current = vid
     elif op == "choose":
-        # the Current board, the one he is going with, beside `current` and never in its place
-        if clearing:
-            data.pop("chosen", None)
-        else:
-            data["chosen"] = vid
+        data["chosen"] = vid
     elif op == "delete":
         if len(versions) == 1:
             raise WorkbookError(i18n.t("server.last_board_cannot_deleted_nothing"))
@@ -6058,10 +6067,7 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
         if current == vid:
             current = str(board_after_delete(versions, at).get("id"))
         if str(data.get("chosen")) == vid:
-            data.pop("chosen", None)
-            # the Current board deleted with one board left marks that one, the only one to go with
-            if len(versions) == 1:
-                data["chosen"] = str(versions[0].get("id"))
+            data["chosen"] = primary_after_delete(versions, current, board_after_delete(versions, at))
     elif op == "archive":
         # an archive changes nothing a board holds, not even when it was last saved, and leaves the canvas where it
         # was unless the board archived is on it, which hands it to the most recently used active board

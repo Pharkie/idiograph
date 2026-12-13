@@ -307,6 +307,8 @@ def add_board(root: Path, entry: dict) -> dict:
         current = str(data.get("current")) if str(data.get("current")) in ids else (ids[0] if ids else v["id"])
         themes_mod.drop_history(v)
         themes_mod.add_revision(v, name=themes_mod.revision_name("team_board", who=sender), at=when)
+        # Resolve stale primary ids before an import can reuse one.
+        data["chosen"] = themes_mod.chosen_of(dict(data, boards=versions))
         versions.append(v)
         themes_mod.write(book, themes_mod._file(book, routes().case_label(book), data, versions, current, when))
     return {"board": v["id"], "name": v["name"], "statements": said["statements"], "came": routes().came_counts(said),

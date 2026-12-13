@@ -1819,7 +1819,7 @@ for the suite, and `cli.perform` one on its parsed arguments, which `main` and t
 Standard library and openpyxl only. The command line and the MCP server never read `ai_suggest`, so
 they work whatever AI features says.
 
-Archived boards (archive, 13 December 2026, idg-9pk): `archive` and `unarchive` are two more ops of `themes.version_op` and `gets.version_op` (`themes.OPS`), the board menu's Archive and Unarchive on PETs, LPETs, GETs, LGETs and the thematic analysis boards alike, the one route `/api/themes-versions` or `/api/gets-ops` with `op` `archive` or `unarchive` and `id`, and for agents `board archive`, `board unarchive`, `gets archive` and `gets unarchive` (`cmd_board_archive`, `cmd_gets_archive`; MCP `board_archive`, `board_unarchive`, `gets_archive`, `gets_unarchive`). The state is kept in the board's own entry in the participant's themes file, or in the GETs file, as `archived`, the time it was archived, beside the board's name and note (`themes.ARCHIVED`, carried by `normalise` and `summary`, never in a revision's state), so it is the project's data written only through these ops: a page's save never sends it and always keeps the file's (`themes.save`, `gets.save`), a copy of an archived board is active, and it is no part of what the board holds, so archiving leaves `updated` and the History as they were (the board's version, `v`, does change, as a rename's does). The file's top level keeps `recent`, the ids of the boards that were on the canvas before the one that is, the latest first, 20 at most (`themes.RECENT`, written by `version_op` whenever the canvas changes boards), which says which board an archive of the board on the canvas hands the canvas to (`themes.next_active`, else the active board nearest in the file's order); the only active board is refused (`server.only_active_board_cannot_archived_nothing`), and archiving a board archived or unarchiving one that is not writes nothing. An archived board opens as normal (`switch`). Exports and the GETs' sources leave an archived board out unless it is named or marked: `themes.pick_version` with no board named, which the statements CSV's PET column reads, and `gets.source_board` (the GETs, LGETs and REFI-QDA export's boards) take `themes.usable_version`, the board on the canvas unless it is archived and then the most recently used active one, and the board marked PETs complete or the Current board is taken archived or not. The page's board picker (`thVmenuDraw`) is headed Active boards, lists the archived boards in a folded Archived section at its foot with its count (`TH.vshelf`, kept for the session, open of itself while the board on the canvas is archived), marks each with Archived, and shows Unarchive in place of Archive on an archived board's menu, Archive being off with one active board; archiving the board on the canvas loads the board the answer names and says so in a toast. Area 465.
+Archived boards (archive, 13 December 2026, idg-9pk): `archive` and `unarchive` are two more ops of `themes.version_op` and `gets.version_op` (`themes.OPS`), the board menu's Archive and Unarchive on PETs, LPETs, GETs, LGETs and the thematic analysis boards alike, the one route `/api/themes-versions` or `/api/gets-ops` with `op` `archive` or `unarchive` and `id`, and for agents `board archive`, `board unarchive`, `gets archive` and `gets unarchive` (`cmd_board_archive`, `cmd_gets_archive`; MCP `board_archive`, `board_unarchive`, `gets_archive`, `gets_unarchive`). The state is kept in the board's own entry in the participant's themes file, or in the GETs file, as `archived`, the time it was archived, beside the board's name and note (`themes.ARCHIVED`, carried by `normalise` and `summary`, never in a revision's state), so it is the project's data written only through these ops: a page's save never sends it and always keeps the file's (`themes.save`, `gets.save`), a copy of an archived board is active, and it is no part of what the board holds, so archiving leaves `updated` and the History as they were (the board's version, `v`, does change, as a rename's does). The file's top level keeps `recent`, the ids of the boards that were on the canvas before the one that is, the latest first, 20 at most (`themes.RECENT`, written by `version_op` whenever the canvas changes boards), which says which board an archive of the board on the canvas hands the canvas to (`themes.next_active`, else the active board nearest in the file's order); the only active board is refused (`server.only_active_board_cannot_archived_nothing`), and archiving a board archived or unarchiving one that is not writes nothing. An archived board opens as normal (`switch`). Exports and the GETs' sources leave an archived board out unless it is named or marked: `themes.pick_version` with no board named, which the statements CSV's PET column reads, and `gets.source_board` (the GETs, LGETs and REFI-QDA export's boards) take `themes.usable_version`, the board on the canvas unless it is archived and then the most recently used active one, and the board marked PETs complete or the Current board is taken archived or not. The page's board picker (`thVmenuDraw`) is headed Active boards, lists the archived boards in a folded Archived section at its foot with its count (`TH.vshelf`, kept for the session, open of itself while the board on the canvas is archived), marks each with Archived, and shows Unarchive in place of Archive on an archived board's row, Archive being off with one active board; archiving the board on the canvas loads the board the answer names and says so in a toast. Area 465.
 
 The boards' remaining routes as ops (parity3, 26 October, the parity check's third group): `board note` is `version_op`'s `note`, the board kept first in its History as `cli.NOTED` and the request, as `board rename` keeps it. `board history`, `board revision`, `board restore` and `board copy` are `themes.board_op`'s `view`, `revision`, `restore` and `copy`, `history` reading `themes.history_list` and drawing a revision through `shown_board`, the others writing under the case's lock and then `cli.stamp_pets` putting the tool and the request on the revision the op kept and, for a restore or a copy, `changed` with its hash on the board written. `board export --draft` is `routes.api_themes_export` itself, through `cli.board_draft`. The GETs board menu is `gets.version_op` under the root lock through `cli.gets_op` (`gets fresh`, `duplicate`, its note set after by `note`, `rename`, `note`, `canvas`, `current`, `delete`, the board copied first to the `_Archive/` beside the GETs file, and `complete`), rename, note and current keeping the board first through `cli.gets_revision_first`. `gets history`, `revision`, `restore` and `subs` are `gets.board_op`'s, `subs` landing each card the op answers at its `x` and `y`, as the page lands them, `gets settings` `gets.settings_view` and `gets.settings_op`. Each dry run is the function's own `dry_run`, which makes every check and writes nothing: `themes.board_op`, `themes.version_op`, `gets.version_op`, `gets.board_op`, `gets.settings_op` and `api_themes_export` take it, and their routes pass `dry_run` on. Area 267.
 
@@ -2840,10 +2840,10 @@ boards=True)` for the command line's `board` ops, which sets `workbook.BOARDS_ON
 `workbook._atomic_save` and `rounds.save_progress` still run the guard (`boards_pass_check`). `summary` carries
 `own`, the board menu says "Yours" after the name (`tmbOwnMark`, `.th-vown`), `board list` marks `own`, and
 `team_board.send` refuses a board that is not his own (`team_board.refused.not_own`). `view` with a workbook lists
-his own boards as `own`. On a board of the owner's, the board menu greys out what the guard would refuse (Rename,
-the note, Mark as current, Save a revision, Delete this board), each with the refusal's words as its tooltip
-(`tmbTheirsTip`, from `view`'s `own` list, landreview, 9 November 2026), and Mark PETs complete and Reopen PETs on
-every board of such a participant (`tmbTheirsTip(true)`, the participant named). His first board of a participant whose
+his own boards as `own`. On a board of the owner's, the board menu and History disable changes the guard
+would refuse, including edits to the name or description, changes to Primary, saving a revision and deletion
+(`tmbTheirsTip`, from `view`'s `own` list, landreview, 9 November 2026), and the status bar disables Mark PETs complete and Reopen PETs
+on every board of such a participant (`tmbTheirsTip(true)`, the participant named). His first board of a participant whose
 owner has none yet is saved as `v1` and written as `o1`: `thSaveOnce` takes the id the save answers with at once
 (`thTakeOwnId`), in the meta, the board list, `TH.known` and the PETs mark, so the next save names it. Area 351.
 
@@ -3599,10 +3599,30 @@ on this computer (`team_sync.mine`), the chunks placed before the board file, an
 chunks the file it replaces named and the new one does not. The poll reads the board file alone, kept against its
 time, size and inode (`routes.stamp_boards`).
 
+**Primary board.** Keep the wire names `chosen` (primary) and `current` (open). Both PETs and GETs
+resolve a missing or stale choice on older files to the previously usable board, normally the last open
+active board. Resolve it before a switch, addition or duplication. Reading the choice writes nothing.
+The `choose` operation needs a live id. An explicit choice survives archiving. Deletion passes the choice
+to the open active board or the active replacement. The independent phase completion record keeps its
+original board. CLI commands `board current` and `gets current` and their MCP names remain compatible.
+
+**Board menu and History.** A tick marks the open board. Clicking another name opens that board.
+Clicking the open name edits its name and optional single-line description. Enter saves both fields
+in one `rename` operation and Esc cancels. The editor limits new descriptions to 50 characters.
+The description uses the existing board `note`. The page omits `note` when unchanged so a name edit
+preserves older multiline notes. An explicit empty string clears it. Both engines call
+`themes.rename_board` to validate the name before updating either field. The separate `note`
+operation remains available to agents.
+
+The Primary radio button sends `choose` with the row's id. Duplicate, Archive, Unarchive and Delete
+also target the selected row by id. A duplicate opens on the canvas. Archiving or deleting a different
+board leaves the open board in place. History offers Save a revision for the open board. The status
+bar holds the phase completion and reopen controls.
+
 **The themes file.** `<case>/Working/<stem>.themes.json`, written by `themes.py` and set out in
 full in the example below. Its top level is `schema`, 2, `case`,
 the case by its pseudonym, `workbook`, its file name, `created`, `updated`, `current`, the board on
-the canvas, `chosen`, the Current board when one is marked, `complete`, `{"at", "board", "name"}`
+the canvas, `chosen`, the primary board, `complete`, `{"at", "board", "name"}`
 once the PETs are marked complete (see [docs/manual.md](manual.md), Complete), and
 `boards`. A board carries `id`,
 `name`, `note`, `created`, `updated`, `cards` by key with each card's place and text, `groups`
@@ -6866,8 +6886,7 @@ makes shares its opener's handler and closing it could close the window behind i
 the bridge (area 164). It needs printwin's `new_window(place, hash)` landed. The hash
 never reaches the server. `spotFromAddress` at `boot` reads it once (`spotOpened`), takes it off the address and keeps it as
 the return spot, so `spotTaken` and `comeBack` open it as they open a restart's. Open in a new window is `data-window` on each row of the
-participant switcher (`thCaseWindow`) and `data-vop="window"` in the board menu (`thWindow`, the canvas
-saved first). Two windows in step reuse `/api/stamp` and `workbook.WRITTEN`: `esStampTick`, every
+participant switcher (`thCaseWindow`). The board menu has no window action. Two windows in step reuse `/api/stamp` and `workbook.WRITTEN`: `esStampTick`, every
 `ES_STEP_EVERY`, hands the stamp's `workbook` to `esStepTake`, which keeps the time it last saw for the
 case, passes a change from outside the app to the notice as before, and for one of this app's reads
 `/api/open` again once no field holds words unsaved, comparing each row's `v`, its runs, name and time,
@@ -7396,7 +7415,7 @@ absolute or from the repo root, or the app's folder in a downloaded copy. The ro
 | `/api/themes` | `workbook`, and `board` to show that board in place of the one last open, and `beside` for a look from the GETs canvas | The PETs screen: the cards merged with the stored board, the boards, the picks and the history, `chosen` and `complete`, with `ai`, `platform`, `project`, `config`, `print`, `notes`, `guidance`, `feedback` and `word`. Any case but the demo goes to the head of the recent list, unless `beside`. |
 | `/api/themes-save` | `workbook`, `version`, `revision` | The board written, and the history when the timer's revision was kept. `version.v` is the board's version as the page last read it (`themes.board_version`, a hash of the board as the file holds it, its history aside, never written): a save over a board holding another version now is refused with 409, nothing written, and `stale`, the board's id and its `v` now, which Overwrite sends back (19 October). An agent's change keeps the History path of `OUTSIDE`. |
 | `/api/board-order` | `version`, the board as the page holds it, `under`, a label's id or null for the PETs or the GETs, `items`, `heights`, the page's measures of its cards by key, and `gets` | The Table view's reorder (19 October): the board set in that order through `themes.reorder`, the one an agent's `order` op runs, and where each card, label and sticky note then stands, `cards`, `groups` and `notes`, with `order`, `how` and `moved`. Nothing is written: the page lands the places as one step of its undo and saves as the canvas saves. |
-| `/api/themes-versions` | `workbook`, `op` of `new`, `duplicate`, `rename`, `note`, `switch`, `delete`, `choose`, `complete` or `reopen`, `id`, `name`, `note`, `dry_run` | The screen's state afterwards. With `dry_run` (26 October, for `board note`) every check is made and nothing is written. |
+| `/api/themes-versions` | `workbook`, `op` of `new`, `duplicate`, `rename`, `note`, `switch`, `delete`, `archive`, `unarchive`, `choose`, `complete` or `reopen`, `id`, `name`, `note`, `dry_run` | The screen's state afterwards. With `dry_run` (26 October, for `board note`) every check is made and nothing is written. |
 | `/api/themes-boards` | `workbook`, `op` of `copy`, `revision`, `view` or `restore`, `id`, `revision`, `group`, `to`, `name`, `dry_run` | The revision for `view`, and the screen's state afterwards for the rest. With `dry_run` (26 October, for `board revision`, `restore` and `copy`) every check is made, nothing is written, and the answer is the op with the revision it would keep and what it would restore or copy. |
 | `/api/participants` | `workbook` | The statements tab's participant picker: `participants`, every participant of the workbook's project with an annotated workbook in participant order, each `case`, `path` and `current`, and `project`, its name. Writes nothing. |
 | `/api/themes-cases` | `workbook` | The case switcher's `cases`: every case of the project with a themes file, by its pseudonym, each with the board it opens on and `table`, that board's print view, and on any demo case the demo's three. Writes nothing. |
@@ -10023,7 +10042,7 @@ LPETs, LGETs and Themes boards, Trajectories and the Code list) and `GUIDE_TERMS
 headings under The method's terms and how they relate, each term's words a catalogue key `distil.manual.term_*`. A message with a
 way back carries "What this means", `shell.manual_means`, to its entry under When something goes wrong: the passage's
 and the boards' stale lines (static markup in idiograph.html), a project's page when its folder is not there, the "open in Excel"
-tag on a participant's row, and the line under the board menu when Mark GETs complete is refused. Only a persistent line
+tag on a participant's row, and the explanation when Mark GETs complete is refused. Only a persistent line
 carries one, never a toast, and a Home card's line stays plain since the card is one button. The relay's lines
 (`team.held.*`, `team.refused.*`) carry none yet: the server sends the words alone. Area 432 reads every anchor the page links
 and fails when the manual has no heading for it.

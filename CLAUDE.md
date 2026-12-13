@@ -14,7 +14,9 @@ The venv is `.venv` at the root (openpyxl, lxml, pytest). Call its python by its
 
 `./verify` is the gate. Read its last stdout line, never the exit code: `VERIFY: GREEN merge=yes mode=full sha=<sha> tree=<state> snap=<tree>`. `./verify --fast` takes seconds. While building, run the areas a change touches, `.venv/bin/python tests/test_idiograph.py --changed`, and leave the full suite to the gate.
 
-Commit only with `./commit -m "<msg>" -- <paths>`, naming the change's files, after a GREEN full gate.
+Claude and Codex share the checkout. From clean main run `./land /path/to/reviewed.patch -m "<msg>"` with the patch outside tracked files. It holds `.verify/landing.lock` through the full gate, `./commit` and a push of the verified commit to origin/main. Read the last line for `LAND: GREEN`. If busy, leave the holder's checkout alone. A failed gate reverses unchanged patch paths. If those files changed, inspect the checkout. A failed push leaves the local commit intact. Compare with origin/main before retrying the push.
+
+For a standalone commit after a GREEN full gate, use `./commit -m "<msg>" -- <paths>`. It also takes the landing lock. Let the command manage the lock.
 
 No participant's real name and no case folder's second name in anything tracked (the gate checks both). Idiograph's data is changed only through its own API (the app, the command line and the MCP server, `docs/agents.md`), never by editing its files.
 

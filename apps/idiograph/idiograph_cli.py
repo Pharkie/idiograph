@@ -384,7 +384,7 @@ def load_board_file(workbook: Path) -> dict | None:
 
 
 def pick_board(data: dict | None, name: str | None, default: str = "chosen") -> dict:
-    """A board of a themes or GETs file by its id or its name, or with none named the Current board,
+    """A board of a themes or GETs file by its id or its name, or with none named the primary board,
     else the one on the canvas."""
     boards = themes.boards_of(data)
     if not boards:
@@ -2634,7 +2634,7 @@ def cmd_participant_complete(p: Project, args) -> tuple:
 def cmd_participant_export(p: Project, args) -> tuple:
     """A participant's experiential statements as the statements CSV, as Export in Settings writes it
     (`routes.api_export`), named by the catalogue (`exports.csv_name`, `<stem> - All Experiential Statements.csv` in English) in their `Working/` folder, in its
-    place when there is one, its PET column from the Current board when they have a board, every
+    place when there is one, its PET column from the primary board when they have a board, every
     timepoint's in a project of two or more. With --notes the interviewer notes go to a markdown file of
     their own beside it, as the Include interviewer notes tick sends them. It changes nothing they made, so
     it needs no request and keeps no History, as the page's export keeps none. With --dry-run what it
@@ -3028,7 +3028,7 @@ def cmd_board_export(p: Project, args) -> tuple:
     screen makes, written at the case's root beside the workbook, the PDF where `--out` names when it
     names a folder or a file, and never over a file there (see `themes_word.py` and
     `print_pdf.py`), a PDF over its own name only with `--replace`. It changes
-    nothing they made, so it needs no request. With no board named, the Current board. Its PETs are
+    nothing they made, so it needs no request. With no board named, the primary board. Its PETs are
     labelled as the project labels them, the book's letters unless its file says numbers, and
     `--labels letters` or `--labels numbers` overrides that for this run. Unplaced and the binned
     statements stay out, as the app's ticks are on a new install, unless `--not-placed` or
@@ -3210,7 +3210,7 @@ def cmd_gets_export(p: Project, args) -> tuple:
     every item or with `--selected` the quote alone, participant notes only with `--notes`, the
     board's name off with `--for-sending`, one GET's trail with `--get`, and with `--participants` a first page
     listing each participant with their label and pen portrait, as Participants table does (pbioexport). With no
-    board named, the Current board. Never over a file there unless `--replace`. It reads the GETs file and the
+    board named, the primary board. Never over a file there unless `--replace`. It reads the GETs file and the
     workbooks and changes nothing."""
     data = gets_data(p)
     board = pick_board(data, args.board)
@@ -4140,8 +4140,8 @@ def cmd_gets_import(p: Project, args) -> tuple:
 
 
 def cmd_board_current(p: Project, args) -> tuple:
-    """Mark a board as the Current board, the one they are going with, through `themes.version_op`'s
-    `choose`, as the board menu's Mark as current does. The board as it stands is kept first in its
+    """Mark a board as the primary board, the one they are going with, through `themes.version_op`'s
+    `choose`, as the board menu's Set as primary does. The board as it stands is kept first in its
     History, named for the mark and the researcher's request, which records the change there. A board marked
     already writes nothing."""
     if not themes_ai.one_line(args.note) and not args.dry_run:
@@ -4388,9 +4388,9 @@ def cmd_board_delete(p: Project, args) -> tuple:
 
 
 def cmd_board_complete(p: Project, args) -> tuple:
-    """A participant's PETs marked complete on the Current board, as Mark PETs complete at the foot of the
+    """A participant's PETs marked complete on the primary board, as Mark PETs complete at the foot of the
     board menu does, or with --reopen reopened, as Reopen PETs does, through `version_op`'s `complete` and
-    `reopen` under the case's lock, refused in the route's words while no board is marked current. Only the
+    `reopen` under the case's lock. Only the
     mark at the top of the themes file changes, as the page's call leaves it: no board and no History, and a
     mark already there keeps its first time (26 October, petsdone)."""
     b, book = housekeeping(p, args)
@@ -4409,7 +4409,7 @@ def cmd_board_complete(p: Project, args) -> tuple:
             raise cli.Refused(str(exc)) from None
         if args.dry_run:
             chosen = themes.chosen_of(data)
-            name = next((str(x.get("name")) for x in themes.boards_of(data) if str(x.get("id")) == chosen), None)
+            name = next((str(x.get("name")) for x in themes.boards_of(data) if str(x.get("id")) == chosen), themes.FIRST_NAME)
             text = (i18n.t("cli.board_complete.dry_run_nothing_was_written_it_2", name=name, case=b['case'])
                     if op == "complete" else
                     i18n.t("cli.board_complete.dry_run_nothing_was_written_it", case=b['case'], when=cli.when_said(held['at'])))
@@ -6188,7 +6188,7 @@ def take_lines(counts: dict) -> list[str]:
 # ------------------------------------------ the GETs boards, their History and the study (26 October)
 #
 # The GETs screen's board menu (`/api/gets-ops`: New board, Duplicate, Rename, the board note, a board put on
-# the canvas, Delete, Mark as current and GETs complete), its History (`/api/gets-boards`: Save a revision, a
+# the canvas, Delete, Set as primary and GETs complete), its History (`/api/gets-boards`: Save a revision, a
 # revision on view, Restore, Add every sub-theme) and the study's settings (`/api/gets-settings`), each
 # through the route's own function, `gets.version_op`, `gets.board_op` and `gets.settings_op`, under the
 # project's lock the route takes, its dry run the function's own, so every check and refusal is the route's.
@@ -6243,7 +6243,7 @@ def stamp_gets(p: Project, vid: str, rid: str | None, args, changed: bool) -> No
 
 
 def gets_named(p: Project, args, default: str = "chosen") -> tuple[dict, dict]:
-    """The GETs file and the board a command names, the Current board, else the one on the canvas, when it
+    """The GETs file and the board a command names, the primary board, else the one on the canvas, when it
     names none."""
     data = gets_data(p)
     return data, pick_board(data, getattr(args, "board", None), default=default)
@@ -6415,7 +6415,7 @@ def cmd_gets_unarchive(p: Project, args) -> tuple:
 
 
 def cmd_gets_current(p: Project, args) -> tuple:
-    """A GETs board marked as the Current board, as Mark as current in the GETs board menu does, through
+    """A GETs board marked as the primary board, as Set as primary in the GETs board menu does, through
     `version_op`'s `choose`. The board as it stands is kept first in its History, named for the mark and
     the researcher's request."""
     gets_request(args)
@@ -6472,7 +6472,7 @@ def cmd_gets_delete(p: Project, args) -> tuple:
 
 
 def cmd_gets_complete(p: Project, args) -> tuple:
-    """GETs marked complete on the Current board, as GETs complete on the GETs screen does, or with --reopen
+    """GETs marked complete on the primary board, as GETs complete on the GETs screen does, or with --reopen
     reopened, through `version_op`'s `complete` and `reopen`, refused while a participant of the study is not
     in from their marked board unchanged. Only the mark at the top of the GETs file changes, and a mark
     already there keeps its first time."""
@@ -9664,7 +9664,7 @@ def arguments(sub, common, writes) -> None:
     x.add_argument("label", help="the label, by its id, g3, or its title")
     x.add_argument("--to", required=True, help="the board it goes to")
     x.add_argument("--revision", default=None, help="copy the label from this revision of the board, by its id, r3")
-    x = board.add_parser("complete", parents=[common, writes], help="PETs marked complete on the Current board, or reopened")
+    x = board.add_parser("complete", parents=[common, writes], help="PETs marked complete on the primary board, or reopened")
     x.add_argument("case")
     x.add_argument("--reopen", action="store_true", help="reopen PETs in place of marking them complete")
     x = board.add_parser("export", parents=[common])
@@ -9779,11 +9779,11 @@ def arguments(sub, common, writes) -> None:
     x.add_argument("board")
     x = g.add_parser("unarchive", parents=[common, writes], help="bring an archived GETs board back into the board list")
     x.add_argument("board")
-    x = g.add_parser("current", parents=[common, writes], help="mark a GETs board as the Current board")
+    x = g.add_parser("current", parents=[common, writes], help="mark a GETs board as the primary board")
     x.add_argument("board")
     x = g.add_parser("delete", parents=[common, writes], help="delete a GETs board, a copy of it kept in _Archive")
     x.add_argument("board")
-    x = g.add_parser("complete", parents=[common, writes], help="GETs marked complete on the Current board, or reopened")
+    x = g.add_parser("complete", parents=[common, writes], help="GETs marked complete on the primary board, or reopened")
     x.add_argument("--reopen", action="store_true", help="reopen GETs in place of marking them complete")
     x = g.add_parser("history", parents=[common], help="a GETs board's History, or one revision of it as gets show sets it out")
     x.add_argument("board", nargs="?")

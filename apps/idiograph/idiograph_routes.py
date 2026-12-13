@@ -2265,13 +2265,9 @@ def themes_head_once(path: Path, file: Path, mark: tuple | None) -> tuple | None
         return None
     if not isinstance(data, dict):
         return None
-    name = None
-    if '"chosen"' in text.split('"boards"', 1)[0]:
-        vid = themes_mod.chosen_of(data)
-        name = " ".join(str((themes_mod.find_version(data, vid) or {}).get("name") or "").split()) if vid else ""
-        name = name or None
     try:
         data = themes_mod.migrate(data)
+        name = themes_mod.primary_name(data)
         pets = themes_mod.complete_of(data)
         BOARDS[str(file)] = (mark, len(themes_mod.boards_of(data)))
     except (WorkbookError, ValueError, TypeError, AttributeError):
@@ -4285,6 +4281,8 @@ def boards_in(root: Path, file: Path, from_name: str = "", participants=None, bo
                     versions = [themes_mod.blank_version(row["read"]["cards"], when)]
                 ids = [str(v.get("id")) for v in versions]
                 current = str(data.get("current")) if str(data.get("current")) in ids else ids[0]
+                # Resolve stale primary ids before an import can reuse one.
+                data["chosen"] = themes_mod.chosen_of(dict(data, boards=versions))
                 for b in row["boards"]:
                     v = b["board"]
                     v.update(id=themes_mod._next_id(versions), name=themes_mod._free_name(versions, b["name"]),
@@ -10240,8 +10238,8 @@ def api_board_order(body: dict) -> dict:
 def api_themes_versions(body: dict) -> dict:
     """The named boards of a case's themes, with `op` of `new`, `duplicate`, `rename`, `note`,
     `switch`, `delete`, `archive`, `unarchive` or `choose`, `id` for the board it acts on and `name` or `note` where they
-    apply. `choose` marks the board `id` names as the Current board, and `id` of null clears the
-    mark. `complete` marks the PETs complete on the Current board, refused while none is marked,
+    apply. `choose` requires a board id and makes it primary without switching the canvas.
+    `complete` marks the PETs complete on the primary board
     and `reopen` takes that mark off. The route keeps the name it had when the boards were versions.
     The answer is the screen's state afterwards, as `/api/themes` gives it. The workbook is only read.
     With `dry_run` (26 October, for the agents' board ops) every check is made and nothing is written."""

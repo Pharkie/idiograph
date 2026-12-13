@@ -15,6 +15,52 @@ from .support import DEMO_SHEET, check, demo_copy, json_strings, skip, slashed
 import idiograph_routes
 
 
+def check_board_details(scratch):
+    import gets
+    import themes
+
+    root = scratch / "board-details"
+    book = demo_copy(root, "Juno", "Juno - EN & ES.xlsx")
+
+    def pets(op, **body):
+        return themes.version_op(book, op, body, "Juno")
+
+    def study(op, **body):
+        return gets.version_op(root, [], op, body)
+
+    for title, act, path in (("PETs", pets, themes.themes_path(book)), ("GETs", study, gets.gets_path(root))):
+        made = act("new")
+        opened, other = made["current"], made["chosen"]
+        note = "First line.\n  Another line."
+        edited = act("rename", id=other, name="  Another   view ", note=note)
+        target = themes.find_version(support.board_file(path), other)
+        check(f"{title} saves name and description on another board without switching",
+              target["name"] == "Another view" and target["note"] == note
+              and edited["current"] == opened and edited["chosen"] == other)
+        before = path.read_bytes()
+        try:
+            act("rename", id=other, name=made["version"]["name"], note="Should not land")
+        except WorkbookError:
+            refused = True
+        else:
+            refused = False
+        check(f"{title} rejects both fields when the name conflicts", refused and path.read_bytes() == before)
+        act("rename", id=other, name="Another reading")
+        check(f"{title} name-only rename preserves a multiline note",
+              themes.find_version(support.board_file(path), other)["note"] == note)
+        act("rename", id=other, name="Another reading", note="")
+        check(f"{title} can explicitly clear the description",
+              themes.find_version(support.board_file(path), other)["note"] == "")
+        copy = act("duplicate", id=other)
+        chosen = act("choose", id=opened)
+        archived = act("archive", id=opened)
+        gone = act("delete", id=opened)
+        check(f"{title} duplicate opens the selected board's copy and other row actions leave that copy open",
+              copy["version"]["name"] == "Another reading copy" and chosen["chosen"] == archived["chosen"] == opened
+              and copy["current"] == chosen["current"] == archived["current"] == gone["current"] == gone["chosen"]
+              and themes.find_version(support.board_file(path), opened) is None)
+
+
 def test_themes_versions(scratch):
     print("\n40. Themes, stage 2: boards, picks, the quotes panel, the export and Reset demo")
     import csv
@@ -27,6 +73,7 @@ def test_themes_versions(scratch):
     import server as server_mod
     import themes as themes_mod
 
+    check_board_details(scratch)
     root = scratch / "versions-root"
     work = demo_copy(root, "Juno", "Juno - EN & ES.xlsx")
     path = themes_mod.themes_path(work)
@@ -397,7 +444,7 @@ def test_themes_versions(scratch):
     fn = lambda text, name: text.split(f"function {name}(", 1)[1].split("\n}", 1)[0]
     menu = fn(js, "thVmenuDraw")
     check("the last board's Delete is disabled, and a delete asks first on a card in the trim card's style",
-          "one ? ` disabled" in menu and '<div class="overlay" id="th-confirm" hidden>' in page
+          "one ? t('themes.board.last_tip')" in menu and '<div class="overlay" id="th-confirm" hidden>' in page
           and 'class="trim-line" id="th-confirm-line"' in page and "'th-confirm'" in app.split("const OVERLAYS = ", 1)[1].split("\n", 1)[0]
           and "thDeleteGo();" in fn(js, "thKeyDown") and "hide('th-confirm');" in fn(js, "thKeyDown"))
     check("every board op saves the canvas first, and a server from before them gets the restart line",

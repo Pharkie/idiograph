@@ -98,13 +98,13 @@ TOOLS = [
          "timecode, the words of its passage, the passage's quotes and exploratory notes, and where each board "
          "places it.", {"case": mcp.CASE}, ["case"]),
     mcp.tool("board_list", "A participant's boards", ("board", "list"),
-         "Each PETs board of a participant with its id, name, note and counts, the Current board and the one on the "
+         "Each PETs board of a participant with its id, name, note and counts, the primary board and the one on the "
          "canvas marked.", {"case": mcp.CASE}, ["case"]),
     mcp.tool("board_show", "One board", ("board", "show"),
          "A PETs board as a tree: each PET with its id, count, note, statements and picked quotes, its "
          "sub-themes under it, then Unplaced with the reason each was left out, where loose marks one the researcher put "
          "on the canvas in no PET yet, then Set aside. With no "
-         "board named, the Current board. Its close pairs under close: two statements in one group from one "
+         "board named, the primary board. Its close pairs under close: two statements in one group from one "
          "sheet within the gap of each other, which usually say one thing and stack under the better one, "
          "each with its two ids, its sheet, the gap and the group, and the pairs marked Not the same. A statement "
          "whose card on the board reads otherwise than the workbook carries card_stale and the card's words as "
@@ -174,9 +174,9 @@ TOOLS = [
          {"case": mcp.CASE, "board": dict(mcp.TEXT, description="The board by its id or its name."), "operations": OPERATIONS,
           "version": BOARD_VERSION},
          ["case", "board", "operations"], writes="changes"),
-    mcp.tool("board_current", "Mark the Current board", ("board", "current"),
-         "Mark a PETs board as the Current board, the one the researcher is going with, as the board menu's Mark as "
-         "current does. The board as it stands is kept first in its History, named for the mark and the "
+    mcp.tool("board_current", "Mark the primary board", ("board", "current"),
+         "Mark a PETs board as the primary board, the one the researcher is going with, as the board menu's Set as "
+         "primary does. The board as it stands is kept first in its History, named for the mark and the "
          "researcher's request. Mark one only when they ask.",
          {"case": mcp.CASE, "board": dict(mcp.TEXT, description="The board by its id, v4, or its name, Board 2.")},
          ["case", "board"], writes="marks"),
@@ -234,7 +234,7 @@ TOOLS = [
          "It never writes over a file there: when the "
          "name is taken the date and time go in it, unless replace asks a PDF to take the place of its own name. "
          "It changes nothing the researcher made. With no board named, the "
-         "Current board. Its PETs are labelled as the project labels them, the book's letters unless it is set "
+         "primary board. Its PETs are labelled as the project labels them, the book's letters unless it is set "
          "to numbers. The PDF and the canvas are made by Typst, as the app's Export makes them, with no window "
          "and no browser. When Typst cannot make one, the answer says so and nothing is written.",
          {"case": mcp.CASE, "board": dict(mcp.TEXT, description="The board by its id, v4, or its name, Board 2."),
@@ -281,7 +281,7 @@ TOOLS = [
          "card makes it: the GET table, "
          "the audit trail or the full set, every item or the quote alone, with participant notes or without. "
          "It never writes over a file there unless replace is true. Otherwise the date and time go in the name. It changes "
-         "nothing the researcher made. With no board named, the Current board. Made by Typst, as the app's Export makes it. "
+         "nothing the researcher made. With no board named, the primary board. Made by Typst, as the app's Export makes it. "
          "With lpets and canvas, a participant's LPETs canvas beside their workbook.",
          {"board": dict(mcp.TEXT, description="The GETs board by its id or its name."),
           "out": dict(mcp.TEXT, description="Where the PDF goes, a full path to a folder, the file named as the "
@@ -319,7 +319,7 @@ TOOLS = [
          "A GETs board as a tree: each GET with how many participants it holds, its cards and its sub-GETs, "
          "then the cards in no GET and those set aside. shown_twice names each statement card whose PET's card is "
          "on the board too, by key: card, case, also (the cards holding it) and label. With no board named, the "
-         "Current board.",
+         "primary board.",
          {"board": dict(mcp.TEXT, description="The GETs board by its id or its name.")}),
     mcp.tool("gets_apply", "Change a GETs board", ("gets", "apply"),
          "Change a GETs board with the same operations over its cards, a GET by its id, G2. "
@@ -1051,7 +1051,7 @@ TOOLS = [
          "project_send_list first to see what each participant has. Run "
          "dry_run first, which lists every file and what stays out, and send it only on the researcher's word. boards "
          "current sends each participant's PETs, and the GETs, with the board each is going with alone (the "
-         "Current board, else the one on the canvas), its PET drafts and tables only, the progress files without "
+         "primary board, else the one on the canvas), its PET drafts and tables only, the progress files without "
          "their History, and no _Archive copies. all, the default, sends every board.",
          {"to": dict(mcp.TEXT, description="The file to write, in full, or a folder to write it in under the project's name."),
           "participants": {"type": "array", "items": {"type": "string"},
@@ -1591,7 +1591,7 @@ TOOLS = [
     mcp.tool("participant_export", "A participant's statements as CSV", ("participant", "export"),
          "Write a participant's experiential statements as the statements CSV, as Markdown and CSV on the PETs board's Export menu does: "
          "the statements CSV in their Working folder, named in the project's language and method (in English <stem> - All Experiential Statements.csv, a thematic analysis project's <stem> - All Codes.csv), in place of the one there, one row a "
-         "statement with its interview, timestamp, PET from the Current board and quote, every timepoint's in a "
+         "statement with its interview, timestamp, PET from the primary board and quote, every timepoint's in a "
          "project of two or more. With notes the interviewer notes go to a markdown file of their own beside it. "
          "A workbook open in Excel is refused. It changes nothing the researcher made.",
          {"case": mcp.CASE,
@@ -1610,11 +1610,11 @@ TOOLS = [
     mcp.tool("board_history", "A board's History", ("board", "history"),
          "A PETs board's History, its revisions newest first, each with its id, time and name, as the History tab "
          "lists them, or with revision one of them as board_show sets a board out, as the History tab shows one "
-         "on view. With no board named, the Current board.",
+         "on view. With no board named, the primary board.",
          {"case": mcp.CASE, "board": BOARD, "revision": REVISION}, ["case"]),
     mcp.tool("board_revision", "Save a revision of a board", ("board", "revision"),
          "Keep a PETs board as it stands in its History, as Save a revision does, under name or the researcher's request. "
-         "Nothing on the board changes. With no board named, the Current board.",
+         "Nothing on the board changes. With no board named, the primary board.",
          {"case": mcp.CASE, "board": BOARD, "name": {"type": "string", "description": "The revision's name, the "
                                                                                      "researcher's request when left out."}},
          ["case"], writes="adds"),
@@ -1635,8 +1635,8 @@ TOOLS = [
           "revision": dict(REVISION, description="Copy the label from this revision of the board, by its id, r3.")},
          ["case", "board", "label", "to"], writes="changes"),
     mcp.tool("board_complete", "Mark PETs complete", ("board", "complete"),
-         "Mark a participant's PETs complete on the Current board, as Mark PETs complete in the board menu does, "
-         "refused while no board is marked current, or with reopen reopen them, as Reopen PETs does. Only the mark "
+         "Mark a participant's PETs complete on the primary board, as Mark PETs complete in the board menu does, "
+         "or use reopen to reopen them, as Reopen PETs does. Only the mark "
          "in the themes file changes. Mark them only on the researcher's word.",
          {"case": mcp.CASE, "reopen": {"type": "boolean", "description": "Reopen PETs in place of marking them complete."}},
          ["case"], writes="marks"),
@@ -1668,8 +1668,8 @@ TOOLS = [
     mcp.tool("gets_canvas", "Put a GETs board on the canvas", ("gets", "canvas"),
          "Put a GETs board on the canvas, as choosing it in the GETs board menu does. Nothing on any board changes.",
          {"board": GETS_BOARD}, ["board"], writes="marks"),
-    mcp.tool("gets_current", "Mark the Current GETs board", ("gets", "current"),
-         "Mark a GETs board as the Current board, the one the researcher is going with, as Mark as current does. The board as "
+    mcp.tool("gets_current", "Mark the primary GETs board", ("gets", "current"),
+         "Mark a GETs board as the primary board, the one the researcher is going with, as Set as primary does. The board as "
          "it stands is kept first in its History. Mark one only when the researcher asks.",
          {"board": GETS_BOARD}, ["board"], writes="marks"),
     mcp.tool("gets_archive", "Archive a GETs board", ("gets", "archive"),
@@ -1685,14 +1685,14 @@ TOOLS = [
          "History, is kept first in the _Archive beside the GETs file. Delete one only when the researcher asks.",
          {"board": GETS_BOARD}, ["board"], writes="changes"),
     mcp.tool("gets_complete", "Mark GETs complete", ("gets", "complete"),
-         "Mark GETs complete on the Current board, as GETs complete on the GETs screen does, refused while a "
+         "Mark GETs complete on the primary board, as GETs complete on the GETs screen does, refused while a "
          "participant of the study is not in from their marked board unchanged, or with reopen reopen them. Only "
          "the mark in the GETs file changes. Mark them only on the researcher's word.",
          {"reopen": {"type": "boolean", "description": "Reopen GETs in place of marking them complete."}},
          writes="marks"),
     mcp.tool("gets_history", "A GETs board's History", ("gets", "history"),
          "A GETs board's History, its revisions newest first, or with revision one of them as gets_show sets a "
-         "board out. With no board named, the Current board.",
+         "board out. With no board named, the primary board.",
          {"board": GETS_BOARD, "revision": REVISION}),
     mcp.tool("gets_revision", "Save a revision of a GETs board", ("gets", "revision"),
          "Keep a GETs board as it stands in its History, as Save a revision does, under name or the researcher's request. "
@@ -1828,7 +1828,7 @@ CORE = (
     "the words it implies too: wake, tired and rest for sleep.\n\n"
     "Every tool that writes takes dry_run and request, the researcher's own words. Run the dry "
     "run first and tell them what it would change. Make a new board rather than change one of theirs. "
-    "Change a board, mark the Current board, reword a statement or set one aside only when they ask. To add an "
+    "Change a board, mark the primary board, reword a statement or set one aside only when they ask. To add an "
     "exploratory note send turn_write add_notes, since notes replaces every note a passage holds. "
     "Show them import's dry run, its columns and first passages, and apply it only on their word. "
     "The tools are the one way in. Never read or edit Idiograph's files any other way. When no tool does "

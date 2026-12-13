@@ -285,7 +285,7 @@ The answer says which were on, as `whole_word` and `match_case`. Through MCP the
 Each hit gives its kind, its participant, `where`, the sheet and time or the board and the PET's mark, and
 a snippet of up to 240 characters with each word found between two asterisks, `**sleep**`. A
 passage's or a note's hit adds its `sheet`, `row`, `time` and `speaker`, a statement's its short id
-and key, and `placed`, where the Current board places it, or the board `--board` names, its label's
+and key, and `placed`, where the primary board places it, or the board `--board` names, its label's
 id and export label. A PET's hit names its `board` and `label`. Every hit carries `open`, the tool
 and inputs that read it whole, `turn_show` for a passage, `board_show` for a PET or `gets_show`, with
 the same as a command line. Read the hits, then open only those
@@ -1381,7 +1381,7 @@ the project's `gets`, `audio`, `audio_bytes`, `audio_size`, `bytes`, `size`, `by
 
 **The current board alone** (23 October, Adam, sending a participant to a second analyst). `--boards
 current` sends each themes file (every timepoint's), LPETs file, and the GETs and LGETs files with one
-board, the one it is going with: the Current board (`chosen`), else the board on the canvas, else its
+board, the one it is going with: the primary board (`chosen`), else the board on the canvas, else its
 first. The board keeps its own id and name and is marked `current`, and `chosen` too when the file
 marked one, so the copy opens on it. Its History (the chunks beside its board file) stays behind, and the board goes without its `history_head`, and a
 complete mark naming another board goes as null. A PET draft or a PET or GETs table goes only when its
@@ -1597,7 +1597,7 @@ statements marked already keeps the first time. `cases` answers each participant
 the project. A count is decisions, never the number of things made: `{"decided", "total", "complete"}`, `complete` being the
 researcher's own mark or null. A participant has `statements`, the passages decided of all passages (a thematic analysis
 project's coding too) and, outside a thematic analysis project, `pets`, the statements in a PET, stacked under another or
-set aside of all of them, on the board marked complete, else the Current board, else the one last open. In a longitudinal
+set aside of all of them, on the board marked complete, else the primary board. In a longitudinal
 project they also have `timepoints`, each with its own `statements` and `pets`, and `lpets`. The project has `gets`, or in a
 longitudinal project `lgets` and `trajectories` (participants placed of all of them, with no mark of its own yet), the cards in
 a GET or set aside of all of them with a participant's PETs not yet brought in counted, and in a thematic analysis project
@@ -1745,14 +1745,13 @@ the canvas lets them tick one, so the picks `board show` gives make the same boa
 passage has no statement under its label is dropped, and the answer says so in
 one line, the rest of the board made as given.
 
-The Current board, the one they are going with, marked as the board menu's Mark as current marks it:
+To make a board primary without opening it, use the existing command:
 
 ```
 idiograph board current Rowan "Board 5" --note "Go with board 5" --tool "Claude Code" --dry-run
 ```
 
-The board as it stands is kept first in its History, as "Marked the Current board: " and their
-request. A board marked already writes nothing. Mark one only when they ask.
+The board as it stands is kept first in its History with the request. A board marked already writes nothing. Mark one only when they ask.
 
 The board menu's other acts, each as the app does it, each with `--note`, `--tool` and `--dry-run`:
 
@@ -1773,7 +1772,7 @@ Archived at its foot, not among the active boards. `board list` gives each board
 "archived" in its line; `board show` and `gets show` read an archived board as they read any other. Exports that name no
 board, and the GETs' source board when none is marked PETs complete or Current, never take an archived board that is only
 on the canvas: they take the board used most recently that is active, and an archived board is taken when it is named or
-marked the Current board. Archiving the board on the canvas puts the most recently used active board on it, which the
+marked the primary board. Archiving the board on the canvas puts the most recently used active board on it, which the
 answer names (`canvas`), and the only active board cannot be archived: it is refused with nothing written. Archiving a
 board archived already, or unarchiving one that is not, writes nothing. Archive one only when they ask.
 
@@ -1786,7 +1785,7 @@ answer names it. Rename, duplicate or delete one only when they ask.
 
 **A board you make never takes over their canvas.** `board new`, `board import`, `board duplicate`,
 `board fresh`, `gets fresh`, `gets duplicate`, `gets import` and `qdpx --pets` (and their MCP tools) leave the board the researcher has open on
-the canvas, and their Current board, where they were; add `--show` (MCP `show: true`) only when they ask
+the canvas, and their primary board, where they were; add `--show` (MCP `show: true`) only when they ask
 to see the new one, since someone who groups blind must not have your grouping put in front of them
 first. On a participant with no board yet, the empty Board 1 an open offers is made first and stays on the canvas, and your board comes beside it as Board 2. The app's own New board and Duplicate, and its own QDPX import, still open the new board. `canvas` is the one op that puts a
 board there, and deleting the board that is on the canvas moves the canvas to the board before it.
@@ -2372,7 +2371,7 @@ idiograph board export Rowan "Board 2" --word --dry-run
 
 It writes `<case> - PETs (<board>).docx` at the participant's folder's root, beside the workbook, and never
 over a file there: when the name is taken the date and time go in it. With no board named it writes
-the Current board. It changes nothing they made, so it takes no `--note`. Its PETs carry the project's
+the primary board. It changes nothing they made, so it takes no `--note`. Its PETs carry the project's
 labels, the book's letters, A, A1, A1.1, unless they have set the project to numbers, PET 1, PET 1a,
 1a.1. `--labels letters` or `--labels numbers` sets them for one run, `labels` through MCP. Not
 placed and Set aside stay out of it, as the app's two ticks are on a new install, unless `--not-placed`
@@ -2437,7 +2436,7 @@ off the page and the file's name, as Leave out the board's name does, and `--get
 view names it, `<project> - <board> - GET table.pdf`, `Audit trail` or `GETs`, with the GET's id
 after it for one GET, at the project's root beside the GETs file, and takes `--out`, `--replace` and
 `--dry-run` as `board export --pdf` does.
-With no board named, the Current board. It only reads the GETs file and the workbooks. Through MCP
+With no board named, the primary board. It only reads the GETs file and the workbooks. Through MCP
 it is `gets_export`, with `out`, `what`, `selected`, `notes`, `for_sending`, `get`, `participants` and `replace`.
 `--participants` puts a first page before the GET table, the trail or all of it (after the contents), a table of
 each participant in order, their number, pseudonym, label and pen portrait, a cell empty where they have none and
@@ -2476,7 +2475,7 @@ idiograph participant export Rowan
 It writes the statements CSV, its name the catalogue's (`exports.csv_name`: in English `<stem> - All Experiential
 Statements.csv`, a thematic analysis project's `<stem> - All Codes.csv`, and in another language that language's words, so read the name from the answer's `file`), in the participant's `Working/` folder, in place of
 the one there, which the answer's `replaced` says: a row a statement, its interview, its timestamp,
-its PET from the Current board when there is a board, empty when there is none, and its quote, every
+its PET from the primary board when there is a board, empty when there is none, and its quote, every
 timepoint's in a project of two or more with the timepoint's label last. `--notes`, `notes` through
 MCP, writes the interviewer notes too, as the Include interviewer notes tick does, to
 `<stem> - Interviewer notes.md` beside it, and a participant with none gets no notes file and is told
@@ -2572,8 +2571,8 @@ from one of its board's revisions, onto that board or another: every statement u
 label on the board it goes to, which keeps a revision first, "Before Mornings copied from Board 1".
 These run through `/api/themes-boards`. A board restored or copied to is marked as changed in a
 conversation, as `board apply` marks one, and each revision kept names your tool and their request.
-`board complete` marks a participant's PETs complete on the Current board, as Mark PETs complete in the
-board menu does (`/api/themes-versions`' `complete`), refused while no board is marked current, and
+`board complete` marks a participant's PETs complete on the primary board, as Mark PETs complete in the
+board menu does (`/api/themes-versions`' `complete`), and
 `--reopen` takes the mark off, as Reopen PETs does (its `reopen`). Only the mark in the themes file
 changes, so it keeps no History, and a mark already there keeps its first time.
 
@@ -2601,12 +2600,12 @@ Each does what its namesake on a PETs board does, through `/api/gets-ops` and `/
 request, `rename`, `note`, `canvas`, `current`, `delete`, a copy of the board as it stood going first
 into the `_Archive/` beside the GETs file, the last board refused, `history`, `revision` and `restore`.
 Rename, note and current keep the board first in its History as their PETs namesakes do. `complete`
-marks GETs complete on the Current board, as GETs complete does, refused while a participant of the
+marks GETs complete on the primary board, as GETs complete does, refused while a participant of the
 study is not in from their marked board unchanged, the route naming each, and `--reopen` takes the
 mark off. Only the mark in the GETs file changes, so it keeps no History. `subs` is Add every
 sub-theme: a card for each sub-theme of the study the board has none of, each in the nearest free spot
 the route finds, the board kept first in its History as "Before an agent's change" (the request stays in By an agent), and refused when
-every sub-theme has a card already. With no board named, the Current board, and for `subs` the board
+every sub-theme has a card already. With no board named, the primary board, and for `subs` the board
 on the canvas.
 
 The study's own settings, under GETs in Project settings (`/api/gets-settings`):
@@ -2797,7 +2796,7 @@ participant, `arrivals` today (`name`, `participant`, `at`), `waiting` and `offl
 of their own, with every `board` op and its dry run as on any board. They are kept apart in their copy, never in the
 owner's PETs file, never sent as a version, and left as they are when the owner's next version comes in. `board
 list` marks them `own` ("yours"), their ids start with `o`, and `team board-send` sends one. The owner's boards
-stay the owner's: a change to one of them, or to the Current board or the PETs mark, is refused as above.
+stay the owner's: a change to one of them, or to the primary board or the PETs mark, is refused as above.
 
 Each write takes `--dry-run` and goes into the project's History with their request. Turning it on or off, its
 settings, an invite, a join, a match, a removal, Make lead, Send now and a board sent or answered are

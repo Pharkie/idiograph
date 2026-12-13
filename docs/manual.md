@@ -233,12 +233,17 @@ On a PET or a sub-theme each quote has a tick. Tick the one or two quotes that c
 in its Inspector. In the GET table a participant's row starts with the first picked quote of their PET there,
 until you tick another key quote for the row.
 
-### Board and Current board
+### Primary board
 
-A board is one grouping of a participant's statements into PETs. You can keep several, to try one grouping
-beside another. The Current board is the one you are going with.
-There is one at most for each participant, and it is the board GETs and LPETs take (see [Which board feeds the
-next step](#which-board-feeds-the-next-step)).
+A board is one grouping of a participant's statements into PETs. You can keep several to try different
+readings. The first board is primary. In the board menu, a tick shows which board is open and a filled
+circle shows which is primary. Click the circle on another row to make that board primary while keeping
+your current board open. Opening, editing or duplicating a board leaves your choice alone. Choosing a
+primary board sends nothing to anyone.
+
+Archiving a primary board keeps it primary. Deleting it makes the open board primary if it is still active.
+Otherwise the choice passes to another active board. Marking a phase complete records which board you used
+(see [Which board feeds the next step](#which-board-feeds-the-next-step)).
 
 ### GET
 
@@ -261,9 +266,9 @@ in Project settings to place a PET under a second GET as well. Each of its two c
 
 ### Complete
 
-Each phase has its own mark. Statements complete marks a participant's transcript as worked through, once
-every passage is decided. PETs complete marks the PETs on the Current board as final, and Idiograph refuses
-it while no board is marked current. GETs complete marks the GETs,
+Each phase has its own mark. On a board, use the status bar to mark the phase complete or reopen it.
+Statements complete marks a participant's transcript as worked through once every passage is decided.
+PETs complete marks the PETs on the primary board as final. GETs complete marks the GETs,
 and Idiograph refuses it until every participant has come in from a board marked PETs complete and has not
 changed since. In a longitudinal project LPETs and LGETs are marked complete in the same way, and each
 timepoint has its own Statements complete and PETs complete. Trajectories has its own mark too, and Idiograph
@@ -458,21 +463,26 @@ where its top edge sits among the cards. Table view shows that order.
 
 ### Why keep several boards
 
-Duplicate a board to try another grouping without losing the first. Each board keeps its own undo, its own
-History and its own note on why it exists. Delete this board cannot be undone. Idiograph keeps the deleted
-board's History in `_Archive`.
+Open the board menu and click a board's name to open it. The tick moves to that row. Click the name
+of the open board to edit its name and add an optional description of up to 50 characters on one line.
+Press Enter to save both fields or Esc to cancel.
 
-To put a board out of the way without deleting it, choose Archive on its menu. It leaves the list of Active boards
-for the Archived section at the foot of the list, which opens to show them, and nothing on the board changes. Open an
-archived board as you would any other, and choose Unarchive on its menu to bring it back. Exports and the GETs leave an
-archived board out unless it is the Current board or you choose it. The board you have open is replaced by the one you
-used most recently, and the last active board cannot be archived. Agents can archive and unarchive boards too.
+Use Duplicate on any row to open a copy and try another grouping. Each board keeps its own undo and
+History. To save a named revision, open the board and choose Save a revision in History.
+
+Choose Archive on a board's row to move it from Active boards to Archived. Expand Archived to open a
+board there or choose Unarchive on its row to bring it back. If you archive the open board, Idiograph
+opens the active board you used most recently. Archiving keeps the board's contents and History intact.
+An archived board can still supply an export or the next phase if you select it, make it primary or
+mark the phase complete on it. Agents can archive and unarchive boards too.
+
+Delete on a row removes that board. You cannot undo a deletion. Idiograph keeps the deleted board's
+History in `_Archive`. You must keep at least one active board.
 
 ### Which board feeds the next step
 
 GETs, LPETs and LGETs each take one board from each participant. They take the board marked PETs complete (or
-LPETs complete) if there is one. Otherwise they take the Current board, and otherwise the board that was last
-open. A participant who comes in from a board that is not marked complete shows "PETs not complete" on the
+LPETs complete) if there is one. Otherwise they take the primary board. A participant who comes in from a board that is not marked complete shows "PETs not complete" on the
 GETs board.
 
 ### When a participant's PETs change
@@ -498,7 +508,7 @@ Each participant has one workbook. Each timepoint is a set of sheets in it, so a
 sheets at the end of the same workbook. A timepoint is known by its place, so renaming T1 to "Before the
 season" moves nothing.
 
-Each timepoint has its own Experiential statements, its own PETs boards, its own Current board and its own
+Each timepoint has its own Experiential statements, its own PETs boards, its own primary board and its own
 marks of complete. So T1 can be complete while T2 is under way. When you add a transcript, choose its
 timepoint on its row. A participant not interviewed at a timepoint shows Not interviewed there.
 
@@ -599,14 +609,14 @@ project, because they are made from every participant. Recordings go only when y
 can identify a participant. A copy never holds the list of names to replace, your reflexivity statement,
 Project history or the record of agents' changes. A copy of the whole project with all its boards takes the
 `_Archive` folders too, apart from the copies kept before names were replaced. A copy of chosen participants,
-or of the Current boards only, leaves `_Archive` out. An AI agent can also send one participant with nothing
+or of the primary boards only, leaves `_Archive` out. An AI agent can also send one participant with nothing
 of your grouping, so another analyst can make PETs blind.
 
 ### A copy coming back
 
 When the other analyst sends the copy back, A copy someone sent you, under Open… on Home, offers to add their boards to your
 project. An AI agent can do the same. Each comes in as
-a new board named with whose it is, such as "Sam's board, 30 Oct". It is never your Current board and never
+a new board named with whose it is, such as "Sam's board, 30 Oct". It is never your primary board and never
 replaces one of yours. A statement you reworded since you sent the copy shows your wording.
 
 ### Working together
@@ -622,25 +632,62 @@ folder you all share, sealed on your computer first. Never keep one project fold
 open: whoever saves last overwrites the other's work. If it happens anyway, the project's page says when another
 computer has the same project folder open.
 
-To start, the lead presses Invite others on the project's page, beside Project settings, or opens Project settings
-and presses Invite others to work on this project. Either makes them the lead and opens the invite, and asks for
-your name only when Settings has none. The first invite of a project begins by asking how the project's updates
-travel, the relay or a folder for exchanging updates with its path, the relay already chosen, and that answer is the
-project's Send through, the one Project settings shows afterwards. Only the lead changes it there. Later invites say
-in one line which way the updates go, with a button for the lead that opens Project settings at Send through. Each person invited presses Join a shared project on Home and pastes the link or the
-twelve words. Idiograph keeps the project in a new folder, `Documents/Idiograph` and the project's name unless you
-type another, and makes it there, named as the lead named it. A link says whether the team sends through a shared
-folder, and then you choose the folder. With the twelve words alone, tick The invite came through a shared folder when
-the team sends that way. Your name is asked only when Settings has none. Another computer of your own joins the same
-way, with no name asked, and you check its six digits against your first computer. Once the lead says the six digits
-match, Open opens the project. In a project you already have, Join a project you were invited to in Project
-settings does the same for that project. The joiner's project is not shared until the lead says the six digits match. A project that
-holds a participant the lead's project does not have cannot join it, and nor can a project that has a team of its
-own with someone else on it. A copy of the lead's project can join. A project whose team does not list this
-computer says so under Working together, with Join beside it, which makes the project a copy of the team whose
-invite you paste. If that invite is from another team than the one the project lists, Join asks first, since the
-project leaves its team, and goes ahead only on OK. If you close the Join card before the lead says the six digits match, Working together offers
-to finish joining or to stop. If you stop after the lead has said they match, the lead removes you from the list.
+If you have an invitation, go straight to [Joining a shared project](#joining-a-shared-project).
+Only the person starting a project on the relay may need to ask for approval.
+
+### Inviting others
+
+On the project's page, choose Invite others, or open Project settings and choose Invite others to work on
+this project. Give your name if asked. On the first invite, choose how the team will exchange updates.
+Relay is selected to begin with. For a shared folder, choose **A folder for exchanging updates** and give its
+path. A shared folder needs no relay approval. As lead you can change Send through in Project settings.
+Later invites show which route the team uses and let you go back to that setting.
+
+If you see **Ask to start projects**, the relay needs to approve this computer before you can start a project
+there. Give your name, institution, what the shared project is for and an email for the reply. The operator
+can read your request. Leave out participant details. Read the privacy notice on the form before you choose
+**Send request**. See [What leaves your computer](#what-leaves-your-computer).
+
+While you see **Waiting for approval**, choose **Close** and carry on working. If you switch projects,
+return to the project you started the invitation from. If the connection drops, Idiograph keeps checking.
+Choose **Retry** on the project's page to check again straight away.
+
+When approved, the invitation can open on its own. If you see **Continue invitation** on the original
+project's page, choose it. If you have reopened Idiograph, choose Invite others there to check the request.
+If the request was declined, you cannot start a project on that relay from this computer. You can still
+work locally or invite the team through a shared folder.
+
+Send the link or the twelve words privately to the person you are inviting. When they answer, compare the
+six digits on a call. Choose **They match** only if all six agree. Otherwise choose **They differ**.
+
+### Joining a shared project
+
+An invitation is enough. You do not need to apply to the relay.
+
+For a new copy, choose **Join a shared project** on Home. Paste the whole link or the twelve words.
+Under **Keep it in**, use the suggested folder under `Documents/Idiograph` or choose a new or empty folder.
+This is your own copy. Give your name if asked.
+
+If you already have a copy of the lead's project, open its Project settings. Under Working together,
+choose **Join a project you were invited to** and paste the invitation there. A project with participants
+the lead does not have, or with a team of its own that includes someone else, cannot join this way.
+If this computer is missing from the project's team list, choose Join beside that message. If you paste
+another team's invite, Idiograph asks before leaving the team the project lists.
+
+If the team exchanges updates through a shared folder, choose that folder separately. The link tells
+Idiograph which route to use. With just the twelve words, tick **The invite came through a shared folder**
+if the lead sent it that way.
+
+Choose Join and read the six digits to the lead on a call. Sharing starts only when the lead confirms
+they match. If you joined from Home, use the Open button bearing the project's name. To add another computer
+of your own, compare the digits on both computers instead. You will not be asked for a name.
+
+If you close the Join card while you wait, open the project's settings and look under Working together
+to finish joining or choose **Stop joining**. If the lead has already confirmed the digits when you stop,
+ask them to remove you from the team.
+
+### Managing the team
+
 Stop working together asks first, then sends and takes in nothing more, and Start working together again picks the
 team up as it was. A member who stops tells the lead, and the lead's People marks that person as having stopped, so the
 lead knows to remove them. The lead keeps listing them until then.
@@ -746,9 +793,9 @@ statement, a corrected passage or timecode, words given to another speaker, a tr
 takes the newest back first. On each board, `Cmd + Z` has its own steps, separate from the statements
 screen's. They last while that participant stays open.
 
-Each board keeps a History of revisions. Idiograph saves one every fifteen minutes while you work, and you can
-save one by hand with a name. Restore brings a revision back and saves the board as it stood first, so a
-restore can be undone too.
+Each board keeps a History of revisions. Idiograph saves one every fifteen minutes while you work.
+To keep a particular grouping, open History, choose Save a revision and give it a name. Restore brings a
+revision back and saves the board as it stood first, so you can undo a restore too.
 
 Project history, on a project's menu, records changes to the project itself: its name, question, settings,
 timepoints, renames, marks of complete, and every change an agent made, with who made each one.

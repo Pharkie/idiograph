@@ -142,7 +142,7 @@ def test_agent_cli(scratch):
         rowan_row = next(c for c in data["cases"] if c["case"] == "Rowan")
         check("79: cases names the project, its question and the minimum, never a cap, then each case with its workbook, phases and boards",
               code == 0 and "Dogs, a scratch project" in text and DEMO_QUESTION in text and "PETs" not in text.split("\n\n", 1)[0]
-              and "Rowan: Rowan - EN & ES.xlsx" in text and "Boards: Board 1 (v1, the Current board, on the canvas)" in text
+              and "Rowan: Rowan - EN & ES.xlsx" in text and "Boards: Board 1 (v1, the primary board, on the canvas)" in text
               and "ai_board_most_pets" not in data["project"] and data["project"]["gets_minimum"] == 3 and data["project"]["smith_band"]
               and rowan_row["workbook"] == "Rowan - EN & ES.xlsx" and rowan_row["statements_complete"]
               and rowan_row["pets_complete"]["board"] == "v1" and rowan_row["current"] == "Board 1"
@@ -164,10 +164,10 @@ def test_agent_cli(scratch):
               and "      Board 1: Set aside" in text)
         code, text, _ = run("board", "list", "Rowan")
         check("79: board list names each board with its marks and counts",
-              code == 0 and "v1  Board 1 (the Current board, on the canvas): 5 PETs, 43 placed, 2 unplaced, 1 set aside" in text)
+              code == 0 and "v1  Board 1 (the primary board, on the canvas): 5 PETs, 43 placed, 2 unplaced, 1 set aside" in text)
         by_id, by_name = run("board", "show", "Rowan", "v1"), run("board", "show", "Rowan", "board 1")
         _, shown = answer("board", "show", "Rowan")
-        check("79: board show is the board as a tree, by its id or its name alike, the Current board with none named",
+        check("79: board show is the board as a tree, by its id or its name alike, the primary board with none named",
               by_id == by_name and by_id[0] == 0 and "g1 Living on her timetable, in the dark at both ends (1 sub-theme \u00b7 7 statements)" in by_id[1]
               and "   g6 Still listening for other dogs (4 statements)" in by_id[1]
               and "   Picked Initial:9:0: \"this is all right, this is ours\"" in by_id[1]

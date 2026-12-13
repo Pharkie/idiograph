@@ -8375,7 +8375,8 @@ function drawPills(row) {
     const pill = el.querySelector('.pair-pill');
     if (!pill) continue;
     const id = el.dataset.ord === '' || el.dataset.ord === undefined ? '' : ids[Number(el.dataset.ord)] || '';
-    pill.hidden = !id;
+    pill.hidden = !id || !el.querySelector('.pair-es').value.trim();
+    if (id) pill.setAttribute('aria-label', t('distil.step.id_label', { id }));
     pill.textContent = id;
   }
 }
@@ -8396,8 +8397,8 @@ function drawStep() {
   const nextIds = after < 0 ? [] : stmtIds(S.flat[S.stops[after]]);
   up.title = keyName(before < 0 ? t('distil.step.no_previous') : t('distil.step.previous', { id: prevIds[prevIds.length - 1] }));
   down.title = keyName(after < 0 ? t('distil.step.no_next') : t('distil.step.next', { id: nextIds[0] }));
-  up.setAttribute('aria-label', t('distil.step.previous_label'));
-  down.setAttribute('aria-label', t('distil.step.next_label'));
+  up.setAttribute('aria-label', before < 0 ? t('distil.step.no_previous') : t('distil.step.previous_label', { id: prevIds[prevIds.length - 1] }));
+  down.setAttribute('aria-label', after < 0 ? t('distil.step.no_next') : t('distil.step.next_label', { id: nextIds[0] }));
 }
 
 /* An arrow, or its key, goes to the previous or the next passage that holds a statement. It goes through `goTo`, so
@@ -9678,7 +9679,6 @@ async function skipTurn() {
     S.dirty = false;
     clearPending(true);
     drawProgress();
-    say(t('distil.save.skipped'), 2000);
     afterCommit(row);
   } catch (err) { say(err.message, 9000); }
 }
@@ -10101,7 +10101,7 @@ function pairHtml(id) {
     + 'stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 6.5h16M9.5 6.5V4.2h5v2.3M6.2 6.5l.9 13.3h9.8l.9-13.3M10 10.5v6M14 10.5v6"/></svg>'
     + '</button></div>'
     // and the statement's own ES number on a short row of its own at the box's foot, left, once it is saved (esnav)
-    + '<span class="es-pill pair-pill" hidden></span></div>';
+    + '<span class="es-pill pair-pill" role="group" hidden></span></div>';
 }
 
 /* After any change to the pairs: each pair's number, numbered by place, each statement's name, the craft
@@ -15145,7 +15145,14 @@ function distilBoot() {
     S.dirty = true;
     S.lastInput[field.id] = Date.now();
     growField(field);
-    if (field.classList.contains('pair-es')) { pairCount(field.closest('.pair')); runNudges(); esCountDraw(); }
+    if (field.classList.contains('pair-es')) {
+      const pair = field.closest('.pair');
+      const pill = pair.querySelector('.pair-pill');
+      if (pill) pill.hidden = !pill.textContent || !field.value.trim();
+      pairCount(pair);
+      runNudges();
+      esCountDraw();
+    }
     else { markKeyQuotes(); pairsFoldDraw(); }
     drawAct();
   });

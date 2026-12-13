@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Land one trusted, reviewed git patch on main using the shared verification gate."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path.cwd().resolve()
+LOCK = ROOT / ".verify" / "landing.lock"
+
+
+def git(*args, index=None, data=None):
+    env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
+    if index:
+        env["GIT_INDEX_FILE"] = str(index)
+    return subprocess.check_output(["git", *args], cwd=ROOT, env=env, input=data)
+
+
+def sha(name="HEAD"):
+    return git("rev-parse", name).decode().strip()
+
+
+def remote():
+    return git("ls-remote", "--exit-code", "origin", "refs/heads/main").split()[0].decode()
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def clean():
+    return not git("status", "--porcelain", "--untracked-files=all")
+
+
+def on_main(base):
+    return git("symbolic-ref", "-q", "HEAD").strip() == b"refs/heads/main" and sha() == base
+
+
+def gate(*cmd, **expected):
+    # The last stdout line is authoritative. Keep the full output in the caller's log.
+    last = ""
+    with subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True,
+                          env=dict(os.environ, IDIOGRAPH_LAND_PID=str(os.getpid()), **expected)) as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            last = line.rstrip()
+    return last
+
+
+def run(patch, message, index):
+    base = sha()
+    require(on_main(base) and clean(), "start on clean main, including the index")
+    require(remote() == base, "origin/main differs from local main")
+    git("read-tree", base, index=index)
+    git("apply", "--cached", "-", data=patch, index=index)
+    paths = git("diff", "--cached", "--no-renames", "--name-only", "-z", base, index=index)
+    files = [os.fsdecode(p) for p in paths.split(b"\0") if p]
+    require(files and all(not f.startswith(".verify/") for f in files), "empty patch or landing state in patch")
+    added = git("diff", "--cached", "--no-renames", "--diff-filter=A", "--name-only", "-z", base, index=index)
+    if added:
+        ignored = subprocess.run(["git", "check-ignore", "--no-index", "-z", "--stdin"], input=added,
+                                 cwd=ROOT, stdout=subprocess.PIPE)
+        require(ignored.returncode == 1, "patch adds an ignored file")
+    tree = git("write-tree", index=index).decode().strip()
+    require(on_main(base) and clean(), "checkout changed before apply")
+    git("apply", "-", data=patch)
+    try:
+        verdict = gate("./verify")
+        require(re.fullmatch(r"VERIFY: GREEN merge=yes mode=full sha=[a-f0-9]+ tree=\S+ snap=" + tree, verdict),
+                "full gate did not approve the patch tree")
+        require(on_main(base) and remote() == base, "main moved during verification")
+        require(not git("diff", "--cached", "--name-only"), "index changed during verification")
+        git("add", "-A", "--", ".", index=index)
+        require(git("write-tree", index=index).decode().strip() == tree, "checkout changed during verification")
+        verdict = gate("./commit", "-m", message, "--", *files,
+                       IDIOGRAPH_LAND_BASE=base, IDIOGRAPH_LAND_TREE=tree)
+        head = sha()
+        require(verdict == "COMMIT: GREEN sha=" + git("rev-parse", "--short", head).decode().strip()
+                and sha(head + "^") == base and sha(head + "^{tree}") == tree,
+                "commit or tree verification failed")
+    except (Exception, KeyboardInterrupt):
+        if on_main(base) and not git("diff", "--cached", "--name-only"):
+            # Never reverse a changed path or disturb unrelated work. Git applies atomically.
+            git("read-tree", base, index=index)
+            git("add", "-Af", "--", *files, index=index)
+            if git("write-tree", index=index).decode().strip() == tree:
+                git("apply", "--reverse", "-", data=patch)
+            else:
+                print("Patch paths changed. Left the checkout intact for inspection.", file=sys.stderr)
+        raise
+    require(on_main(head) and clean(), "commit made, checkout changed before push")
+    print(f"Local commit {head}. If push fails, inspect origin/main and retry the push, not the patch.", flush=True)
+    git("push", "origin", head + ":refs/heads/main")
+    require(remote() == head, "could not confirm the pushed commit")
+    return head
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("patch", type=Path)
+    parser.add_argument("-m", "--message", required=True)
+    args = parser.parse_args()
+    owner = LOCK / "owner"
+    try:
+        require(not any(os.getenv(k) for k in ("GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE")), "use the checkout directly")
+        require(Path(os.fsdecode(git("rev-parse", "--show-toplevel").strip())).resolve() == ROOT,
+                "run from the repository root")
+        require(args.message.strip(), "provide a commit message")
+        patch = args.patch.read_bytes()
+        LOCK.parent.mkdir(exist_ok=True)
+        try:
+            LOCK.mkdir()
+        except FileExistsError:
+            raise ValueError("landing busy: " + (owner.read_text().strip() if owner.exists() else str(LOCK)))
+        stamp = f"land pid={os.getpid()} {time.ctime()} {args.patch.name} {args.message.splitlines()[0] if args.message else ''}\n"
+        try:
+            owner.write_text(stamp)
+            with tempfile.TemporaryDirectory(dir=LOCK.parent) as folder:
+                head = run(patch, args.message, Path(folder) / "index")
+        finally:
+            if owner.exists() and owner.read_text() == stamp:
+                owner.unlink()
+                LOCK.rmdir()
+    except (ValueError, OSError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
+        print(f"LAND: RED {exc}")
+        return 1
+    print(f"LAND: GREEN sha={head}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

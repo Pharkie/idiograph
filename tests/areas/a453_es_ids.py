@@ -38,7 +38,7 @@ const t = (key, v) => (v ? `${key}:${JSON.stringify(v)}` : key);
 const keyName = (s) => s;
 const S = { data: null, flat: [], stops: [], at: 0 };
 const current = () => S.flat[S.stops[S.at]];
-const box = (text) => { const pill = { hidden: true, textContent: '' }, es = { value: text };
+const box = (text) => { const pill = { hidden: true, textContent: '', setAttribute(k, v) { this[k] = v; } }, es = { value: text };
   return { dataset: {}, pill, es, querySelector(sel) { return sel === '.pair-pill' ? pill : es; } }; };
 let BOXES = [];
 const pairEls = () => BOXES;
@@ -54,6 +54,7 @@ const mk = (spec) => {
 };
 const at = (n) => { S.at = n; drawStep(); return {
   up: $('es-up').disabled, down: $('es-down').disabled, upTitle: $('es-up').title, downTitle: $('es-down').title,
+  labels: [$('es-up').attrs['aria-label'], $('es-down').attrs['aria-label']],
   to: [stmtStop(-1), stmtStop(1)] }; };
 const out = {};
 mk([['a:2', ['ES1']], ['a:3', []], ['a:4', ['ES2', 'ES3'], true], ['a:5', []], ['a:6', ['ES4', 'ES5', 'ES6']],
@@ -68,6 +69,8 @@ out.pills = (() => {
   BOXES = [box('first'), box('second'), box('')];
   pairOrdinals(); drawStep();
   const saved = shown();
+  BOXES[0].es.value = '  '; drawPills(current()); out.cleared = shown();
+  BOXES[0].es.value = 'first'; drawPills(current()); out.restored = shown();
   // a statement added after the save has no ordinal, so no pill, and one deleted and saved renumbers the rest
   BOXES.push(box('typed since')); BOXES[3].dataset.ord = ''; drawStep();
   const added = shown();
@@ -179,6 +182,11 @@ def test_es_ids(scratch):
           out["last"]["down"] is True and out["last"]["up"] is False and out["last"]["to"][1] == -1
           and out["noStatements"]["up"] is True and out["noStatements"]["down"] is True,
           str([out["last"], out["noStatements"]]))
+    check("453: accessible arrow labels identify the target or say why the arrow is disabled",
+          out["first"]["labels"][0] == "distil.step.no_previous" and "ES4" in out["first"]["labels"][1]
+          and "ES6" in out["last"]["labels"][0] and out["last"]["labels"][1] == "distil.step.no_next")
+    check("453: clearing a box hides its pill immediately and restoring its text brings the same id back",
+          out["cleared"] == [None, "ES5", None] and out["restored"] == ["ES4", "ES5", None])
     check("453: another speaker's turn holding statements is passed, never landed on",
           out["other"]["to"] == [0, 4], str(out["other"]))
     check("453: each saved statement's own box carries its own ES id and an empty or unsaved one carries none, and after "

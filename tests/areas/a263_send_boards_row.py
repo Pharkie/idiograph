@@ -1,12 +1,12 @@
-"""Area 263: Share a copy's Boards row (26 October 2026, Adam's option A): one row of radios, Current board
+"""Area 263: Share a copy's Boards row (26 October 2026, Adam's option A): one row of radios, primary board
 only and All boards, under the card's choice in both its forms, there only when a board file that would go
 holds two or more boards, All boards to start. The card's own code runs in node on what /api/send-list
 answers for an invented project, its rows drawn from the real list, and the choice it makes goes to the
 window's send (/api/send-project) and a browser's download (/project/send), whose files are read back:
-Current board only sends each board file with its current board alone, All boards sends them whole.
+Primary board only sends each board file with its current board alone, All boards sends them whole.
 
 The fixtures are invented: a project on keeping bees, two made-up participants, Hollis with three boards
-(Board 2 the Current board) and Petra with one, and GETs of two boards."""
+(Board 2 the primary board) and Petra with one, and GETs of two boards."""
 from __future__ import annotations
 
 import json
@@ -129,7 +129,7 @@ def test_send_boards_row(scratch: Path):
         single = routes.send_list(root)
         made = [board("new", "--show", "Hollis", "--from", str(plan), "--note", "Another board") for _ in range(2)]
         made.append(board("current", "Hollis", "Board 2", "--note", "Go with Board 2"))
-        check("263: Hollis has three boards, Board 2 the Current board", all(ok for ok, _ in made), " ".join(e for _, e in made))
+        check("263: Hollis has three boards, Board 2 the primary board", all(ok for ok, _ in made), " ".join(e for _, e in made))
         (root / "idiograph-gets.json").write_text(json.dumps({
             "schema": 1, "cases": {"P1 - Hollis": {}, "P2 - Petra": {}}, "current": "g2", "chosen": "g2",
             "boards": [{"id": "g1", "name": "Board 1", "gets": []}, {"id": "g2", "name": "Board 2", "gets": []}]}),
@@ -145,7 +145,7 @@ def test_send_boards_row(scratch: Path):
         got = json.loads(run.stdout)
         for name in ("whole", "choose"):
             g = got[name]
-            check(f"263: {name}: the Boards row is there, All boards to start, and the card sends all until Current board "
+            check(f"263: {name}: the Boards row is there, All boards to start, and the card sends all until primary board "
                   "only is chosen",
                   g["shown"] and g["start"]["all"] and not g["start"]["current"] and g["before"]["boards"] == "all"
                   and g["card"]["boards"] == "current", json.dumps(g))
@@ -196,7 +196,7 @@ def test_send_boards_row(scratch: Path):
             routes.send_zip(dl, {"root": str(root), "card": json.dumps(card)})
             (out_dir / f"{name}-{which}-browser.idiograph").write_bytes(dl.wfile.getvalue())
             browser = boards_in(out_dir / f"{name}-{which}-browser.idiograph") if dl.status == 200 else None
-            said = "Current board only" if which == "current" else "All boards"
+            said = "Primary board only" if which == "current" else "All boards"
             check(f"263: {name}, {said}: the window's send and a browser's download both hold Hollis's "
                   f"{', '.join(expect[0])}{'' if expect[1] is None else ' and GETs ' + ', '.join(expect[1])}",
                   window == expect and browser == expect, f"window {window} browser {browser} status {dl.status}")

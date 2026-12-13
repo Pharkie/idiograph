@@ -104,7 +104,7 @@
   "agentchanges.op.board_note": "Wrote the board's note",
   "agentchanges.op.board_restore": "Restored a revision of a board",
   "agentchanges.op.board_revision": "Saved a revision of a board",
-  "agentchanges.op.board_current": "Made a board the Current board",
+  "agentchanges.op.board_current": "Made a board the primary board",
   "agentchanges.op.board_complete": "Marked the PETs complete, or reopened them",
   "agentchanges.op.board_copy": "Copied a PET to another board",
   "agentchanges.op.board_canvas": "Put a board on the canvas",

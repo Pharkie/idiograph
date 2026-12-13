@@ -2,8 +2,8 @@
 parity check in area 261). The PETs screen's Mark PETs complete and Reopen PETs call `/api/themes-versions`
 with `complete` and `reopen`, and `board complete` (with `--reopen`) and MCP's `board_complete` call the
 route's own function, `themes.version_op`. Each check runs the page's call on one project and the agent's op
-on its twin and finds the same file written, the dry run writing nothing, History left alone, and complete
-refused in the route's words while no board is marked current.
+on its twin and finds the same file written, the dry run writing nothing, History left alone, and the primary
+board used even before an explicit choice.
 
 The fixtures are invented: a project on mending nets on a harbour wall, one made-up participant."""
 from __future__ import annotations
@@ -19,7 +19,7 @@ from . import support
 
 def test_pets_complete_op(scratch: Path):
     print("\n270. PETs marked complete and reopened by an agent: board complete and --reopen, the page's own route, "
-          "the dry run, History left alone and the refusal while no board is current (26 October)")
+          "the dry run, History left alone and the default primary board (26 October)")
     import cli
     import mcp_server
     import server as server_mod
@@ -75,30 +75,22 @@ def test_pets_complete_op(scratch: Path):
     try:
         made = [run(start, "board", "new", "--show", "Bram", "--from", str(plan), "--note", "His first board", "--tool", "Claude Code"),
                 run(start, "board", "fresh", "Bram", "--note", "A second board", "--tool", "Claude Code")]
-        check("270: the fixture's two boards are made, neither marked current",
+        check("270: the fixture's two boards are made, the first primary",
               all(m[0] == 0 for m in made) and len(themes_of(start)["boards"]) == 2
-              and themes_mod.chosen_of(themes_of(start)) is None, json.dumps([[m[0], m[2]] for m in made]))
+              and themes_mod.chosen_of(themes_of(start)) == "v1", json.dumps([[m[0], m[2]] for m in made]))
         shutil.copytree(start.parent, agent.parent)
         twin()
 
-        # 1. no board marked current: refused in the route's words, the dry run too, nothing written
+        # 1. a legacy file without an explicit choice keeps the same board across reads.
+        for folder in (agent, page):
+            legacy = themes_of(folder)
+            legacy.pop("chosen", None)
+            legacy["current"] = "v1"
+            themes_mod.write(folder / "P1 - Bram" / book.name, legacy)
         before = themes_of(agent)
-        code, _x, err = run(agent, "board", "complete", "Bram", "--dry-run")
-        code2, _y, err2 = run(agent, "board", "complete", "Bram", "--note", "Her PETs are done", "--tool", "Claude Code")
-        try:
-            as_page({"op": "complete"}, page)
-            said = ""
-        except WorkbookError as exc:
-            said = str(exc)
-        check("270: complete with no Current board is refused with the route's line, its dry run too, nothing written",
-              code != 0 and code2 != 0 and said == themes_mod.NO_CURRENT and themes_mod.NO_CURRENT in err
-              and themes_mod.NO_CURRENT in err2 and themes_of(agent) == before and themes_of(page) == before,
-              f"{err} | {err2} | {said}")
-
-        code, _x, err = run(agent, "board", "current", "Bram", "Board 1", "--note", "Go with board 1", "--tool", "Claude Code")
-        check("270: Board 1 marked current for the rest", code == 0 and themes_mod.chosen_of(themes_of(agent)) == "v1", err)
-        twin()
-
+        check("270: both installations resolve the legacy primary without changing the file",
+              themes_mod.chosen_of(before) == "v1" and "chosen" not in themes_of(agent)
+              and themes_of(page) == before)
         # 2. complete: the dry run writes nothing, then the mark the page's call makes, History alone
         before = themes_of(agent)
         code, dry, err = run_json(agent, "board", "complete", "Bram", "--dry-run")

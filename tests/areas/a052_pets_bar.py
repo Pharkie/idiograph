@@ -39,10 +39,10 @@ def test_pets_bar(scratch):
     op = lambda name, **extra: idiograph_routes.api_themes_versions(dict({"workbook": str(work), "op": name}, **extra))
     try:
         opened = idiograph_routes.api_themes({"workbook": str(work)})
-        check("113: a case with no themes file opens with no Current board, and writes nothing",
-              opened["chosen"] is None and not themes_mod.themes_path(work).exists())
+        check("113: a case with no themes file opens with the first board primary, and writes nothing",
+              opened["chosen"] == "v1" and not themes_mod.themes_path(work).exists())
         first = op("choose", id="v1")
-        check("113: a file with one board marks nothing by itself, and choose marks it beside current, never in its place",
+        check("113: a file with one board keeps its primary beside current, never in its place",
               first["chosen"] == "v1" and first["current"] == "v1" and file()["chosen"] == "v1"
               and list(file()).index("chosen") == list(file()).index("current") + 1
               and list(file()).index("chosen") < list(file()).index("boards"))
@@ -61,15 +61,16 @@ def test_pets_bar(scratch):
         moved = op("choose", id="v3")
         check("113: marking another board moves the mark, one Current board at most",
               moved["chosen"] == "v3" and file()["chosen"] == "v3" and moved["current"] == "v3")
-        cleared = op("choose", id=None)
-        check("113: choose with null clears the mark, and the file then carries none",
-              cleared["chosen"] is None and "chosen" not in file() and cleared["current"] == "v3")
-        check("113: choose of a board the file does not hold is refused, and the mark stays as it was",
-              "no longer in the themes file" in refused(lambda: op("choose", id="v9")) and "chosen" not in file())
+        stamp = themes_mod.themes_path(work).read_bytes()
+        check("113: missing, empty and null choices are refused without writing",
+              all(refused(lambda: op("choose", **payload)) for payload in ({}, {"id": ""}, {"id": None}))
+              and themes_mod.themes_path(work).read_bytes() == stamp)
+        check("113: a missing board is refused without changing the primary",
+              "no longer in the themes file" in refused(lambda: op("choose", id="v9")) and file()["chosen"] == "v3")
         op("choose", id="v2")
         gone = op("delete", id="v2")
-        check("113: deleting the Current board clears the mark, and deleting another leaves it",
-              gone["chosen"] is None and "chosen" not in file())
+        check("113: deleting the primary passes the choice to the open active board",
+              gone["chosen"] == file()["chosen"] == "v3")
         op("choose", id="v1")
         kept = op("delete", id="v3")
         check("113: deleting a board that is not the Current one keeps the mark where it was",
@@ -82,18 +83,27 @@ def test_pets_bar(scratch):
               "Current board" not in head and "Juno (Board 1)" in printed
               and "Current board" not in printed_other.split("</header>", 1)[0])
         check("113: the board ops route names choose, and `chosen_of` reads only a board the file holds",
-              "choose" in themes_mod.OPS and themes_mod.chosen_of({"chosen": "v7", "boards": [{"id": "v1"}]}) is None
+              "choose" in themes_mod.OPS and themes_mod.chosen_of({"chosen": "v7", "boards": [{"id": "v1"}]}) == "v1"
               and themes_mod.chosen_of({"chosen": "v1", "boards": [{"id": "v1"}]}) == "v1"
               and themes_mod.chosen_of(None) is None and "`choose`" in inspect.getsource(idiograph_routes.api_themes_versions))
+        # A legacy file can open on a different canvas. Reading must not migrate it or lose the old source.
+        import project_pack
+        legacy = {"boards": [{"id": "v1"}, {"id": "v2", "archived": "2026-12-13"}], "current": "v2"}
+        check("113: legacy archived canvas is not the default export, but an explicit archived primary is",
+              themes_mod.chosen_of(legacy) == "v1" and project_pack.board_going(legacy)["id"] == "v1"
+              and project_pack.board_going(dict(legacy, chosen="v2"))["id"] == "v2" and "chosen" not in legacy)
+        merged = themes_mod.with_own(legacy, {"boards": [{"id": "mine"}], "current": "mine"})
+        check("113: a member opening a private board does not override the owner's implicit primary",
+              merged["current"] == "mine" and themes_mod.chosen_of(merged) == "v1")
     finally:
         server_mod.ROOT_OVERRIDE = saved_root
 
     # ── B. the Current board on the page
     menu = fn(js, "thVmenuDraw")
-    check("113: it carries Mark as current, or Unmark current on the Current board, for the board on the canvas",
-          "marked ? t('themes.board.unmark') : t('themes.board.mark')" in menu and 'data-vop="choose"' in menu
-          and "else if (what === 'choose') thChoose();" in js
-          and "thBoardOp('choose', { id: TH.chosen === TH.meta.id ? null : TH.meta.id })" in fn(js, "thChoose"))
+    check("113: the menu can set the primary but cannot clear it",
+          "themes.board.unmark" not in menu and 'data-vop="choose"' in menu
+          and "else if (what === 'choose') thChoose(id);" in js
+          and "thBoardOp('choose', { id })" in fn(js, "thChoose"))
     check("113: the page takes the mark from every answer, and a server from before it says to restart",
           "TH.chosen = data.chosen || null;" in fn(js, "thLoad")
           and "TH.choosable = Object.prototype.hasOwnProperty.call(data, 'chosen');" in fn(js, "thLoad")
@@ -135,12 +145,20 @@ TH.lastPick = null; TH.panel = { kind: 'card', id: 'S:1:0' };
 out.held = thPanelPick();
 TH.panel = null;
 out.first = thPanelPick();
+TH.meta = { id: 'v1' };
+TH.boards = [{ id: 'v1' }];
+TH.known = { v1: true };
+TH.chosen = 'v1';
+thTakeOwnId('v1', 'o1');
+out.privatePrimary = [TH.meta.id, TH.boards[0].id, TH.chosen];
 console.log(JSON.stringify(out));
 """, encoding="utf-8")
     run = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8")
     if run.returncode != 0:
         return check("114: the Inspector's model runs in node", False, run.stderr.strip()[:300])
     out = json.loads(run.stdout)
+    check("114: a provisional board keeps the Primary mark when the server assigns its private id",
+          out["privatePrimary"] == ["o1"] * 3, str(out))
     check("114: in node, nothing selected shows nothing, one selected shows that one",
           out["none"] is None and out["one"] == {"kind": "card", "id": "S:1:0"}, str(out))
     check("114: in node, with several selected the Inspector shows the one clicked last, a card or a label",

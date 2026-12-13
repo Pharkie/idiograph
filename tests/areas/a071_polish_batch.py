@@ -82,8 +82,8 @@ def test_polish_batch(scratch):
         op = lambda name, **extra: idiograph_routes.api_themes_versions(dict({"workbook": str(work), "op": name}, **extra))
         op("new")
         lone = op("delete", id="v2")
-        check("169: a file that never marked a board marks nothing when one board is left",
-              lone["chosen"] is None and "chosen" not in file() and [v["id"] for v in lone["versions"]] == ["v1"])
+        check("169: the only board left is primary",
+              lone["chosen"] == file()["chosen"] == "v1" and [v["id"] for v in lone["versions"]] == ["v1"])
         op("choose", id="v1")
         made = op("new")["current"]
         passed = op("delete", id="v1")
@@ -94,12 +94,12 @@ def test_polish_batch(scratch):
         middle = op("new")["versions"][1]["id"]
         op("choose", id=middle)
         gone = op("delete", id=middle)
-        check("169: with two or more boards left the mark goes nowhere, and nothing is said",
-              gone["chosen"] is None and "chosen" not in file() and len(gone["versions"]) == 2
+        check("169: with two active boards left, the open board becomes primary",
+              gone["chosen"] == gone["current"] == file()["chosen"] and len(gone["versions"]) == 2
               and set(gone) == set(passed))
         check("169: the page takes the mark from the delete's answer, so an old server's answer leaves it off",
               "thLoad(data);" in fn(js, "thDeleteGo") and "TH.chosen = data.chosen || null;" in fn(js, "thLoad")
-              and "data[\"chosen\"] = str(versions[0].get(\"id\"))" in inspect.getsource(themes_mod.version_op))
+              and "primary_after_delete(versions, current, board_after_delete(versions, at))" in inspect.getsource(themes_mod.version_op))
 
         # ── 2. a statement edited in place is carried to the other boards that held its words
         edit_root = scratch / "polish-edit-root"
@@ -165,24 +165,19 @@ def test_polish_batch(scratch):
         check("6: the recent list carries the same name, read the way the listing reads it",
               [(r["case"], r["board"]) for r in cases["recent"]] == [("Juno", name)],
               str([(r["case"], r.get("board")) for r in cases["recent"]]))
-        op("choose", id=None)
-        check("6: a file with no mark gives no name, and nothing is written by the listing",
-              themes_mod.chosen_name(work) is None and idiograph_routes.api_cases({})["cases"][0].get("board") is None)
-        head_only = themes_mod.themes_path(wren)
-        head_only.parent.mkdir(parents=True, exist_ok=True)
-        head_only.write_text('{\n "schema": 2,\n "current": "v1",\n "boards": [ not json at all', encoding="utf-8")
-        parsed = []
-        real_loads = themes_mod.json.loads
-        themes_mod.json.loads = lambda *a, **k: parsed.append(1) or real_loads(*a, **k)
-        try:
-            unmarked = themes_mod.chosen_name(wren)
-        finally:
-            themes_mod.json.loads = real_loads
-        head_only.write_text('{\n "current": "v1",\n "chosen": "v9",\n "boards": [{"id": "v1", "name": "Board 1"}]\n}',
-                             encoding="utf-8")
-        check("6: a file whose head carries no mark is never parsed, and a mark naming a board gone names none",
-              unmarked is None and not parsed and themes_mod.chosen_name(wren) is None
-              and themes_mod.chosen_name(root / "nowhere.xlsx") is None)
+        legacy = themes_mod.themes_path(wren)
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_text('{"schema":2,"current":"v2","boards":[{"id":"v1","name":"One"},{"id":"v2","name":"Two"}]}',
+                          encoding="utf-8", newline="\n")
+        snapshot = legacy.read_bytes()
+        check("6: old boards use the last open board as primary without writing",
+              themes_mod.chosen_name(wren) == "Two" and legacy.read_bytes() == snapshot)
+        legacy.write_text('{"current":"v1","chosen":"v9","boards":[{"id":"v1","name":"Board 1"}]}',
+                          encoding="utf-8", newline="\n")
+        check("6: a stale choice falls back to a real board", themes_mod.chosen_name(wren) == "Board 1")
+        legacy.write_text("not json", encoding="utf-8", newline="\n")
+        check("6: unreadable and absent files still name no board",
+              themes_mod.chosen_name(wren) is None and themes_mod.chosen_name(root / "nowhere.xlsx") is None)
     finally:
         server_mod.ROOT_OVERRIDE, server_mod.STATE_PATH, server_mod.STATE_MEMORY = kept
 

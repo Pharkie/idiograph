@@ -171,7 +171,7 @@ def test_timepoint_boards(scratch):
         check("235: each timepoint keeps its own boards and Current board: T1's PETs in T1's file, T2's in T2's",
               [g["label"] for g in held1["boards"][0]["groups"]] == ["Order expected", "A shed unopened"]
               and [g["label"] for g in held2["boards"][0]["groups"]] == ["Learning from neighbours"]
-              and held2.get("chosen") == t2["version"]["id"] and "chosen" not in held1, str(held2.get("chosen")))
+              and held2.get("chosen") == t2["version"]["id"] and held1.get("chosen") == t1["version"]["id"], str(held2.get("chosen")))
         again = state(book, timepoint=2)
         check("235: T2's canvas opens again on its own PETs",
               [g["label"] for g in again["groups"]] == ["Learning from neighbours"], str(again["groups"]))

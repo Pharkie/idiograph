@@ -320,12 +320,12 @@ console.log(JSON.stringify({
         themes_mod.version_op(juno, "switch", {"id": made_board.get("id")}, "Juno")
         bid = made_board.get("id")
         others = [b for b in themes_mod.boards_of(themes_mod.load(juno)) if b.get("id") != bid]
-        target = others[0] if others else None
+        target = others[-1] if others else None
         tname = target.get("name") if target else ""
         held = side.read_bytes()
         code, out, err = cmd("board", "current", "Juno", tname, "--dry-run")
         check("92: board current's dry run says what it would mark and writes nothing",
-              code == 0 and out.startswith(f"Dry run, nothing was written. It would mark {tname} as the Current board on Juno")
+              code == 0 and out.startswith(f"Dry run, nothing was written. It would mark {tname} as the primary board on Juno")
               and side.read_bytes() == held, out + err)
         code, out, err = cmd("board", "current", "Juno", tname)
         check("92: board current needs his request, as every write does", code == 1 and err.strip() == idiograph_cli.NO_REQUEST and side.read_bytes() == held)
@@ -334,7 +334,7 @@ console.log(JSON.stringify({
         data = themes_mod.load(juno)
         marked = themes_mod.find_version(data, target.get("id")) if target else {}
         last = themes_mod.history_of(marked)[-1] if marked and themes_mod.history_of(marked) else {}
-        check("92: board current marks the Current board through choose, and records it in that board's History with who and why",
+        check("92: board current marks the primary board through choose, and records it in that board's History with who and why",
               code == 0 and themes_mod.chosen_of(data) == target.get("id") and answer.get("changed") is True
               and last.get("name") == "Before an agent's change"
               and (last.get("made") or {}).get("tool") == "Claude Code" and (last.get("made") or {}).get("request") == "Go with this one for now"
@@ -342,7 +342,7 @@ console.log(JSON.stringify({
         held = side.read_bytes()
         code, out, err = cmd("board", "current", "Juno", tname, "--note", "Again")
         check("92: a board marked already writes nothing, and the file still validates",
-              code == 0 and out.strip() == f"{tname} is the Current board already. Nothing was written." and side.read_bytes() == held
+              code == 0 and out.strip() == f"{tname} is the primary board already. Nothing was written." and side.read_bytes() == held
               and cmd("validate")[0] == 0, out + err)
 
         # MCP: board_current, and board_new with groups

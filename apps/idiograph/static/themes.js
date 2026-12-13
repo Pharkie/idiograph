@@ -2490,7 +2490,7 @@ async function themesBack() {
 async function themesLeave() {
   thTitleDone(true);
   thNoteDone(true);
-  // a name or a note open in the board menu is kept, the way a click away keeps it
+  // Only Save or Enter commits the board details.
   thVmenu(false);
   // a revision on view goes, and the board itself is what is saved
   thViewEnd();
@@ -6216,6 +6216,7 @@ async function thSaveOnce() {
    (ownboards, themes.write_own) */
 function thTakeOwnId(was, now) {
   TH.meta.id = now;
+  if (TH.chosen === was) TH.chosen = now;
   TH.meta.own = true;
   for (const b of TH.boards || []) if (b.id === was) Object.assign(b, { id: now, own: true });
   if (was in TH.known) { TH.known[now] = TH.known[was]; delete TH.known[was]; }
@@ -8096,6 +8097,7 @@ function thDrawBoard() {
   const name = (TH.meta && TH.meta.name) || '';
   const chosen = !!name && TH.chosen === TH.meta.id;
   $('th-board-name').textContent = name;
+  thPhaseDraw();
   $('th-board-chosen').hidden = !chosen;
   $('th-board').hidden = !name;
   $('th-board-sep').hidden = !name;
@@ -8106,98 +8108,84 @@ function thDrawBoard() {
 }
 
 function thVmenu(open) {
-  if (!open && TH.vedit) thVCommit();
+
   if (open && TH.casemenu) thCasemenu(false);
   TH.vmenu = !!open;
   TH.vedit = null;
   $('th-vmenu').hidden = !open;
   $('th-board').setAttribute('aria-expanded', String(!!open));
-  if (open) { thVmenuDraw(); thVmenuPlace(); }
+  if (open) { thVmenuDraw(); thVmenuPlace(); menuFirst($('th-vmenu')); }
 }
 
 function thVmenuPlace() {
   const menu = $('th-vmenu');
   const anchor = $('th-board').hidden ? $('th-case') : $('th-board');
-  const box = anchor.getBoundingClientRect();
+  const box = (anchor.closest('.th-boardname') || anchor).getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(box.left - 6, window.innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${box.bottom + 8}px`;
+  menu.style.maxHeight = `${Math.max(120, window.innerHeight - box.bottom - 16)}px`;
 }
 
-/* Every board by name, the one on the canvas ticked, the Current board with its mark and the word
-   Current after its name, each with its note under it. Then, under the name of the board on the
-   canvas, what it can do: Rename, Add a note or Edit the note, Duplicate, Mark as current or Unmark
-   current, Save a revision and Delete this board. Then, after a hairline and under New, New board.
-   Rename and the note open a box in the place of the name or the
-   note, and Save a revision a box for its name in its place. */
+/* Opening, editing and choosing the Primary board are separate actions. */
 function thVmenuDraw(said = '') {
-  // the manual entry the line under the menu links, set by the refusal that made it and gone with the line
   const means = said ? TH.vmeans || '' : '';
   if (!said) TH.vmeans = '';
-  const cur = TH.meta ? TH.meta.id : null;
-  const one = TH.boards.length < 2 || (!(TH.meta && TH.meta.archived) && TH.boards.filter((v) => !v.archived).length < 2);
-  // the boards in use first, then an Archived section at the foot, folded with its count (archive, 13 December 2026),
-  // open of itself while the board on the canvas is in it
-  const active = TH.boards.filter((v) => !v.archived);
-  const shelved = TH.boards.filter((v) => v.archived);
+  const cur = TH.meta && TH.meta.id;
+  const active = TH.boards.filter((b) => !b.archived);
+  const shelved = TH.boards.filter((b) => b.archived);
+  const locked = TH.mode !== 'gets' && typeof tmbTheirsTip === 'function' ? tmbTheirsTip(true) : '';
   const row = (ver) => {
     const on = ver.id === cur;
-    const mark = ver.id === TH.chosen
-      ? `<span class="th-vchosen" title="${escAttr(t('themes.board.current_tip'))}">${TH_CHOSEN_ICON}<span class="th-vchosen-word">${esc(t('themes.board.current'))}</span></span>` : '';
-    const shelf = ver.archived ? `<span class="th-varchmark">${esc(t('themes.board.archived_mark'))}</span>` : '';
-    const name = on && TH.vedit === 'name'
-      ? `<input type="text" class="th-vedit" id="th-vedit-name" value="${escAttr(ver.name)}" spellcheck="false" aria-label="${escAttr(t('themes.board.name_label'))}">`
-      : `<span class="th-vline"><span class="th-vlabel">${esc(ver.name)}</span>${thWithAi(ver.with_ai)}${ver.own && typeof tmbOwnMark === 'function' ? tmbOwnMark() : ''}${shelf}${mark}</span>`;
-    const note = on && TH.vedit === 'note'
-      ? `<textarea class="th-vedit" id="th-vedit-note" rows="3" spellcheck="true" placeholder="${escAttr(t('themes.board.note_placeholder'))}" aria-label="${escAttr(t('themes.board.note_label'))}">${esc(ver.note || '')}</textarea>`
-      : (ver.note ? `<span class="th-vnote" title="${escAttr(ver.note)}">${esc(ver.note)}</span>` : '');
-    // the PETs marked complete, with a small tick and the date, on the board it was marked on
+    const id = escAttr(ver.id);
+    const one = !ver.archived && active.length < 2;
+    const reason = ver.own ? '' : locked;
+    const primary = ver.id === TH.chosen;
+    const text = (action) => escAttr(action + ' · ' + ver.name);
+    const button = (op, label, path, why) => `<button type="button" class="ghost th-vtool" data-vop="${op}" tabindex="-1"
+      title="${why ? escAttr(why) : text(label)}" aria-label="${text(label)}"${why ? ' disabled' : ''}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg></button>`;
+    const start = `<div class="th-vitem${on ? ' on' : ''}" data-board="${id}" role="group" aria-label="${escAttr(ver.name)}">`;
+    if (on && TH.vedit) {
+      return start + `<div class="th-vfields">
+        <label for="th-vedit-name">${esc(t('themes.board.name_label'))}</label>
+        <input type="text" class="th-vedit" id="th-vedit-name" value="${escAttr(ver.name)}" required>
+        <label for="th-vedit-note">${esc(t('themes.board.description'))} <span id="th-vlength">${(ver.note || '').length}/50</span></label>
+        <input type="text" class="th-vedit" id="th-vedit-note" maxlength="50" value="${escAttr(ver.note || '')}" placeholder="${escAttr(t('themes.board.note_placeholder'))}">
+        <div class="th-vbuttons"><small>${esc(t('themes.board.keys'))}</small>
+          <button class="ghost small" type="button" data-vop="cancel">${esc(t('themes.board.cancel'))}</button>
+          <button class="primary small" type="button" data-vop="save">${esc(t('themes.board.save'))}</button></div></div></div>`;
+    }
     const done = TH.done && ver.id === TH.done.board
       ? `<span class="th-vdone">${TH_TICK_ICON}${esc(t('themes.board.complete', { units: TH.mode === 'gets' ? thGetWord(true) : t('themes.unit.pets') }))}<span class="th-vdone-date">${esc(dayOf(TH.done.at))}</span></span>` : '';
-    return on
-      ? `<div class="th-vitem on"><span class="th-vcheck">${TH_TICK_ICON}</span><span class="th-vtext">${name}${done}${note}</span></div>`
-      : `<button type="button" class="ghost th-vitem" tabindex="-1" data-switch="${escAttr(ver.id)}"><span class="th-vcheck"></span><span class="th-vtext">${name}${done}${note}</span></button>`;
+    const label = on ? t('themes.board.edit_details') : t('themes.board.open');
+    return start + `<button type="button" class="ghost th-vtitle" tabindex="-1" ${on ? 'data-vop="edit" aria-current="true"' : 'data-switch="' + id + '"'}
+      title="${on && reason ? escAttr(reason) : text(label)}" aria-label="${text(label)}"${on && reason ? ' disabled' : ''}>
+      <span class="th-vcheck">${on ? TH_TICK_ICON : ''}</span><span class="th-vtext">
+      <span class="th-vline"><span class="th-vlabel">${esc(ver.name)}</span>${thWithAi(ver.with_ai)}${ver.own && typeof tmbOwnMark === 'function' ? tmbOwnMark() : ''}</span>
+      ${ver.note ? `<span class="th-vnote" title="${escAttr(ver.note)}">${esc(ver.note)}</span>` : ''}${done}</span></button>
+      <label class="th-vradio" title="${locked ? escAttr(locked) : text(primary ? t('themes.board.current') : t('themes.board.mark'))}">
+        <input type="radio" name="th-primary" data-vop="choose" aria-label="${text(t('themes.board.current'))}"${primary ? ' checked' : ''}${locked ? ' disabled' : ''}></label>
+      ${button('duplicate', t('themes.board.duplicate'), 'M8 8h12v12H8zM15 5V3H3v12h2')}
+      ${button(ver.archived ? 'unarchive' : 'archive', ver.archived ? t('themes.board.unarchive') : t('themes.board.archive'),
+        (ver.archived ? 'M12 12V2m-4 4 4-4 4 4' : 'M12 2v10m-4-4 4 4 4-4') + 'M6 7H5L2.5 15v5.5h19V15L19 7h-1M3 15h5l1.5 2.2h5L16 15h5',
+        reason || (one ? t('themes.board.archive_last_tip') : ''))}
+      ${button('delete', t('themes.board.delete'), 'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3M10 10v7M14 10v7', reason || (one ? t('themes.board.last_tip') : ''))}</div>`;
   };
-  let html = `<p class="section-label th-vhead">${esc(t('themes.board.active_boards'))}</p>`;
+  let html = `<div class="section-label th-vhead th-vcolumns">${esc(t('themes.board.active_boards'))}<span title="${escAttr(t('themes.board.current_tip'))}">${esc(t('themes.board.current'))}</span></div>`;
   for (const ver of active) html += row(ver);
   if (shelved.length) {
     const open = TH.vshelf || shelved.some((v) => v.id === cur);
-    html += `<button type="button" class="ghost th-vshelf" tabindex="-1" data-vop="shelf" aria-expanded="${open}"><span class="th-vshelf-mark" aria-hidden="true">${open ? '\u25BE' : '\u25B8'}</span>${esc(t('themes.board.archived_fold', { n: shelved.length }))}</button>`;
+    const marked = !open && shelved.some((v) => v.id === TH.chosen);
+    html += `<button type="button" class="ghost th-vshelf" tabindex="-1" data-vop="shelf" aria-expanded="${open}"><span aria-hidden="true">${open ? '▾' : '▸'}</span>${esc(t('themes.board.archived_fold', { n: shelved.length }))}${marked ? ' · ' + esc(t('themes.board.current')) : ''}</button>`;
     if (open) for (const ver of shelved) html += row(ver);
   }
-  const hasNote = !!(TH.meta && TH.meta.note);
-  const named = (TH.meta && TH.meta.name) || t('themes.board.this');
-  const marked = !!TH.meta && TH.chosen === TH.meta.id;
-  // on a board someone else works on, what would change it is greyed out (ownboards: the one writer refuses it)
-  const theirs = TH.mode !== 'gets' && typeof tmbTheirsTip === 'function' ? tmbTheirsTip() : '';
-  const off = theirs ? ` disabled title="${escAttr(theirs)}"` : '';
-  // what the board on the canvas can do, under its own name in the BOARDS heading's style, then a
-  // hairline and what makes a new one, under NEW
-  html += '<div class="row-menu-rule"></div>'
-    + `<p class="section-label th-vhead th-vscope" title="${escAttr(named)}">${esc(named)}</p>`
-    // the board in a window of its own, for a second screen (20 October)
-    + `<button type="button" class="ghost" tabindex="-1" data-vop="window" title="${escAttr(t('themes.board.window_tip', { name: named }))}">${esc(t('themes.board.window'))}</button>`
-    + `<button type="button" class="ghost" tabindex="-1" data-vop="rename"${off}>${esc(t('themes.board.rename'))}</button>`
-    + `<button type="button" class="ghost" tabindex="-1" data-vop="note"${off}>${esc(hasNote ? t('themes.board.edit_note') : t('themes.board.add_note'))}</button>`
-    + `<button type="button" class="ghost" tabindex="-1" data-vop="duplicate" title="${escAttr(t('themes.board.duplicate_tip', { name: named }))}">${esc(t('themes.board.duplicate'))}</button>`
-    + `<button type="button" class="ghost" tabindex="-1" data-vop="choose"${off || ` title="${escAttr(marked
-      ? t('themes.board.unmark_tip') : t('themes.board.mark_tip'))}"`}>${esc(marked ? t('themes.board.unmark') : t('themes.board.mark'))}</button>`
-    // Archive keeps the board out of the main list and out of the exports, changing nothing on it; with one active
-    // board left it is off, and on an archived board it is Unarchive
-    + (TH.meta && TH.meta.archived
-      ? `<button type="button" class="ghost" tabindex="-1" data-vop="unarchive"${off || ` title="${escAttr(t('themes.board.unarchive_tip', { name: named }))}"`}>${esc(t('themes.board.unarchive'))}</button>`
-      : `<button type="button" class="ghost" tabindex="-1" data-vop="archive"${off || (active.length < 2
-        ? ` disabled title="${escAttr(t('themes.board.archive_last_tip'))}"` : ` title="${escAttr(t('themes.board.archive_tip', { name: named }))}"`)}>${esc(t('themes.board.archive'))}</button>`)
-    + (TH.vedit === 'revision'
-      ? `<div class="th-vrev"><input type="text" class="th-vedit" id="th-vedit-rev" placeholder="${escAttr(t('themes.revision.name_placeholder'))}" spellcheck="true" aria-label="${escAttr(t('themes.revision.name_label'))}">`
-        + `<button type="button" class="ghost small" tabindex="-1" data-vop="revision-go">${esc(t('themes.revision.save'))}</button></div>`
-      : `<button type="button" class="ghost" tabindex="-1" data-vop="revision"${off || ` title="${escAttr(t('themes.revision.keep_tip'))}"`}>${esc(t('themes.revision.keep'))}</button>`)
+  html += ''
     // Send board, to whoever works on this participant, with Working together on (team_board.js)
     + (TH.mode !== 'gets' && typeof tmbMenuItem === 'function' ? tmbMenuItem() : '')
     // on the GETs screen, a card for each sub-theme of the study this board has none of (item 193)
     + (TH.mode === 'gets' && !thTa() ? `<button type="button" class="ghost" tabindex="-1" data-vop="subs" title="${escAttr(t('themes.board.subs_tip'))}">${esc(t('themes.board.subs'))}</button>` : '')
     // and every case's PETs in no GET set out in a row for each participant (19 October, way 2)
     + (TH.mode === 'gets' && !thTa() ? `<button type="button" class="ghost" tabindex="-1" data-vop="bypart" title="${escAttr(GT_BY_TIP)}">${esc(t('themes.board.by_participant'))}</button>` : '')
-    + `<button type="button" class="ghost btn-remove" tabindex="-1" data-vop="delete"${off || (one ? ` disabled title="${escAttr(t('themes.board.last_tip'))}"` : '')}>${esc(t('themes.board.delete'))}</button>`
     + '<div class="row-menu-rule"></div>'
     + `<p class="section-label th-vhead">${esc(t('themes.board.new_head'))}</p>`
     // on PETs a new board offers both starts (Adam, 20 October): every statement waiting in the sidebar, or
@@ -8206,8 +8194,27 @@ function thVmenuDraw(said = '') {
       ? `<button type="button" class="ghost" tabindex="-1" data-vop="new" title="${escAttr(t('themes.board.new_tip'))}">${esc(t('themes.board.new'))}</button>`
       : `<button type="button" class="ghost" tabindex="-1" data-vop="new" title="${escAttr(t('themes.board.new_empty_tip'))}">${esc(t('themes.board.new_empty'))}</button>`
         + `<button type="button" class="ghost" tabindex="-1" data-vop="new-canvas" title="${escAttr(t('themes.board.new_canvas_tip'))}">${esc(t('themes.board.new_canvas'))}</button>`);
-  // the PETs phase, the case's and no one board's, last after a hairline: Mark PETs complete on the
-  // Current board, there only while one is marked, and Reopen PETs once it is marked
+  if (said) html += `<p class="th-vsaid">${esc(said)}${means ? ` ${meansLink(means)}` : ''}</p>`;
+  // on GETs the mark of a board marked complete names the GETs, where it is drawn above
+  $('th-vmenu').innerHTML = html;
+  if (typeof menuRoles === 'function') menuRoles($('th-vmenu'));
+  const fields = $('th-vmenu').querySelector?.('.th-vfields');
+  if (!fields) return;
+  for (const child of $('th-vmenu').children) {
+    if (!child.contains(fields)) child.inert = true;
+  }
+  const note = $('th-vedit-note');
+  note.addEventListener('input', () => { $('th-vlength').textContent = note.value.length + '/50'; });
+  fields.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); thVCancel(); }
+    else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); thVSave(); }
+  });
+}
+
+function thPhaseDraw() {
+  let html = '';
   const chosenBoard = TH.boards.find((x) => x.id === TH.chosen);
   const at = TH.done ? whenOf(TH.done.at) : null;
   // the PETs mark is the participant's, so on one someone else works on it is greyed out on every board
@@ -8218,59 +8225,36 @@ function thVmenuDraw(said = '') {
     ? `<button type="button" class="ghost" tabindex="-1" data-vop="pets-reopen"${offAll || ` title="${escAttr(t(at.time ? (TH.done.name ? 'themes.board.done_tip_time_name' : 'themes.board.done_tip_time') : (TH.done.name ? 'themes.board.done_tip_name' : 'themes.board.done_tip'), { day: at.day, time: at.time, name: TH.done.name }))}"`}>${esc(t('themes.board.reopen'))}</button>`
     : `<button type="button" class="ghost" tabindex="-1" data-vop="pets-done"${offAll || (chosenBoard
       ? ` title="${escAttr(t('themes.board.done_mark_tip', { name: chosenBoard.name }))}"` : ` disabled title="${escAttr(t('themes.board.done_first'))}"`)}>${esc(t('themes.board.done_mark'))}</button>`);
-  if (said) html += `<p class="th-vsaid">${esc(said)}${means ? ` ${meansLink(means)}` : ''}</p>`;
-  // on GETs the mark of a board marked complete names the GETs, where it is drawn above
-  $('th-vmenu').innerHTML = html;
-  if (typeof menuRoles === 'function') menuRoles($('th-vmenu'));
-  const revBox = $('th-vedit-rev');
-  if (revBox) {
-    // Enter keeps the revision, under the name typed or none, and Esc leaves the history alone
-    revBox.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); thVmenu(false); thSaveRevision(revBox.value); }
-      else if (e.key === 'Escape') { e.preventDefault(); TH.vedit = null; thVmenuDraw(); }
-    });
-  }
-  const nameBox = $('th-vedit-name');
-  if (nameBox) {
-    nameBox.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); thVSave('name', nameBox.value); }
-      else if (e.key === 'Escape') { e.preventDefault(); TH.vedit = null; thVmenuDraw(); }
-    });
-    nameBox.addEventListener('blur', () => thVSave('name', nameBox.value));
-  }
-  const noteBox = $('th-vedit-note');
-  if (noteBox) {
-    noteBox.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter' && MOD(e)) { e.preventDefault(); thVSave('note', noteBox.value); }
-      else if (e.key === 'Escape') { e.preventDefault(); TH.vedit = null; thVmenuDraw(); }
-    });
-    noteBox.addEventListener('blur', () => thVSave('note', noteBox.value));
-  }
+  $('th-phase').innerHTML = html.replace('<div class="row-menu-rule"></div>', '').replace(' tabindex="-1"', '');
 }
 
 function thVsaid(line) {
-  if (TH.vmenu) thVmenuDraw(line); else say(line, 6000);
+  if (!TH.vmenu && TH.vmeans) {
+    const anchor = TH.vmeans;
+    thVmenu(true);
+    TH.vmeans = anchor;
+  }
+  if (!TH.vmenu || TH.vedit) say(line, 6000);
+  else {
+    thVmenuDraw(line);
+    const menu = $('th-vmenu');
+    const help = menu.querySelector('.means-link');
+    if (help) help.focus(); else menuFirst(menu);
+  }
 }
 
-function thVEdit(kind) {
-  TH.vedit = kind;
+function thVEdit() {
+  TH.vedit = 'name';
   thVmenuDraw();
-  const box = $(kind === 'name' ? 'th-vedit-name' : kind === 'revision' ? 'th-vedit-rev' : 'th-vedit-note');
-  if (!box) return;
-  box.focus();
-  if (kind === 'name') box.select();
-  else box.setSelectionRange(box.value.length, box.value.length);
+  $('th-vedit-name').focus();
+  $('th-vedit-name').select();
 }
 
-/* a box left open when the menu closes keeps what was typed in it, all but a revision's name,
-   which only Enter or Save keeps */
-function thVCommit() {
-  if (TH.vedit === 'revision') return;
-  const box = $(TH.vedit === 'name' ? 'th-vedit-name' : 'th-vedit-note');
-  if (box) thVSave(TH.vedit, box.value);
+function thVCancel() {
+  TH.vedit = null;
+  if (!TH.vmenu) return;
+  thVmenuDraw();
+  $('th-vmenu').querySelector('[data-vop="edit"]')?.focus();
 }
 
 /* Every op waits for the canvas to be saved first, so the file holds what is on the screen, and
@@ -8308,34 +8292,46 @@ function thTakeBoards(data) {
   thDrawBoard();
 }
 
-async function thVSave(kind, value) {
-  if (TH.vedit !== kind || !TH.meta) return;
-  TH.vedit = null;
-  const was = kind === 'name' ? TH.meta.name : (TH.meta.note || '');
-  const now = kind === 'name' ? String(value).trim().replace(/\s+/g, ' ') : String(value).trim();
-  if (now === was || (kind === 'name' && !now)) { if (TH.vmenu) thVmenuDraw(); return; }
-  const data = await thBoardOp(kind === 'name' ? 'rename' : 'note',
-    kind === 'name' ? { id: TH.meta.id, name: now } : { id: TH.meta.id, note: now });
+async function thVSave() {
+  if (!TH.vedit || !TH.meta || TH.busy) return;
+  const box = $('th-vedit-name');
+  const description = $('th-vedit-note');
+  const name = box.value.trim().replace(/\s+/g, ' ');
+  if (!name) { box.value = ''; box.focus(); box.reportValidity(); return; }
+  // Browsers strip line breaks in text inputs. Never silently rewrite a legacy description.
+  const changed = description.value !== (TH.meta.note || '').replace(/[\r\n]/g, '');
+  if (changed && description.value.length > 50) { description.focus(); description.reportValidity(); return; }
+  if (name === TH.meta.name && !changed) { thVCancel(); return; }
+  const body = { id: TH.meta.id, name };
+  if (changed) body.note = description.value.trim();
+  const data = await thBoardOp('rename', body);
   if (!data) return;
   thTakeBoards(data);
-  if (TH.vmenu) thVmenuDraw();
+  thVCancel();
 }
 
 /* Archive and Unarchive change nothing a board holds. Archiving the board on the canvas hands the canvas to the board
    used most recently, which the answer carries as its current board, and the line says so. */
-async function thArchive(on) {
+async function thArchive(on, id = TH.meta.id) {
   if (!TH.meta) return;
   const was = TH.meta;
-  const data = await thBoardOp(on ? 'archive' : 'unarchive', { id: was.id });
+  const data = await thBoardOp(on ? 'archive' : 'unarchive', { id });
   if (!data) return;
   if (data.version && data.version.id !== was.id) {
     thVmenu(false);
     thLoad(data);
+    $('th-board')?.focus();
     say(t('themes.board.archived_moved', { name: was.name, to: data.version.name }), 6000);
     return;
   }
   thTakeBoards(data);
-  if (TH.vmenu) thVmenuDraw();
+  if (TH.vmenu) {
+    thVmenuDraw();
+    const menu = $('th-vmenu');
+    const item = [...menu.querySelectorAll('[data-board]')].find((el) => el.dataset.board === id);
+    const target = item?.querySelector('[data-vop="archive"], [data-vop="unarchive"]') || menu.querySelector('[data-vop="shelf"]');
+    if (target && !target.disabled) target.focus(); else menuFirst(menu);
+  }
 }
 
 /* a switch writes only which board is current: the one he leaves was saved as he went */
@@ -8345,20 +8341,24 @@ async function thSwitch(id) {
   if (!data) return;
   thVmenu(false);
   thLoad(data);
+  $('th-board')?.focus();
 }
 
 /* New is every card back in the pile, Duplicate a copy of this one to try another grouping. Both
    go on the canvas at once, with the name open in the menu to be typed over. */
-async function thMakeBoard(op) {
+async function thMakeBoard(op, id = TH.meta.id) {
   const canvas = op === 'new-canvas';
   if (canvas) op = 'new';
-  const data = await thBoardOp(op, op === 'duplicate' ? { id: TH.meta.id } : canvas ? { start: 'canvas' } : {});
+  const data = await thBoardOp(op, op === 'duplicate' ? { id } : canvas ? { start: 'canvas' } : {});
   if (!data) return;
   // a copy opens where its original was: the same cards in the same places, at the same view
-  if (op === 'duplicate' && TH.meta && data.version) TH.views[data.version.id] = thViewKept(TH.meta.id);
+  if (op === 'duplicate' && TH.meta && data.version) {
+    const view = id === TH.meta.id ? thViewKept(id) : TH.views[id];
+    if (view) TH.views[data.version.id] = { ...view };
+  }
   thLoad(data, { fit: op === 'new' });
   if (canvas && TH.v) thNewBoardLay();
-  if (TH.vmenu) thVEdit('name');
+  if (TH.vmenu) thVEdit();
 }
 
 /* New board with every statement on the canvas: the pile the server makes, from its sizes, set out again by the
@@ -8380,17 +8380,18 @@ function thNewBoardLay() {
   thSoon();
 }
 
-/* Mark as current, or Unmark current, in the board menu: the board on the canvas marked as the one
-   he is going with, the one to send a supervisor, or the mark taken off. The file keeps it as
-   `chosen`, beside `current`, which stays the board on the canvas. Nothing on the canvas changes,
-   and a server from before it says to restart. */
-async function thChoose() {
+/* Choosing a primary board never switches the board open on the canvas. */
+async function thChoose(id) {
   if (!TH.live || !TH.meta) return;
   if (!TH.choosable) { thVsaid(RESTART_LINE); return; }
-  const data = await thBoardOp('choose', { id: TH.chosen === TH.meta.id ? null : TH.meta.id });
+  if (TH.chosen === id) return;
+  const data = await thBoardOp('choose', { id });
   if (!data) return;
   thTakeBoards(data);
-  if (TH.vmenu) thVmenuDraw();
+  if (TH.vmenu) {
+    thVmenuDraw();
+    $('th-vmenu').querySelector('input:checked')?.focus();
+  }
 }
 
 /* Mark PETs complete, or Reopen PETs, at the foot of the board menu: the PETs phase marked complete
@@ -8412,25 +8413,32 @@ async function thPetsDone(mark) {
   else if (!mark && was) say(t('themes.board.reopened'), 2400);
 }
 
-function thAskDelete() {
-  if (TH.boards.length < 2 || (!TH.meta.archived && TH.boards.filter((x) => !x.archived).length < 2)) { thVsaid(t('themes.board.last')); return; }
+function thAskDelete(id) {
+  const target = TH.boards.find((b) => b.id === id);
+  if (!target) return;
+  if (TH.boards.length < 2 || (!target.archived && TH.boards.filter((x) => !x.archived).length < 2)) { thVsaid(t('themes.board.last')); return; }
   const v = thLiveV();
   const parents = thParents(v);
   const themes = v.groups.filter((g) => parents[g.id] === undefined).length;
   const placed = thCounts(v).placed;
-  const name = TH.meta.name;
-  TH.doomed = TH.meta.id;
-  $('th-confirm-line').textContent = themes
-    ? t('themes.delete.with', { name, held: t('themes.delete.n_pets', { n: themes }), placed: t('themes.delete.n_statements', { n: placed }) })
+  const name = target.name;
+  TH.doomed = id;
+  const gets = TH.mode === 'gets';
+  let line = id !== TH.meta.id ? t('themes.delete.other', { name }) : themes
+    ? t('themes.delete.with', { name, held: t(gets ? 'themes.delete.n_gets' : 'themes.delete.n_pets', { n: themes }),
+        placed: t(gets ? 'themes.delete.n_cards' : 'themes.delete.n_statements', { n: placed }) })
     : t('themes.delete.empty', { name });
-  if (TH.mode === 'gets') {
-    $('th-confirm-line').textContent = themes
-      ? t('themes.delete.with', { name, held: t('themes.delete.n_gets', { n: themes }), placed: t('themes.delete.n_cards', { n: placed }) })
-      : t('themes.delete.empty', { name });
+  if (id === TH.chosen) {
+    const rest = TH.boards.filter((v) => v.id !== id);
+    const at = Math.max(0, TH.boards.indexOf(target) - 1);
+    const next = rest.find((v) => !v.archived && v.id === TH.meta.id)
+      || rest.slice(0, at + 1).reverse().concat(rest.slice(at + 1)).find((v) => !v.archived);
+    if (next) line += ' ' + t('themes.delete.primary', { name: next.name });
   }
+  $('th-confirm-line').textContent = line;
   thVmenu(false);
   show('th-confirm');
-  $('th-confirm-go').focus();
+  $('th-confirm-cancel').focus();
 }
 
 async function thDeleteGo() {
@@ -8442,7 +8450,8 @@ async function thDeleteGo() {
   if (!data) return;
   delete TH.stacks[id];
   if (TH.undoBoard === id) { TH.undoBoard = null; TH.undo = []; TH.redo = []; }
-  thLoad(data);
+  if (TH.meta && TH.meta.id !== id) thTakeBoards(data); else thLoad(data);
+  $('th-board')?.focus();
 }
 
 /* ── the history ── */
@@ -12095,6 +12104,7 @@ const TH_MENUS = {
 
 function thMenuKeys(e) {
   const menu = e.target && e.target.closest && e.target.closest('#th-vmenu, #th-casemenu, #th-xmenu');
+  if (menu && e.target.closest('.th-vfields')) return true;
   if (!menu || e.target.closest('textarea, select, input:not([type="checkbox"]):not([type="radio"])')) return false;
   e.stopPropagation();
   if (menuKeys(e, menu, TH_MENUS[menu.id])) return true;
@@ -12104,13 +12114,14 @@ function thMenuKeys(e) {
 
 function thKeyDown(e) {
   if ($('themes').hidden) { if (TH.kqpop) thKqClose(); return; }
+  if (e.target?.closest?.('#th-phase')) return;
   if (thMenuKeys(e)) return;
   // a quote shown whole goes on Esc, and the canvas hears nothing more of it
   if (TH.kqpop && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); thKqClose(); return; }
   // the delete card goes on Enter, the way the trim card does, and Esc leaves the board alone
   if (!$('th-confirm').hidden) {
-    if (e.key === 'Enter' && !MOD(e)) { e.preventDefault(); e.stopPropagation(); thDeleteGo(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); TH.doomed = null; hide('th-confirm'); }
+    if (e.key === 'Enter' && !MOD(e) && e.target === $('th-confirm-go')) { e.preventDefault(); e.stopPropagation(); thDeleteGo(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); TH.doomed = null; hide('th-confirm'); $('th-board')?.focus(); }
     return;
   }
   // the GETs screen's print card and its audit trail keep their own keys, and the canvas hears none
@@ -16538,7 +16549,7 @@ function themesBoot() {
   }
 
   // the boards: the switcher in the bar opens the menu, and a press anywhere outside it closes it
-  $('th-board').onclick = (e) => { if (TH.live) { thVmenu(!TH.vmenu); if (TH.vmenu && e.detail === 0) menuFirst($('th-vmenu')); } };
+  $('th-board').onclick = (e) => { if (TH.live) { thVmenu(!TH.vmenu); } };
   document.addEventListener('pointerdown', (e) => {
     if (TH.vmenu && !e.target.closest('#th-vmenu, #th-board')) thVmenu(false);
   }, true);
@@ -16551,24 +16562,30 @@ function themesBoot() {
     const op = e.target.closest('[data-vop]');
     if (!op || op.disabled) return;
     const what = op.dataset.vop;
-    if (what === 'window') thWindow();
-    else if (what === 'new' || what === 'new-canvas' || what === 'duplicate') thMakeBoard(what);
-    else if (what === 'rename') thVEdit('name');
-    else if (what === 'note') thVEdit('note');
-    else if (what === 'revision') thVEdit('revision');
-    else if (what === 'revision-go') { const box = $('th-vedit-rev'); thVmenu(false); thSaveRevision(box ? box.value : ''); }
+    const id = op.closest('[data-board]')?.dataset.board;
+    if (what === 'edit') thVEdit();
+    else if (what === 'save') thVSave();
+    else if (what === 'cancel') thVCancel();
+    else if (what === 'new' || what === 'new-canvas' || what === 'duplicate') thMakeBoard(what, id);
     else if (what === 'subs') gtAddSubs();
     else if (what === 'bypart') gtArrangeByParticipant();
-    else if (what === 'choose') thChoose();
-    else if (what === 'pets-done') thPetsDone(true);
-    else if (what === 'pets-reopen') thPetsDone(false);
-    else if (what === 'delete') thAskDelete();
-    else if (what === 'archive') thArchive(true);
-    else if (what === 'unarchive') thArchive(false);
-    else if (what === 'shelf') { TH.vshelf = !TH.vshelf; thVmenuDraw(); }
+    else if (what === 'choose') thChoose(id);
+    else if (what === 'delete') thAskDelete(id);
+    else if (what === 'archive') thArchive(true, id);
+    else if (what === 'unarchive') thArchive(false, id);
+    else if (what === 'shelf') {
+      TH.vshelf = !TH.vshelf;
+      thVmenuDraw();
+      $('th-vmenu').querySelector('[data-vop="shelf"]')?.focus();
+    }
     else if (what === 'send-board' && typeof tmbSend === 'function') tmbSend();
   });
-  $('th-confirm-cancel').onclick = () => { TH.doomed = null; hide('th-confirm'); };
+  $('th-phase').onclick = (e) => {
+    const what = e.target.closest('[data-vop]')?.dataset.vop;
+    if (what === 'pets-done') thPetsDone(true);
+    else if (what === 'pets-reopen') thPetsDone(false);
+  };
+  $('th-confirm-cancel').onclick = () => { TH.doomed = null; hide('th-confirm'); $('th-board')?.focus(); };
   $('th-confirm-go').onclick = () => thDeleteGo();
   // the cases: the case's name in the bar opens the switcher, and a press anywhere outside it
   // closes it. A case opens its PETs, and Open as table its board in a tab of its own

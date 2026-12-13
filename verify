@@ -1794,6 +1794,33 @@ def green_snap_for(code: dict[str, str | None]) -> tuple[bool, str]:
 
 
 def commit_main(argv: list[str]) -> int:
+    landing = VERIFY_DIR / "landing.lock"
+    owner = landing / "owner"
+    parent = str(os.getppid())
+    # Standalone commits and ./land acquire the same directory before waiting for the snapshot lock.
+    if os.environ.get("IDIOGRAPH_LAND_PID"):
+        try:
+            holder = owner.read_text()
+        except OSError:
+            holder = ""
+        if os.environ["IDIOGRAPH_LAND_PID"] != parent or not holder.startswith(f"land pid={parent} "):
+            return commit_verdict(False, reason="landing-locked")
+        return commit_wait(argv)
+    try:
+        landing.mkdir(parents=True)
+    except FileExistsError:
+        return commit_verdict(False, reason="landing-locked")
+    stamp = f"commit pid={os.getpid()} {time.ctime()}\n"
+    try:
+        owner.write_text(stamp)
+        return commit_wait(argv)
+    finally:
+        if owner.exists() and owner.read_text() == stamp:
+            owner.unlink()
+            landing.rmdir()
+
+
+def commit_wait(argv: list[str]) -> int:
     messages, paths, problem = parse_commit_args(argv)
     if problem:
         print(f"[commit] {problem}. Usage: {COMMIT_USAGE}")
@@ -1871,11 +1898,24 @@ def commit_locked(messages: list[str], paths: list[str], work: Path) -> int:
     if code != 0 or code2 != 0 or not new:
         print(f"[commit] git could not write the commit: {(err + err2).strip()}")
         return commit_verdict(False, reason="commit-failed")
+    landing = os.environ.get("IDIOGRAPH_LAND_PID")
+    if landing and (old != os.environ.get("IDIOGRAPH_LAND_BASE") or tree != os.environ.get("IDIOGRAPH_LAND_TREE")
+                    or git("symbolic-ref", "-q", "HEAD").strip() != "refs/heads/main"
+                    or git_run("diff", "--cached", "--quiet", old)[0] != 0):
+        return commit_verdict(False, reason="landing-changed")
     subject = message.decode("utf-8", "replace").splitlines()[0] if message.strip() else ""
     code, _, err = git_run("update-ref", "-m", f"commit: {subject}", "HEAD", new, old)
     if code != 0:
         print(f"[commit] HEAD moved while this commit was checked, so nothing was committed: {err.strip()}")
         return commit_verdict(False, reason="head-moved")
+
+    if landing:
+        # Two-tree read refuses a conflicting staged edit even if made after the check above.
+        code, _, err = git_run("read-tree", "-i", "-m", old, new)
+        if code:
+            print(f"[commit] committed {new}, index changed, inspect git status: {err.strip()}")
+            return commit_verdict(False, reason="index-changed")
+        return commit_verdict(True, sha=git("rev-parse", "--short", new).strip())
 
     # The real index takes the committed paths, as git commit --only leaves it. Nothing else in it moves.
     for attempt in range(20):

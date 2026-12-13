@@ -328,6 +328,15 @@ def test_site_join(files, site):
     check("the join page exists, is written like the other pages and links Download and the manual's Working "
           "together", page and (site / "join.html") in files and 'href="download.html"' in page
           and 'href="manual.html#working-together"' in page and 'class="site-nav"' in page)
+    labels = json.loads(support.source("apps/idiograph/static/i18n/en/team.json").read_text(encoding="utf-8"))
+    manual = (site / "manual.html").read_text(encoding="utf-8")
+    check("the invitation page and manual give both ways to join, using the app's actual button names",
+          all(labels[key] in text for text in (page, manual)
+              for key in ("team.home.button", "team.page.join_start"))
+          and 'href="privacy.html#relay-requests"' in page)
+    check("the manual covers sending, retrying and continuing a relay request separately from joining",
+          all(labels["team.approval." + key] in manual for key in ("send", "retry", "continue"))
+          and 'href="#joining-a-shared-project"' in manual and 'id="joining-a-shared-project"' in manual)
     bare = re.sub(r"<!--.*?-->", "", page, flags=re.S)
     scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", bare, re.S)
     srcs = [re.search(r'src="([^"]*)"', a).group(1) for a, _ in scripts if "src=" in a]

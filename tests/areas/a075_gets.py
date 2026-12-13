@@ -321,14 +321,31 @@ def test_gets(scratch):
         done = idiograph_routes.api_gets_ops({"workbook": any_book, "op": "complete"})
         data = support.board_file(gfile)
         check("75: with every case in from its marked board and unchanged, and nothing more, it is marked",
-              done["complete"] and set(data["complete"]) == {"at", "board", "name"} and data["complete"]["board"] == data["current"])
+              done["complete"] and set(data["complete"]) == {"at", "board", "name"} and data["complete"]["board"] == data["chosen"] == "b1")
         reopened = idiograph_routes.api_gets_ops({"workbook": any_book, "op": "reopen"})
         check("75: Reopen GETs takes the mark off", reopened["complete"] is None
               and support.board_file(gfile)["complete"] is None)
-        check("75: the menu's foot reads Mark GETs complete or Reopen GETs, and the mark fires the third level of confetti",
+        def act(op, **extra):
+            return idiograph_routes.api_gets_ops({"workbook": any_book, "op": op, **extra})
+
+        stamp = gfile.read_bytes()
+        check("75: GETs cannot clear the primary board",
+              refused(lambda: act("choose", id=None)) and gfile.read_bytes() == stamp)
+        third = act("duplicate", id="b2")
+        check("75: a GETs copy opens separately and leaves the primary alone",
+              third["chosen"] == "b1" and third["current"] != "b1")
+        changed = act("choose", id="b2")
+        check("75: choosing a GETs board does not switch the canvas",
+              changed["chosen"] == "b2" and changed["current"] == third["current"])
+        archived = act("archive", id="b2")
+        check("75: archiving the primary preserves it", archived["chosen"] == "b2")
+        gone = act("delete", id="b2")
+        check("75: after deletion the open active GETs board becomes primary",
+              gone["chosen"] == third["current"] == support.board_file(gfile)["chosen"])
+        check("75: the status bar reads Mark GETs complete or Reopen GETs, and the mark fires the third level of confetti",
               "${esc(t('themes.gets.done_mark'))}</button>" in fn(js, "gtMenuFoot") and "${esc(t('themes.gets.reopen'))}</button>" in fn(js, "gtMenuFoot")
               and "confetti(3);" in fn(js, "gtDone") and "if (TH.mode === 'gets') { await gtDone(mark); return; }" in fn(js, "thPetsDone")
-              and "if (TH.mode === 'gets') html += gtMenuFoot();" in fn(js, "thVmenuDraw"))
+              and "if (TH.mode === 'gets') html += gtMenuFoot();" in fn(js, "thPhaseDraw"))
 
         # ── J. the head row, the routes and the guard
         listed = idiograph_routes.api_cases({})

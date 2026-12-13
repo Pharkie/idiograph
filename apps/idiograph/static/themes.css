@@ -1243,7 +1243,7 @@ textarea.th-vedit { resize: vertical; min-height: 4.4em; margin-top: 4px; }
 .th-stale-acts[hidden], #th-stale-back[hidden] { display: none; }
 /* a statement's short id after its timecode in the Inspector, small and faint, and why an agent
    left a statement out of every PET, under it in the pile's words */
-.th-sid { font-family: var(--mono); font-size: 10px; color: var(--ink-faint); opacity: .8; }
+.th-sid { font-family: var(--mono); font-size: 10px; color: var(--ink-soft); }
 .th-left-why { margin: -12px 0 18px; }
 
 /* In a label's panel, under its note: AI suggest PET titles, then the three titles, each a pick
@@ -2813,3 +2813,28 @@ input.tj-title:focus { outline: 0; border-color: var(--field-edge); background: 
 /* Every control that deletes at once by an icon alone shows the bin and carries .del-bin (sameux2, 17 November 2026,
    docs/design.md, Behaviour): quiet at rest as each screen draws it, the danger red under the pointer and in focus */
 .del-bin:is(:hover, :focus-visible) { color: var(--danger); }
+
+/* The board name and its actions share a row. Keep the Primary column aligned across both lists. */
+#th-vmenu { width: min(460px, calc(100vw - 16px)); --action: 34px; }
+#th-vmenu .th-vitem { padding: 4px; align-items: center; gap: 0; border-radius: 7px; }
+#th-vmenu .th-vitem.on { background: var(--paper-sunk); }
+#th-vmenu .th-vcolumns { display: flex; justify-content: space-between; margin: 7px 4px 5px 10px; }
+#th-vmenu .th-vcolumns span { width: var(--action); display: flex; justify-content: center; margin-right: calc(3 * var(--action)); }
+#th-vmenu .th-vtitle { display: flex; align-items: flex-start; white-space: normal; text-align: left; gap: 5px; flex: 1; min-width: 0; padding: 6px 4px; }
+#th-vmenu .th-vtext { text-align: left; }
+#th-vmenu .th-vline { display: flex; align-items: baseline; flex-wrap: wrap; }
+#th-vmenu .th-vnote { white-space: nowrap; text-overflow: ellipsis; display: block; }
+#th-vmenu .th-vtool, #th-vmenu .th-vradio { display: inline-flex; width: var(--action); height: var(--action); flex: 0 0 var(--action); justify-content: center; align-items: center; padding: 0; cursor: pointer; }
+#th-vmenu .th-vtool svg { width: 18px; height: 18px; pointer-events: none; }
+#th-vmenu [data-vop="delete"]:hover { color: var(--danger); }
+#th-vmenu .th-vradio input { margin: 0; width: 16px; height: 16px; cursor: pointer; accent-color: var(--ink); }
+#th-vmenu .th-vfields { display: grid; flex: 1; min-width: 0; gap: 5px; padding: 7px; }
+#th-vmenu .th-vfields label { color: var(--ink-soft); font-size: 12px; }
+#th-vmenu .th-vfields input { width: 100%; margin: 0 0 4px; }
+#th-vlength { float: right; font-variant-numeric: tabular-nums; }
+#th-vmenu .th-vbuttons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#th-vmenu .th-vbuttons small { margin-right: auto; color: var(--ink-soft); }
+#th-vmenu .th-vbuttons button { width: auto; }
+#th-phase:empty { display: none; }
+#th-phase button { font-size: 12px; padding: 3px 7px; }
+@media(max-width: 420px) { #th-vmenu { --action: 30px; } }

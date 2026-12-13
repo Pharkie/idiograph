@@ -632,14 +632,11 @@ def boards_held(data) -> list[dict]:
 
 
 def board_going(data) -> dict | None:
-    """The board a file is going with: the Current board (`chosen`), else the board on the canvas
-    (`current`), else its first, or None for a file with none."""
+    """Send the same primary board as the app uses, including for older archived canvases."""
+    import themes
+
     boards = boards_held(data)
-    ids = [str(b.get("id")) for b in boards]
-    for key in ("chosen", "current"):
-        if data.get(key) not in (None, "") and str(data[key]) in ids:
-            return boards[ids.index(str(data[key]))]
-    return boards[0] if boards else None
+    return themes.usable_version(dict(data, boards=boards)) if boards else None
 
 
 def current_board_only(data: dict) -> tuple[dict, dict | None, int]:

@@ -316,15 +316,15 @@ def test_archive(scratch: Path):
           s["movedTo"] and s["movedTo"] != s["firstName"] and "archived" in s["toast"].lower(),
           {k: s.get(k) for k in ("movedTo", "firstName", "toast")})
     check("465: the picker then lists the active boards, the Archived section folded with its count, the archived boards not shown",
-          s["fold1"] == "Archived (2)" and s["foldedOpen"] is False and s["listed1"] == s["activeNames"] and s["marksFolded"] == 0,
+          s["fold1"] == "Archived boards (2)" and s["foldedOpen"] is False and s["listed1"] == s["activeNames"] and s["marksFolded"] == 0,
           {k: s.get(k) for k in ("fold1", "foldedOpen", "listed1", "activeNames", "marksFolded")})
     check("465: Archive is off when one active board is left", s["offOne"], s.get("offOne"))
-    check("465: unfolded, it lists the archived boards, each with the Archived mark",
+    check("465: unfolded, it lists the archived boards, each with its Unarchive control",
           s["unfolded"] and s["marksOpen"] == 2 and s["archivedListed"] == s["archivedNames"],
           {k: s.get(k) for k in ("unfolded", "marksOpen", "archivedListed", "archivedNames")})
-    check("465: an archived board chosen opens as normal, with the mark and Unarchive on its menu and no Archive",
+    check("465: an archived board chosen opens as normal, with the open tick and Unarchive on its row and no Archive",
           s["opened"] == s["archivedNames"][0] and s["hasUnarchive"] and not s["hasArchive"] and s["tickedMark"],
           {k: s.get(k) for k in ("opened", "hasUnarchive", "hasArchive", "tickedMark")})
     check("465: Unarchive brings it back to the active boards and the count drops",
-          s["afterUn"]["fold"] == "Archived (1)" and s["archivedNames"][0] in s["afterUn"]["active"], s["afterUn"])
+          s["afterUn"]["fold"] == "Archived boards (1)" and s["archivedNames"][0] in s["afterUn"]["active"], s["afterUn"])
     check("465: the page threw nothing", not s["errors"], s["errors"])

@@ -96,6 +96,11 @@ def test_turn_bar(scratch):
           "'/api/commit'" in fn(app, "skipTurn") and "es:" not in fn(app, "skipTurn")
           and "pairs, es: cells.es, en: $('en').value, kq: cells.kq" in fn(app, "commit"))
 
+    skip_body = fn(app, "skipTurn")
+    check("131: Skip moves on quietly and still reports errors",
+          "afterCommit(row)" in skip_body and "say(" not in skip_body.split("catch")[0]
+          and "say(err.message" in skip_body)
+
     if not node:
         skip("131: the button's word in node", "no node on this machine")
     else:

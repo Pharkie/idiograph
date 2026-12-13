@@ -66,9 +66,11 @@ def test_home_screen(scratch):
     cal = case_from("Mabel", folder(3, "Cal"), "P3 Cal - EN & ES")
     cal_two = case_from("Juno", folder(3, "Cal"), "P3 Cal 2 - EN & ES")
     os.utime(cal, (time.time() - 3600, time.time() - 3600))
-    # Cal's boards stay and none of them is the Current board
+    # Cal's legacy file has no explicit choice
     cal_themes = themes_mod.themes_path(cal)
     held = json.loads(cal_themes.read_text(encoding="utf-8"))
+    held["schema"] = 1
+    held["versions"] = held.pop("boards")
     held.pop("chosen", None)
     held.pop("complete", None)
     cal_themes.write_text(json.dumps(held, indent=1), encoding="utf-8")
@@ -164,8 +166,9 @@ def test_home_screen(scratch):
               c3["path"] == rel(cal) and [f["path"] for f in c3["files"]] == [rel(cal), rel(cal_two)]
               and not any("continue" in c for c in cards)
               and [c["case"] for c in cards][:3] == ["P1 - Ada", "P2 - Bea", "P3 - Cal"])
-        check("85: a case with boards and none of them Current, its boards counted and no board named",
-              c3["board"] is None and c3["boards"] >= 1 and not c3["pets_complete"], str(c3["boards"]) + " boards")
+        check("85: a case with a legacy file names its implicit primary and keeps its count",
+              c3["board"] == themes_mod.chosen_name(cal) == themes_mod.usable_version(themes_mod.migrate(held))["name"]
+              and c3["boards"] >= 1 and not c3["pets_complete"], str(c3["boards"]) + " boards")
         if server_mod.DEMO_WORKBOOK.exists():
             idiograph_routes.api_open({"path": rel(server_mod.DEMO_WORKBOOK)})
         again = idiograph_routes.api_cases({})
