@@ -136,7 +136,7 @@ def test_sift_rows(scratch):
             "/* ── the table, drawn ── */", 1)[0]
         block = support.table_js() + "\n" + block
         pieces = [lead, line(app_src, "const TICK_SKIP = "), "let tickPressed = null;", whole(app_src, "tickRowClick"),
-                  whole(app_src, "cardDone"), whole(app_src, "gripHtml"), whole(app_src, "nudgeRow"),
+                  whole(app_src, "cardDone"), whole(app_src, "gripHtml"), whole(app_src, "nudgeRow"), whole(app_src, "infoMark"),
                   "const INFO_ICON = " + app_src.split("const INFO_ICON = ", 1)[1].split(";\n", 1)[0] + ";",
                   sift_words_js(sift_src), block, whole(sift_src, "sfColsDraw"), MINI_PAGE_JS]
         harness = r"""

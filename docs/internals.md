@@ -6292,7 +6292,7 @@ The statements screen's View (viewbuild): `#view-menu` also holds `#view-rounds`
 `/api/project`'s `work_in_rounds`, `round_minutes` and `daily_target`, new minutes opening the case again, the three
 disabled on a demo), and `#view-nudges-block` with `#view-nudges`, filled by `drawViewMenu` from `project().nudges` through
 `nudgeRow` (disabled on a demo, hidden on a thematic analysis project), a change sent by `viewNudge` as `/api/project`
-`{path, nudges: {check: bool}}` and `runNudges` asked again; `placeTip` places the fixed `.info-tip` by the window.
+`{path, nudges: {check: bool}}` and `runNudges` asked again; every `.info-mark` is drawn by `infoMark` and wired once by `infoTipsWire` (shell.js, infomark, 13 December 2026): hover and keyboard focus (`:focus-visible`) show the fixed `.info-tip`, a click toggles `.open` on the mark (Safari and the app's WKWebView give a button no focus on a click, so `:focus` alone never fired there), Escape and a press elsewhere shut it, and `infoTipPlace` puts it by the window and corrects for any containing block. A `.row-menu`'s `rise` entrance used fill-mode `both`, whose kept transform made the menu the containing block of the fixed tip, which then lay in the menu's box, offset and clipped by its scroll: that was why the tip never showed, and the fill is now `backwards`. Area 456 checks it in node and in Playwright's Chromium and WebKit.
 The boards' bar: since viewfix no View (Adam's ruling of 17 November 2026 about 12:40, one control in one place:
 everything it held is the status bar's), `thViewWire` wiring `#th-guide` alone, which
 runs `thGuideToggle`, `thSideOpen('guidance')` or `thSideShut`, `thGuideButton` from `thSideDraw` and `gtScreen`

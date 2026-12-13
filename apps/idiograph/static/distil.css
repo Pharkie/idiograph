@@ -879,7 +879,6 @@ body.col-dragging, body.col-dragging * { cursor: grabbing !important; user-selec
 .view-row[hidden] { display: none; }
 .view-menu .nudge-row label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
 .view-menu .nudge-row input:disabled + .nudge-name { color: var(--ink-faint); }
-.view-menu .info-tip { position: fixed; left: auto; top: auto; width: 300px; white-space: normal; }
 /* Your name, first in Settings' General (viewbuild), no room above it as the first sub-heading has none */
 .setting.setting-first { margin-top: 0; }
 /* Updates by email (appup, 23 November 2026): one piece in Settings, on Home and in What's new. Its row is "Your email"
@@ -1474,12 +1473,11 @@ button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none;
 .info-mark:hover, .info-mark:focus-visible { color: var(--ink); }
 .info-mark:focus-visible { outline: 0; box-shadow: var(--focus); }
 .info-tip {
-  display: none; position: absolute; left: 0; top: calc(100% + 4px); z-index: 5; width: min(380px, 100%);
+  display: none; position: fixed; left: 0; top: 0; z-index: calc(var(--z-find) + 1); width: 300px; white-space: normal;
   background: var(--paper); border: 1px solid var(--rule-firm); border-radius: 3px; box-shadow: var(--lift);
   padding: 8px 11px; font-size: 12.5px; line-height: 1.5; color: var(--ink-soft); pointer-events: none;
 }
-.info-mark:hover + .info-tip, .info-mark:focus + .info-tip { display: block; }
-.info-tip.up { top: auto; bottom: calc(100% + 4px); }
+.info-mark:hover:not(.hush) + .info-tip, .info-mark:focus-visible:not(.hush) + .info-tip, .info-mark.open + .info-tip { display: block; }
 .bench-prior {
   display: block; width: 100%; min-height: 0; overflow: auto; resize: none; field-sizing: content;
   max-height: 9em; background: none; border: 1px solid transparent; border-radius: 3px;

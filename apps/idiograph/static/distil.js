@@ -13259,33 +13259,14 @@ const NUDGES = {
   readsas: [t('distil.nudge.readsas'), t('distil.nudge.readsas_about')],
 };
 
-/* the circled i, a mark of its own and never the sparkles, which belong to the AI's controls */
-const INFO_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.4" '
-  + 'fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 7.3v4" fill="none" stroke="currentColor" '
-  + 'stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="5" r=".9" fill="currentColor"/></svg>';
-
 /* One tick under Nudges in the statements screen's View (in Settings until viewbuild): the box and its label, then
    the info mark, a button in the tab order that names the nudge, with the tooltip as its description, shown on
-   hover and on focus. The length nudge's number, the project's statement length, is in Project settings since
+   hover, on focus and by a click (infoMark, shell.js). The length nudge's number, the project's statement length, is in Project settings since
    settingsplit (Adam, 5 November 2026), and its row speaks of it in words, the open project's number used. A
    demo's are shown and fixed. */
 function nudgeRow(key, label, about, on, fixed = false) {
   return `<div class="nudge-row view-row"><label><input type="checkbox" data-nudge="${key}" ${on ? 'checked' : ''}${fixed ? ' disabled' : ''}> <span class="nudge-name">${esc(label)}</span></label>`
-    + `<button type="button" class="info-mark" aria-label="${escAttr(t('distil.nudge.about', { label }))}" aria-describedby="nudge-about-${key}">${INFO_ICON}</button>`
-    + `<span class="info-tip" role="tooltip" id="nudge-about-${key}">${esc(about)}</span></div>`;
-}
-
-/* The tooltip opens under its row, or over it when the window has too little room below to show it whole, placed
-   by the window since View's menu scrolls (viewbuild), its right edge at the mark's and kept inside the window. */
-function placeTip(e) {
-  const mark = e.target.closest && e.target.closest('.info-mark');
-  const tip = mark && mark.nextElementSibling;
-  if (!tip) return;
-  const box = mark.getBoundingClientRect();
-  const high = tip.offsetHeight || 120;
-  const up = window.innerHeight - box.bottom < high + 12;
-  tip.style.left = `${Math.max(8, Math.min(box.right - 300, window.innerWidth - 308))}px`;
-  tip.style.top = `${up ? Math.max(8, box.top - high - 4) : box.bottom + 4}px`;
+    + infoMark(t('distil.nudge.about', { label }), about, `nudge-about-${key}`) + '</div>';
 }
 
 /* The test bench: one turn of the demo case, with the turn before it above the box, sent through the
@@ -14708,8 +14689,6 @@ function distilBoot() {
   // the statement length a word fewer or more, saved for the project shown in Project settings
   $('words-n').addEventListener('input', (e) => wordsSet(e.target.value));
   $('words-n').addEventListener('change', (e) => wordsSet(e.target.value, true));
-  // a nudge's tooltip in View, under its row or over it, as the room in the window allows
-  for (const kind of ['mouseover', 'focusin']) $('view-nudges').addEventListener(kind, placeTip);
   $('btn-bench').onclick = () => runBench();
   $('bench-close').onclick = () => closeBench();
   $('btn-bench-reset').onclick = () => loadSample(true);

@@ -867,7 +867,9 @@ button.speaker:hover, button.time:hover { color: var(--ink); }
   position: absolute; z-index: 9; padding: 4px; display: grid; gap: 2px; min-width: min(13em, 100%);
   max-width: 100%;
   background: var(--card); border: 1px solid var(--rule-firm); border-radius: 3px;
-  box-shadow: var(--lift); animation: rise .14s cubic-bezier(.2,.7,.3,1) both;
+  /* `backwards` and not `both`: a transform kept by a finished animation still makes the menu the containing block of a
+   fixed descendant, as an info tip is, which then lies in the menu's own box and is clipped by its scroll (infomark) */
+  box-shadow: var(--lift); animation: rise .14s cubic-bezier(.2,.7,.3,1) backwards;
 }
 /* the entries are ghost buttons, and `button.ghost` sits later in this file with the same weight,
    so the menu's own rules name the class to outrank it: no border until the entry is under the

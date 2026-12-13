@@ -4537,6 +4537,7 @@ function boot() {
   supportWire();
   rmWire();
   updAsk();
+  infoTipsWire();
 
   document.addEventListener('keydown', (e) => {
     // Send feedback's card keeps its keys on either screen: Esc cancels, Cmd + Enter sends, so
@@ -4617,3 +4618,79 @@ function homeStart() {
 }
 
 boot();
+
+/* the circled i, a mark of its own and never the sparkles, which belong to the AI's controls */
+const INFO_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.4" '
+  + 'fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 7.3v4" fill="none" stroke="currentColor" '
+  + 'stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="5" r=".9" fill="currentColor"/></svg>';
+
+/* The (i) info mark and its explanation, one piece for every screen of every app (infomark, 13 December 2026; Adam,
+   10 December: the Nudges' marks in View showed nothing on a click). A mark is a `button.info-mark` followed by its
+   `span.info-tip`, drawn by `infoMark`. The tip shows on hover and on keyboard focus (CSS), and a click opens it and a
+   second click shuts it, as `.open` on the mark with aria-expanded: Safari and the app's WKWebView do not focus a
+   button on a click, so the old :focus rule never fired there and a click did nothing. Escape and a press anywhere
+   else shut it, Escape ahead of every other key so it does not also close the menu the mark is in. The tip is fixed,
+   placed by the window since a menu scrolls and clips, its right edge at the mark's and kept inside the window, under
+   the mark or over it where there is too little room below. */
+function infoMark(label, about, id) {
+  return `<button type="button" class="info-mark" aria-label="${escAttr(label)}" aria-describedby="${escAttr(id)}" aria-expanded="false">${INFO_ICON}</button>`
+    + `<span class="info-tip" role="tooltip" id="${escAttr(id)}">${esc(about)}</span>`;
+}
+
+function infoTipPlace(mark) {
+  const tip = mark && mark.nextElementSibling;
+  if (!tip || !tip.classList.contains('info-tip')) return;
+  const box = mark.getBoundingClientRect();
+  const wide = tip.offsetWidth || 300;
+  const high = tip.offsetHeight || 120;
+  const up = window.innerHeight - box.bottom < high + 12;
+  const left = Math.max(8, Math.min(box.right - wide, window.innerWidth - wide - 8));
+  const top = up ? Math.max(8, box.top - high - 4) : box.bottom + 4;
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+  // where an ancestor makes a containing block of its own (a transform, a filter) the tip's left and top count from
+  // that, so the place it came to is read and the difference taken off
+  const at = tip.getBoundingClientRect();
+  if (at.width && (Math.abs(at.left - left) > 1 || Math.abs(at.top - top) > 1)) {
+    tip.style.left = `${left - (at.left - left)}px`;
+    tip.style.top = `${top - (at.top - top)}px`;
+  }
+}
+
+function infoTipsShut(except = null) {
+  let any = false;
+  for (const m of document.querySelectorAll('.info-mark.open')) {
+    if (m === except) continue;
+    m.classList.remove('open'); m.classList.add('hush'); m.setAttribute('aria-expanded', 'false'); any = true;
+  }
+  return any;
+}
+
+function infoTipsWire() {
+  const markOf = (e) => (e.target && e.target.closest ? e.target.closest('.info-mark') : null);
+  for (const kind of ['mouseover', 'focusin']) {
+    document.addEventListener(kind, (e) => { const m = markOf(e); if (m) infoTipPlace(m); });
+  }
+  // a tip shut by a click or Escape stays shut while the pointer stays on the mark or the focus stays in it
+  document.addEventListener('mouseout', (e) => { const m = markOf(e); if (m && !m.contains(e.relatedTarget)) m.classList.remove('hush'); });
+  document.addEventListener('focusout', (e) => { const m = markOf(e); if (m) m.classList.remove('hush'); });
+  document.addEventListener('click', (e) => {
+    const m = markOf(e);
+    if (!m) return;
+    e.preventDefault();
+    infoTipsShut(m);
+    const open = !m.classList.contains('open');
+    m.classList.toggle('open', open);
+    // shut by a click while the pointer is still on the mark: the hover stays quiet until the pointer leaves
+    m.classList.toggle('hush', !open);
+    m.setAttribute('aria-expanded', String(open));
+    if (open) infoTipPlace(m);
+  });
+  document.addEventListener('pointerdown', (e) => { if (!markOf(e)) infoTipsShut(); }, true);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && infoTipsShut()) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  // a tip is put away by a resize or a scroll rather than left floating where it was drawn
+  window.addEventListener('resize', () => infoTipsShut());
+  document.addEventListener('scroll', () => infoTipsShut(), true);
+}

@@ -59,7 +59,7 @@ def test_settings_and_quotes(scratch):
                             const("INFO_ICON"),
                             const("QUOTES_MAX"), const("QUOTE_CHARS")]
                            + [whole(n) for n in ("petsValue", "petsChoice", "modelLabel", "statementsLabel", "drawPetsNote", "drawKeyPlace",
-                                                 "fillPetsModels", "nudgeRow", "keyQuotes",
+                                                 "fillPetsModels", "nudgeRow", "infoMark", "keyQuotes",
                                                  "suggestBody")])
         script = scratch / "settings-and-quotes.js"
         script.write_text(support.i18n_js() +

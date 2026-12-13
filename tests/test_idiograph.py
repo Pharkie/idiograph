@@ -480,6 +480,7 @@ AREAS = {
     "a453_es_ids": "idiograph",
     "a454_agent_board_show": "idiograph",
     "a455_cards_never_overlap": "idiograph",
+    "a456_info_marks": "idiograph",
 }
 
 
