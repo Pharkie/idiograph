@@ -27,6 +27,7 @@ CODES = {
     "busy": "another write holds the files' lock, so nothing was written",
     "not_yours": "in a project worked on together another member works on that participant or GETs board",
     "replace_team": "a join would take the project out of its team into another, so it asks first and goes ahead on replace",
+    "relay_needs_approval": "the relay at idiograph.app starts a project only for a computer its operator has approved, so a request is to be sent first",
     "zotero_storage_full": "the Zotero library's file storage is full, so no more PDFs go up",
     # the agent log's (noholds, 13 November 2026): an op only the app does, refused for an agent, and the note of the
     # actions that waited for his yes, cleared when approvals were removed

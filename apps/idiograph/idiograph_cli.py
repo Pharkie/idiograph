@@ -2048,6 +2048,49 @@ def cmd_team_offer(args) -> tuple:
     return done, [line, i18n.t("team.cli.offer_folder", folder=done.get("into") or "")]
 
 
+def approval_line(state: str) -> str:
+    """Where a request to start projects stands, in a line."""
+    return {"none": i18n.t("team.cli.approval_state_none"), "waiting": i18n.t("team.cli.approval_state_waiting"),
+            "approved": i18n.t("team.cli.approval_state_approved"),
+            "declined": i18n.t("team.cli.approval_state_declined"),
+            "allowed": i18n.t("team.cli.approval_state_allowed")}.get(state, state)
+
+
+def cmd_team_request(args) -> tuple:
+    """`team request`, a request to start projects on a relay that asks the operator to approve each (relayprivate, 13
+    December 2026): the name, institution, what it is for and an email to reply to, sent for this computer, answering
+    the relay's id for it and where it stands. It needs no project and writes nothing to one; a dry run checks the
+    four and sends nothing."""
+    asked = {"op": "request", "dry_run": bool(args.dry_run), "name": args.name, "institution": args.institution,
+             "purpose": args.purpose, "email": args.email}
+    if getattr(args, "relay_url", None):
+        asked["relay_url"] = args.relay_url
+    try:
+        done = routes.api_team(asked)
+    except (WorkbookError, srv.OutsideRoot) as exc:
+        raise cli.Refused(str(exc)) from None
+    if args.dry_run:
+        return done, [i18n.t("cli.said.dry_run_nothing_was_written")] + (done.get("changes") or [])
+    held = done["approval"]
+    return {"request_id": held["request"], "approval_state": held["state"]}, [
+        i18n.t("team.cli.approval_sent", request=held["request"]), approval_line(held["state"])]
+
+
+def cmd_team_request_state(args) -> tuple:
+    """`team request-state`: where this computer's request to start projects stands, `none`, `waiting`, `approved` or
+    `declined`. Reads and writes nothing in a project."""
+    asked = {"op": "request_state"}
+    if getattr(args, "relay_url", None):
+        asked["relay_url"] = args.relay_url
+    try:
+        done = routes.api_team(asked)
+    except (WorkbookError, srv.OutsideRoot) as exc:
+        raise cli.Refused(str(exc)) from None
+    held = done["approval"]
+    return {"approval_state": held["state"], **({"request_id": held["request"]} if held.get("request") else {})}, [
+        approval_line(held["state"])]
+
+
 def cmd_team_join_into(args) -> tuple:
     """`team join --into <folder>`, Join a project on Home (teamjoin, 20 November 2026): the folder made, the
     project made in it under the lead's name and added to Idiograph's projects, and joined as `team join` joins,
@@ -9323,6 +9366,8 @@ COMMANDS = {("cases", None): cmd_cases, ("statements", None): cmd_statements,
             ("team", "show"): cmd_team_show, ("team", "on"): cmd_team_on, ("team", "set"): cmd_team_set,
             ("team", "invite"): cmd_team_invite, ("team", "answers"): cmd_team_answers, ("team", "admit"): cmd_team_admit,
             ("team", "join"): cmd_team_join, ("team", "offer"): lambda p, args: cmd_team_offer(args),
+            ("team", "request"): lambda p, args: cmd_team_request(args),
+            ("team", "request-state"): lambda p, args: cmd_team_request_state(args),
             ("team", "joined"): cmd_team_joined, ("team", "unjoin"): cmd_team_unjoin, ("team", "cancel"): cmd_team_cancel, ("team", "restart"): cmd_team_restart, ("team", "remove"): cmd_team_remove,
             ("team", "send"): cmd_team_send,
             ("team", "lead"): cmd_team_lead, ("team", "take"): cmd_team_take,
@@ -10204,6 +10249,18 @@ def arguments(sub, common, writes) -> None:
     x.add_argument("--into", default=None,
                    help="a new or empty folder: the project is made there and joins, as Join a project on Home does, "
                         "with no project of yours needed")
+    x = tm.add_parser("request", parents=[common],
+                      help="ask the relay's operator to approve this computer starting projects, where the relay "
+                           "asks (the relay at idiograph.app does)")
+    x.add_argument("--name", required=True, help="your name")
+    x.add_argument("--institution", default="", help="your institution, if you have one")
+    x.add_argument("--purpose", required=True, help="what the shared project is for")
+    x.add_argument("--email", required=True, help="an email address the operator can reply to")
+    x.add_argument("--dry-run", action="store_true", help="check the four and send nothing")
+    x.add_argument("--relay-url", dest="relay_url", default=None, help="a team's own relay's address")
+    x = tm.add_parser("request-state", parents=[common],
+                      help="where this computer's request to start projects stands: none, waiting, approved or declined")
+    x.add_argument("--relay-url", dest="relay_url", default=None, help="a team's own relay's address")
     x = tm.add_parser("offer", parents=[common],
                       help="an invite read before joining: who sent it, the project, and the folder a join would make")
     x.add_argument("words", help="the invite's link, or its twelve words in quotation marks")
@@ -10323,6 +10380,16 @@ def perform(args) -> tuple[dict, list[str]]:
                 srv.CONFIG_PATH = Path(args.config).expanduser().resolve()
             srv.STATE_MEMORY = {"recent": []}
             return cmd_project_open_copy(args) if args.act == "open-copy" else cmd_project_new(args)
+        finally:
+            srv.CONFIG_PATH, srv.STATE_MEMORY = kept
+    if args.command == "team" and getattr(args, "act", None) in ("request", "request-state"):
+        # a request to start projects on a relay is this computer's, not a project's (relayprivate)
+        kept = (srv.CONFIG_PATH, srv.STATE_MEMORY)
+        try:
+            if getattr(args, "config", None):
+                srv.CONFIG_PATH = Path(args.config).expanduser().resolve()
+            srv.STATE_MEMORY = {"recent": []}
+            return cmd_team_request(args) if args.act == "request" else cmd_team_request_state(args)
         finally:
             srv.CONFIG_PATH, srv.STATE_MEMORY = kept
     if args.command == "team" and (getattr(args, "act", None) == "offer"

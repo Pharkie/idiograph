@@ -1,0 +1,360 @@
+"""Area 459: starting a project on the relay needs the operator's approval where the relay asks for it (relayprivate,
+13 December 2026, Adam's ruling of 12 December that the relay at idiograph.app is private).
+
+The relay in relay/ runs on this computer through Miniflare, as area 342 runs it, once with APPROVAL on and once off.
+What matters on the relay: with approval on a computer that was never approved is refused a new project (`approval
+needed`); it asks with its name, institution, what it is for and an email, is answered with an id and `waiting`, asking
+again gives the same request, and only that computer may read its state; a bad email or an empty name is refused; the
+operator's key lists the requests and approves or declines, an approved computer starts a project and the record names
+who started it and when, a declined one still cannot, a revoked starter cannot start another while the project it started
+stays and works, and no key sees any of it; the relay without approval starts a project as it always did, answers a
+request `not needed`, and still keeps the record of who started it.
+
+On the app's side, through its own route, command line and MCP server: `request_state` says none before anything is sent;
+a request with a bad email is refused in plain words with nothing sent; a dry run sends nothing; the request goes with
+its four fields and the state reads waiting, then approved once the operator approves, and the project is then made by the
+same call that was refused before, which carries the code `relay_needs_approval`. Skips where this computer has no node, no
+Miniflare or no `cryptography`. Every name, address and key is made up here."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+from . import support
+from .support import check as said_check, skip
+
+
+def check(name, ok, detail=""):
+    said_check(name, ok, json.dumps(detail, default=str)[:900] if not isinstance(detail, str) else detail)
+
+BAD = "made-up-operator-key-0123456789ab"
+
+
+def start(scratch: Path, node: str, folder: Path, *extra: str, **more):
+    from .a342_relay import KEY, free_port
+    port = free_port()
+    child = subprocess.Popen([node, str(support.source("relay/test/serve.mjs")), "--port", str(port), "--operator-key", KEY,
+                              "--invite-limit", "1000", "--miniflare", str(folder),
+                              "--test-limits", json.dumps({"projectsPerIp": 100, "projectsPerDay": 100,
+                                                           "requestsPerIp": 100, **more}), *extra],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             cwd=str(scratch), encoding="utf-8", errors="replace")
+    said, ready = [], threading.Event()
+
+    def read():
+        for line in child.stdout:
+            said.append(line.rstrip())
+            if line.startswith("ready "):
+                ready.set()
+    threading.Thread(target=read, daemon=True).start()
+    return child, said, ready, f"http://127.0.0.1:{port}/relay/v1"
+
+
+def stop(child) -> None:
+    try:
+        child.stdin.close()
+    except OSError:
+        pass
+    try:
+        child.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=10)
+
+
+def operator_post(url: str, route: str, body: dict | None = None, key: str | None = None) -> tuple:
+    import http.client
+    from urllib.parse import urlsplit
+    from .a342_relay import KEY
+    parts = urlsplit(url)
+    conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=30)
+    try:
+        data = json.dumps(body or {}).encode()
+        conn.request("POST", parts.path + route, body=data,
+                     headers={"Authorization": f"Bearer {KEY if key is None else key}", "Content-Type": "application/json"})
+        answer = conn.getresponse()
+        return answer.status, json.loads(answer.read() or b"{}")
+    finally:
+        conn.close()
+
+
+def test_relay_approval(scratch: Path):
+    print("\n459. Starting a project on the relay needs the operator's approval where the relay asks: the request, "
+          "its state, approve, decline, revoke, the record of who started each, and the app's request flow (relayprivate)")
+    try:
+        import cryptography  # noqa: F401
+    except ImportError:
+        return skip("459: the relay's approval", "no cryptography in this Python")
+    from .a342_relay import miniflare_folder
+    node = shutil.which("node")
+    folder = miniflare_folder()
+    if not node or not folder:
+        return skip("459: the relay's approval", "no node or no Miniflare on this machine")
+    on = start(scratch, node, folder, "--approval", "on")
+    off = start(scratch, node, folder)
+    # retention in seconds: a request is kept 0.00005 of a day, about four seconds, after it is let go of
+    short = start(scratch, node, folder, "--approval", "on", requestKeepDays=0.00005)
+    try:
+        for child, said, ready, _url in (on, off, short):
+            if not ready.wait(60):
+                return check("459: the relay starts on this computer", False, " | ".join(said[-10:]))
+        relay_side(on[3])
+        app_side(scratch, on[3], off[3])
+        open_side(off[3])
+        keeping(short[3])
+    finally:
+        stop(on[0])
+        stop(off[0])
+        stop(short[0])
+
+
+def relay_side(url: str) -> None:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import relay_transport as rt
+    from .a342_relay import KEY, operator_call, refused
+
+    def device():
+        return rt.RelayTransport(Ed25519PrivateKey.generate(), url)
+
+    ada, bo, cy = device(), device(), device()
+    # nothing asked yet: no new project
+    check("459: a computer never approved is refused a new project, `approval needed`",
+          refused(ada.make_project) == (403, "approval needed"))
+    asked = ada.request_approval("Ada Ames", "Hive University", "A study of beekeepers' winters", "ada@example.org")
+    check("459: its request is answered with an id and waiting", asked["state"] == "waiting" and len(asked["request"]) == 32,
+          asked)
+    again = ada.request_approval("Someone Else", "Elsewhere", "Another purpose", "else@example.org")
+    check("459: asking again gives the request it has, and writes no second", again == asked, again)
+    check("459: its state reads waiting, and a new project is still refused",
+          ada.approval_state(asked["request"]) == "waiting" and refused(ada.make_project) == (403, "approval needed"))
+    check("459: another computer cannot read its state", refused(lambda: bo.approval_state(asked["request"])) == (404, "no request"))
+    check("459: a bad email and an empty name are refused, nothing kept",
+          refused(lambda: bo.request_approval("Bo Bell", "", "Why", "not an address")) == (400, "email")
+          and refused(lambda: bo.request_approval("  ", "", "Why", "bo@example.org")) == (400, "name")
+          and refused(lambda: bo.request_approval("Bo Bell", "", " ", "bo@example.org")) == (400, "purpose")
+          and operator_call(url, "GET", "/operator/requests")[1]["requests"].__len__() == 1)
+    status, listed = operator_call(url, "GET", "/operator/requests?state=waiting")
+    row = (listed.get("requests") or [{}])[0]
+    check("459: the operator's key lists the request with its four fields, and no other key does",
+          status == 200 and listed.get("approval") is True and row.get("name") == "Ada Ames"
+          and row.get("institution") == "Hive University" and row.get("email") == "ada@example.org"
+          and row.get("state") == "waiting" and row.get("id") == asked["request"]
+          and operator_call(url, "GET", "/operator/requests", key="wrong-key-0123456789abcdef")[0] == 403
+          and operator_call(url, "GET", "/operator/requests", key=None)[0] == 403, listed)
+    check("459: the operator approves, and the computer's state reads approved",
+          operator_post(url, f"/operator/requests/{asked['request']}/approve")[1].get("state") == "approved"
+          and ada.approval_state(asked["request"]) == "approved")
+    project = ada.make_project()
+    check("459: an approved computer starts a project", len(project) == 32, project)
+    starters = operator_call(url, "GET", "/operator/starters")[1].get("starters") or []
+    mine = next((s for s in starters if s["request"] == asked["request"]), {})
+    check("459: the record names who started the project, the request and when",
+          [p["project"] for p in mine.get("projects") or []] == [project] and mine.get("name") == "Ada Ames"
+          and mine.get("institution") == "Hive University" and mine["projects"][0]["at"] > 1_700_000_000, starters)
+    check("459: the reply email is deleted once the request is decided",
+          all(r["email"] == "" for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]), "email kept")
+    # a restart is a start: recorded for an approved computer, refused for one that is not or no longer is
+    operator_call(url, "DELETE", f"/operator/p/{project}")
+    check("459: a project deleted leaves no record of who started it in the starters' list",
+          next((x for x in operator_call(url, "GET", "/operator/starters")[1]["starters"] if x["request"] == asked["request"]), {})
+          .get("projects") == [])
+    check("459: an approved computer starts its deleted project again, and the restart is recorded",
+          ada.make_project(project=project) == project
+          and [p["project"] for x in operator_call(url, "GET", "/operator/starters")[1]["starters"]
+               if x["request"] == asked["request"] for p in x["projects"]] == [project])
+    # declined stays declined
+    cy_asked = cy.request_approval("Cy Cole", "", "Interviews", "cy@example.org")
+    operator_post(url, f"/operator/requests/{cy_asked['request']}/decline")
+    check("459: a declined request reads declined and starts nothing",
+          cy.approval_state(cy_asked["request"]) == "declined" and refused(cy.make_project) == (403, "approval needed"))
+    # the project already there works for the lead whatever happens to the starter, and joining is by invite as before
+    ada.set_devices(project, [ada.public_key, bo.public_key])
+    revoked = operator_post(url, f"/operator/starters/{ada.device}/revoke")
+    check("459: the operator revokes a starter: no new project from it, its state reads declined",
+          revoked[1].get("revoked") == 1 and refused(ada.make_project) == (403, "approval needed")
+          and ada.approval_state(asked["request"]) == "declined", revoked)
+    check("459: the project it started stays and works, and the computer let in by invite reaches it",
+          bo.send(project, b"sealed") == 1 and ada.fetch(project, 0)[0][2] == b"sealed")
+    check("459: the starter's record stays after the revoke",
+          any(x["state"] == "revoked" and x["projects"] for x in operator_call(url, "GET", "/operator/starters")[1]["starters"]))
+    operator_call(url, "DELETE", f"/operator/p/{project}")
+    check("459: a revoked computer cannot start its deleted project again either",
+          refused(lambda: ada.make_project(project=project)) == (403, "approval needed"))
+    check("459: revoking a computer that never asked is refused",
+          operator_post(url, f"/operator/starters/{'0' * 32}/revoke")[0] == 404)
+    usage = operator_call(url, "GET", "/operator/usage")[1]
+    check("459: usage says approval is on and how many requests wait",
+          usage.get("approval") is True and usage.get("requests_waiting") == 0, usage)
+
+
+def keeping(url: str) -> None:
+    """What a request holds is kept as long as it is needed and no longer (a relay whose retention is seconds): a
+    declined or revoked request goes after its time from the decision, an approved one while its computer has a project
+    and after its last is gone."""
+    import time
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import relay_transport as rt
+    from .a342_relay import operator_call
+
+    def device():
+        return rt.RelayTransport(Ed25519PrivateKey.generate(), url)
+
+    def asking(dev, who):
+        got = dev.request_approval(who, "Hive University", "A study", f"{who.lower()}@example.org")
+        return got["request"]
+
+    def ids():
+        return {r["id"] for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]}
+
+    a, b, c = device(), device(), device()
+    ra, rb, rc = asking(a, "Ada"), asking(b, "Bo"), asking(c, "Cy")
+    operator_post(url, f"/operator/requests/{ra}/approve")
+    operator_post(url, f"/operator/requests/{rb}/decline")
+    operator_post(url, f"/operator/requests/{rc}/approve")
+    project = a.make_project()
+    c.make_project()
+    operator_post(url, f"/operator/starters/{c.device}/revoke")
+    check("459: decided requests are all kept for their time", {ra, rb, rc} <= ids(), ids())
+    time.sleep(7)
+    now = ids()
+    check("459: a declined and a revoked request go after their time from the decision, an approved one stays while its "
+          "computer has a project", rb not in now and rc not in now and ra in now, now)
+    operator_call(url, "DELETE", f"/operator/p/{project}")
+    check("459: the record of who started a project goes with the project",
+          all(not x["projects"] for x in operator_call(url, "GET", "/operator/starters")[1]["starters"] if x["request"] == ra))
+    time.sleep(7)
+    check("459: an approved request goes after its computer's last project is gone", ra not in ids(), ids())
+
+
+def open_side(url: str) -> None:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import relay_transport as rt
+    from .a342_relay import operator_call, refused
+    dev = rt.RelayTransport(Ed25519PrivateKey.generate(), url)
+    project = dev.make_project()
+    check("459: a relay with approval off starts a project with no request, as before", len(project) == 32)
+    check("459: it answers a request `not needed`",
+          refused(lambda: dev.request_approval("Ada Ames", "", "Why", "ada@example.org")) == (409, "not needed"))
+    listed = operator_call(url, "GET", "/operator/starters")[1].get("starters") or []
+    check("459: it records nothing new about who started the project, keeping what it kept before", listed == [], listed)
+    usage = operator_call(url, "GET", "/operator/usage")[1]
+    check("459: its usage says approval is off", usage.get("approval") is False, usage)
+
+
+def app_side(scratch: Path, url: str, off_url: str) -> None:
+    import cli
+    import idiograph_routes as routes
+    import mcp_server
+    import server as server_mod
+    import team
+    from workbook import WorkbookError
+    from .a342_relay import operator_call
+
+    base = scratch / "relay-approval-459"
+    shutil.rmtree(base, ignore_errors=True)
+    base.mkdir(parents=True)
+    cfg = base / "config.json"
+    cfg.write_text(json.dumps({"projects": [], "interviewer": "Interviewer", "your_name": "Dee", "corpus": "",
+                               "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
+    kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, team.DEVICE_PATH)
+    server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, team.DEVICE_PATH = cfg, None, None
+    try:
+        def waiting() -> int:
+            return len(operator_call(url, "GET", "/operator/requests")[1].get("requests") or [])
+
+        before = waiting()
+        got = routes.api_team({"op": "request_state", "relay_url": url})
+        check("459: the app's request_state says none before anything is sent", got["approval"]["state"] == "none", got)
+        fields = {"op": "request", "relay_url": url, "name": "Dee Dunn", "institution": "Hive University",
+                  "purpose": "Winter bees, a shared study", "email": "dee@example.org"}
+        refusal = ""
+        try:
+            routes.api_team(dict(fields, email="dee at example"))
+        except WorkbookError as exc:
+            refusal = str(exc)
+        check("459: a bad email is refused in plain words with nothing sent", "email address" in refusal and waiting() == before, refusal)
+        dry = routes.api_team(dict(fields, dry_run=True))
+        check("459: a dry run checks the four and sends nothing", dry.get("dry_run") is True and waiting() == before, dry)
+        # the call the page makes first: refused with the code the page reacts to
+        dev = team.device(make=True)
+        code, said = "", ""
+        try:
+            team.made_on_relay({"route": "relay", "relay_url": url}, dev)
+        except team.TeamError as exc:
+            code, said = exc.code, str(exc)
+        check("459: a project not yet approved is refused with the code the page reacts to, in plain words",
+              code == "relay_needs_approval" and "approved" in said, f"{code} {said}")
+        sent = routes.api_team(fields)
+        request = sent["approval"]["request"]
+        check("459: the request goes with its four fields and reads waiting",
+              sent["approval"]["state"] == "waiting" and waiting() == before + 1
+              and any(r["email"] == "dee@example.org" and r["name"] == "Dee Dunn" and r["id"] == request
+                      for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]), sent)
+        check("459: asked about again it still reads waiting, the request kept on this computer",
+              routes.api_team({"op": "request_state", "relay_url": url})["approval"] == {"state": "waiting", "request": request})
+        operator_post(url, f"/operator/requests/{request}/approve")
+        check("459: once approved the state reads approved",
+              routes.api_team({"op": "request_state", "relay_url": url})["approval"]["state"] == "approved")
+        note = team.made_on_relay({"route": "relay", "relay_url": url}, dev)
+        check("459: the same call that was refused now makes the project", len(note.get("project", "")) == 32, note)
+        # the command line and the MCP server
+        code, out, err = cli.run(["--config", str(cfg), "--json", "team", "request-state", "--relay-url", url])
+        got = json.loads(out) if out.strip() else {}
+        check("459: the command line reads the request's state", code == 0 and got.get("approval_state") == "approved",
+              f"{code} {out} {err}")
+        code, out, err = cli.run(["--config", str(cfg), "--json", "team", "request", "--name", "Dee Dunn", "--purpose", "Why",
+                                  "--email", "nope", "--relay-url", url])
+        check("459: the command line's request refuses a bad email and sends nothing",
+              code != 0 and waiting() == before + 1, f"{code} {out} {err}")
+        names = {t["name"] for t in mcp_server.tools_for("idiograph")}
+        check("459: the MCP server has both tools", {"team_request", "team_request_state"} <= names, sorted(names)[:5])
+        # characters are counted as the page and the relay count them, in UTF-16 units: 70 emoji are 140
+        long_name = ""
+        try:
+            routes.api_team(dict(fields, name="\U0001F41D" * 70, relay_url=url))
+        except WorkbookError as exc:
+            long_name = str(exc)
+        check("459: a name of 70 astral characters is 140 units and refused as too long, as the relay would",
+              "too long" in long_name, long_name)
+        # a request the relay has let go of reads none, the held id dropped, so the form comes back instead of a wait
+        team.approval_keep(url, {"request": "1" * 32, "at": "x"})
+        lost = routes.api_team({"op": "request_state", "relay_url": url})
+        check("459: the same with the relay's 404 itself: none, held id dropped", lost["approval"]["state"] == "none"
+              and team.approval_held(url) == {}, lost)
+        # a relay that asks for no approval is allowed, for a request and for a held id alike
+        sent = routes.api_team(dict(fields, relay_url=off_url))
+        team.approval_keep(off_url, {"request": "2" * 32, "at": "x"})
+        looked = routes.api_team({"op": "request_state", "relay_url": off_url})
+        check("459: a relay that asks for no approval reads allowed, so the refused call is made again",
+              sent["approval"]["state"] == "allowed" and looked["approval"]["state"] == "allowed", [sent, looked])
+        # the request goes to the relay the project uses, not idiograph.app's
+        import relay_transport as rt
+        kept_url, rt.RELAY_URL = rt.RELAY_URL, "http://127.0.0.1:1/relay/v1"
+        try:
+            root = base / "Winter bees"
+            root.mkdir()
+            (root / server_mod.PROJECT_FILE).write_text(json.dumps({"name": "Winter bees"}), encoding="utf-8")
+            team.write_team(root, {"on": True, "route": "relay", "relay_url": url})
+            cfg.write_text(json.dumps({"projects": [{"root": str(root)}], "interviewer": "Interviewer", "your_name": "Dee",
+                                       "corpus": "", "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
+            # another computer, so its request is a new one
+            team.DEVICE_PATH = base / "eve-device.json"
+            n = waiting()
+            theirs = routes.api_team({"op": "request", "root": str(root), "name": "Eve Ellis", "institution": "",
+                                      "purpose": "Own relay", "email": "eve@example.org"})
+            check("459: the request of a project goes to that project's relay",
+                  theirs["approval"]["state"] == "waiting" and waiting() == n + 1
+                  and team.approval_held(url).get("request") == theirs["approval"]["request"]
+                  and team.approval_held("") == {}, theirs)
+        finally:
+            rt.RELAY_URL = kept_url
+            team.DEVICE_PATH = None
+        page = (Path(__file__).resolve().parents[2] / "apps/idiograph/static/team.js").read_text(encoding="utf-8")
+        check("459: the card's Close, Cancel and X are one way of closing, which keeps the wait going while it waits",
+              all(f"$('{i}').onclick = wtAskClose;" in page for i in ("wt-appr-cancel", "wt-appr-close", "wt-appr-done"))
+              and "if (!$('wt-appr-wait').hidden && WT.askPoll) { hide('wt-appr-card'); return; }" in page)
+    finally:
+        server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, team.DEVICE_PATH = kept

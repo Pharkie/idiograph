@@ -813,6 +813,13 @@ def relay_refusal(exc, made: bool = False) -> TeamError:
         return TeamError(i18n.t("team.refused.relay_gone"), "relay_gone")
     if status == 429 and said in ("projects today", "projects from here"):
         return TeamError(i18n.t("team.refused.relay_no_projects"), "relay_no_projects")
+    if status == 403 and said == "approval needed":
+        # the relay at idiograph.app starts a project only for a computer its operator has approved (relayprivate)
+        return TeamError(i18n.t("team.refused.relay_needs_approval"), APPROVAL_CODE)
+    if status == 429 and said in ("requests from here", "requests waiting"):
+        return TeamError(i18n.t("team.refused.relay_no_requests"), "relay_no_requests")
+    if status == 409 and said == "not needed":
+        return TeamError(i18n.t("team.refused.relay_no_approval"), "relay_no_approval")
     if status == 429 and said == "invites today":
         return TeamError(i18n.t("team.refused.relay_no_invites"), "relay_no_invites")
     if slow:
@@ -822,6 +829,123 @@ def relay_refusal(exc, made: bool = False) -> TeamError:
     if not status:
         return TeamError(i18n.t("team.refused.relay_unreached"), "relay_unreached")
     return TeamError(i18n.t("team.refused.relay_refused"), "relay_refused")
+
+
+# ------------------------------------------------------------------ approval to start projects (relayprivate)
+#
+# The relay at idiograph.app is private since 12 December 2026 (Adam's ruling): a computer starts a new project there
+# only once its operator has approved a request. The relay says so with 403 `approval needed`, and the app then asks
+# for the four things the operator needs (name, institution, what it is for, an email to reply to), keeps the relay's
+# id for the request in the device file (`approval`), asks its state quietly and carries on when it is approved. A relay
+# of a team's own asks for none, and joining a project stays by invite. The request is this computer's, not a project's.
+
+APPROVAL = "approval"
+APPROVAL_CODE = "relay_needs_approval"
+APPROVAL_MOST = {"name": 120, "institution": 160, "purpose": 1000, "email": 200}
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def units(text: str) -> int:
+    """A text's length in UTF-16 code units, as the page's fields and the relay count it, so an astral character is two
+    on every side."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def approval_fields(body: dict) -> dict:
+    """The four things of a request, on one line each, refused in plain words when one is missing, too long, or the
+    email is not one. Nothing is sent before."""
+    out = {key: one_line((body or {}).get(key)) for key in APPROVAL_MOST}
+    for key, most in APPROVAL_MOST.items():
+        if units(out[key]) > most:
+            names = {"name": i18n.t("team.approval.field_name"), "institution": i18n.t("team.approval.field_institution"),
+                     "purpose": i18n.t("team.approval.field_purpose"), "email": i18n.t("team.approval.field_email")}
+            raise TeamError(i18n.t("team.refused.approval_too_long", field=names[key], most=most), "approval_too_long")
+    if not out["name"]:
+        raise TeamError(i18n.t("team.refused.approval_no_name"), "approval_no_name")
+    if not out["purpose"]:
+        raise TeamError(i18n.t("team.refused.approval_no_purpose"), "approval_no_purpose")
+    if not EMAIL.match(out["email"]):
+        raise TeamError(i18n.t("team.refused.approval_bad_email"), "approval_bad_email")
+    return out
+
+
+def approval_held(url: str = "") -> dict:
+    """The relay's id for this computer's request to the relay at `url` ("" for idiograph.app's), kept per relay."""
+    held = ((load_device_file() or {}).get(APPROVAL) or {})
+    got = held.get(url) if isinstance(held, dict) else None
+    return dict(got) if isinstance(got, dict) else {}
+
+
+def approval_keep(url: str, entry: dict | None) -> None:
+    """The request kept for a relay, or let go with None."""
+    with device_held():
+        data = load_device_file() or {}
+        held = data.get(APPROVAL) if isinstance(data.get(APPROVAL), dict) else {}
+        if entry is None:
+            held.pop(url, None)
+        else:
+            held[url] = entry
+        data[APPROVAL] = held
+        save_device_file(data)
+
+
+def approval_way(url: str):
+    """This computer's way to the relay at `url` (idiograph.app's when empty) and its device, made when it has none."""
+    dev = device(make=True)
+    data = {"route": "relay", **({"relay_url": url} if url else {})}
+    return transport_for(data, dev), dev
+
+
+def ask_approval(body: dict) -> dict:
+    """The request sent to the relay (the project's own when the body names one, see the route): `{"approval":
+    {"state", "request"}}`. A computer that has asked before gets the request it has, whatever its state. A relay that
+    asks for none answers state `allowed`. A dry run checks the fields and sends nothing. Refused in plain words, with
+    nothing kept, as `relay_refusal` says."""
+    fields = approval_fields(body)
+    url = one_line((body or {}).get("relay_url"))
+    if (body or {}).get("dry_run") is True:
+        return {"changes": [i18n.t("team.history.approval_asked")], "dry_run": True}
+    way, _dev = approval_way(url)
+    asker = getattr(way, "request_approval", None)
+    if asker is None:
+        raise TeamError(i18n.t("team.refused.no_route"), "no_route")
+    try:
+        got = asker(fields["name"], fields["institution"], fields["purpose"], fields["email"])
+    except TeamError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the relay's refusal, or no connection
+        if getattr(exc, "status", None) == 409 and getattr(exc, "error", "") == "not needed":
+            return {"approval": {"state": "allowed"}, "changes": [], "dry_run": False}
+        raise relay_refusal(exc) from None
+    approval_keep(url, {"request": got["request"], "at": now_iso()})
+    return {"approval": {"state": got["state"], "request": got["request"]}, "changes": [], "dry_run": False}
+
+
+def approval_look(body: dict | None = None) -> dict:
+    """Where this computer's request to the relay stands: `none` when it has made none or the relay has let it go (the
+    held id is then dropped), else the relay's word, `waiting`, `approved` or `declined`, or `allowed` when the relay
+    asks for no approval. Writes nothing but that."""
+    url = one_line((body or {}).get("relay_url"))
+    held = approval_held(url)
+    if not held.get("request"):
+        return {"approval": {"state": "none"}}
+    way, _dev = approval_way(url)
+    looker = getattr(way, "approval_state", None)
+    if looker is None:
+        raise TeamError(i18n.t("team.refused.no_route"), "no_route")
+    try:
+        state = looker(str(held["request"]))
+    except TeamError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the relay's refusal, or no connection
+        status, said = getattr(exc, "status", None), str(getattr(exc, "error", "") or "")
+        if status == 404 and said == "no request":
+            approval_keep(url, None)
+            return {"approval": {"state": "none"}}
+        if status == 409 and said == "not needed":
+            return {"approval": {"state": "allowed"}}
+        raise relay_refusal(exc) from None
+    return {"approval": {"state": state, "request": str(held["request"])}}
 
 
 def made_on_relay(data: dict, dev: dict) -> dict:

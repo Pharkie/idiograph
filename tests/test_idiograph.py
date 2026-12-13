@@ -483,6 +483,7 @@ AREAS = {
     "a456_info_marks": "idiograph",
     "a457_edge_pan": "idiograph",
     "a458_text_ways": "idiograph",
+    "a459_relay_approval": "idiograph",
 }
 
 

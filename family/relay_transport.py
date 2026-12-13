@@ -86,7 +86,8 @@ def not_json(status: int, data: bytes) -> str:
 class RelayError(Exception):
     """A call the relay refused or could not take: `status` is its HTTP status (0 when it was never
     reached) and `error` its one word, such as "removed", "day", "day files", "day messages", "project full",
-    "relay full", "too large", "projects today", "projects from here", "invites today", "slow down", "lists today" or
+    "relay full", "too large", "projects today", "projects from here", "approval needed" (403, a new project on a
+    relay that asks the operator to approve it first), "invites today", "slow down", "lists today" or
     "too many removed". `behind`, with "project full", the devices that have not read the oldest message the relay
     holds."""
 
@@ -122,6 +123,21 @@ def _signing_key(key):
 def _raw_public(key) -> bytes:
     from cryptography.hazmat.primitives import serialization
     return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def _request_id(value) -> str:
+    """The relay's id for a request, 32 hex or a refusal: what an agent is handed back is always one."""
+    text = str(value or "")
+    if len(text) != 32 or any(c not in "0123456789abcdef" for c in text):
+        raise RelayError(502, "request")
+    return text
+
+
+def _request_state(value) -> str:
+    """Where a request stands, one of the three words the relay says, or a refusal."""
+    if value not in ("waiting", "approved", "declined"):
+        raise RelayError(502, "state")
+    return str(value)
 
 
 class RelayTransport:
@@ -203,6 +219,20 @@ class RelayTransport:
         if project:
             ask["id"] = project
         return self._json("POST", "/projects", ask)["project"]
+
+    def request_approval(self, name: str, institution: str, purpose: str, email: str) -> dict:
+        """A request to start projects on a relay that asks for approval (relayprivate, 13 December 2026): the name,
+        institution, what it is for and an email to reply to, signed by this device. Answers `{"request", "state"}`
+        with the relay's id for it; the same device asking again gets the request it has. Refused `not needed` (409)
+        by a relay that asks for none."""
+        ask = {"key": b64url(self.public_key), "name": name, "institution": institution, "purpose": purpose,
+               "email": email}
+        got = self._json("POST", "/requests", ask)
+        return {"request": _request_id(got.get("request")), "state": _request_state(got.get("state"))}
+
+    def approval_state(self, request: str) -> str:
+        """Where a request stands, `waiting`, `approved` or `declined`."""
+        return _request_state(self._call("GET", f"/requests/{request}").get("state"))
 
     def set_devices(self, project_id: str, public_keys: list[bytes], lead: str | None = None) -> dict:
         """The lead's list of every device let in, as raw public keys, this one among them. A device on

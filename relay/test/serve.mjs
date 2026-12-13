@@ -5,8 +5,9 @@
    asks nothing of Cloudflare: `cf: false` keeps Miniflare from fetching its request.cf data.
 
      node relay/test/serve.mjs --port 8860 --operator-key test-key-0123456789 [--codes test-code-0123456789]
-          [--persist DIR] [--miniflare PATH] [--script relay/test/worker_v1.js] [--test-limits '{"waiting": 300000}']
+          [--persist DIR] [--approval on] [--miniflare PATH] [--script relay/test/worker_v1.js] [--test-limits '{"waiting": 300000}']
 
+   --approval on sets the var APPROVAL, so a new project needs the operator's approval of a request (relayprivate).
    --script runs another worker, the old one area 342 starts on the same storage before or after the new, and
    --codes are the codes that old one asks to start a project. --test-limits lays smaller limits over the worker's
    own, so a check reaches them with a few hundred kilobytes, or a project's alarm comes in seconds.
@@ -38,7 +39,7 @@ const projectLimit = Number(args['project-limit'] || limit);
 const scriptPath = args.script ? path.resolve(args.script) : path.join(root, 'src', 'worker.js');
 const scriptText = readFileSync(scriptPath, 'utf8');
 const hasCounter = /export class Counter\b/.test(scriptText);
-const vars = { JURISDICTION: '', OPERATOR_KEY: args['operator-key'] || '', ...(args['test-limits'] ? { TEST_LIMITS: args['test-limits'] } : {}) };
+const vars = { JURISDICTION: '', OPERATOR_KEY: args['operator-key'] || '', ...(args.approval ? { APPROVAL: args.approval } : {}), ...(args['test-limits'] ? { TEST_LIMITS: args['test-limits'] } : {}) };
 const operatorCodes = args.codes || '';
 
 // Two Miniflares, two shapes of options. The one in Wrangler 4.97 takes the worker's options flat

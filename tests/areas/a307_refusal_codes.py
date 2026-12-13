@@ -69,7 +69,8 @@ ZZ = {
                     "themes.revision.named.statement_edited": "Zz {who} rewrote <{old}> as <{new}>",
                     "themes.step.aligned_centre": "Zz {n} to the middle line",
                     "themes.step.stacked": {"one": "Zz one stacked", "other": "Zz {n} stacked"}},
-    "team.json": {"team.refused.replace_team": "Zz: this would leave its team, join anyway?"},
+    "team.json": {"team.refused.replace_team": "Zz: this would leave its team, join anyway?",
+                  "team.refused.relay_needs_approval": "Zz: the relay starts projects only for people it has approved."},
     "shell.json": {"shell.keys.cmd": "Zcmd", "shell.keys.ctrl": "Zctl"},
     "themes_ai.json": {"themes_ai.change.retitled": "zz renamed <{label}> to <{title}>",
                        "themes_ai.change.apart": "zz split <{label}>", "themes_ai.change.line": "{changes}!"},
@@ -230,7 +231,20 @@ def test_refusal_codes(scratch: Path):
                 return [exc.code, json.loads(exc.read())]
 
         try:
+            # a new project the relay will not start before its operator has approved a request (relayprivate): the
+            # server's own answer over HTTP, the page reading the code, so its real status stands in `want`
+            import team as team_mod
+            real_ask = team_mod.ask_approval
+
+            def not_approved(_body):
+                raise team_mod.TeamError(i18n.t("team.refused.relay_needs_approval"), team_mod.APPROVAL_CODE)
+            team_mod.ask_approval = not_approved
+            try:
+                needs_approval = call("/api/team", {"op": "request"})
+            finally:
+                team_mod.ask_approval = real_ask
             answers = {
+                "relay_needs_approval": needs_approval,
                 "no_endpoint": call("/api/no-such-door", {}),
                 "no_endpoint_get": call("/api/no-such-door"),
                 "rows": call("/api/rows", {"op": "fly", "path": str(work)}),
@@ -280,6 +294,7 @@ def test_refusal_codes(scratch: Path):
         "qdpx": [409, {"error": zz["server.project_s_file_longer_held"], "code": "file_not_held"}],
         "outside": [409, {"error": zz["server.board_changed_conversation_canvas_saved"], "code": "board_changed_outside"}],
         "replace_team": [409, {"error": zz["team.refused.replace_team"], "code": "replace_team"}],
+        "relay_needs_approval": [409, {"error": zz["team.refused.relay_needs_approval"], "code": "relay_needs_approval"}],
     }
     check("307: over HTTP in the made-up language the server answers each with its words and its code beside them: no "
           "such route, no such op of the rows, the boards and the AI help, the file no longer held, the board changed "

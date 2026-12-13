@@ -124,6 +124,9 @@ PLAIN = frozenset((
     # came from, the app's own line of what changed and of what an undo puts back, and the commands that undo
     "run", "via", "started", "last", "what_changed", "own", "batch", "copy", "undoes", "undo_run", "change",
     "back_said", "gone_said",
+    # a request to start projects on a relay that asks for approval (relayprivate): the relay's id for it, which the
+    # transport holds to 32 hex, and where it stands, one of four words the app checks
+    "request_id", "approval_state",
     # what a take changes, by key (takedry, 16 November 2026): a copy's PETs and statements, a board's labels, cards
     # and the rows Trajectories shows, each a key the app makes
     "pets_added", "pets_renamed", "pets_removed", "statements_added", "statements_changed", "statements_moved",

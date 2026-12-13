@@ -1288,6 +1288,24 @@ TOOLS = [
                                                                                   "for a shared folder."},
           "folder": dict(mcp.TEXT, description="The shared folder the invite came through, for route folder.")},
          ["words"]),
+    mcp.tool("team_request", "Ask to start projects on the relay", ("team", "request"),
+         "The relay at idiograph.app starts a project only for a computer its operator has approved. A project's "
+         "invite or Working together on is refused with `approval needed` until then. This sends this computer's "
+         "request: the researcher's name, institution, what the shared project is for, and an email the operator can "
+         "reply to. Ask the researcher for these, never make them up. It answers the relay's id for the request and "
+         "where it stands, and asking again returns the request already made. It needs no project and writes nothing "
+         "to one. Run dry_run first, which checks the four and sends nothing.",
+         {"name": dict(mcp.TEXT, description="The researcher's name."),
+          "institution": dict(mcp.TEXT, description="Their institution, if they have one."),
+          "purpose": dict(mcp.TEXT, description="What the shared project is for."),
+          "email": dict(mcp.TEXT, description="An email address the operator can reply to."),
+          "relay_url": dict(mcp.TEXT, description="A team's own relay's address, which asks for approval only if its "
+                                                  "operator turned that on.")},
+         ["name", "purpose", "email"], writes="file"),
+    mcp.tool("team_request_state", "Where the request to start projects stands", ("team", "request-state"),
+         "Where this computer's request to start projects on the relay stands: none (no request made), waiting, "
+         "approved or declined. It needs no project and writes nothing.",
+         {"relay_url": dict(mcp.TEXT, description="A team's own relay's address.")}, []),
     mcp.tool("team_joined", "Take in the lead's yes to a join", ("team", "joined"),
          "Once the lead has said the six digits match, the team, its people and the project's key come onto this "
          "computer. Before that it says it has not come. " + APP_ONLY,
@@ -1913,6 +1931,10 @@ def arguments(t: dict, given: dict, args):
         # relay's address is theirs to give, in the app or the command line (relaywire, relayopen)
         args.relay_url = None
         args.agent_relay = act == "on" and not args.off and args.route == "relay"
+        # a request to start projects on a relay that asks for approval (relayprivate, 13 December 2026)
+        if act in ("request", "request-state"):
+            args.institution, args.purpose, args.email = given.get("institution"), given.get("purpose"), given.get("email")
+            args.relay_url = given.get("relay_url")
         # a reviewer's board (wtboard, 9 November 2026)
         args.case, args.board, args.ref = given.get("case"), given.get("board"), given.get("ref")
         args.decline, args.reason = given.get("decline") is True, given.get("reason")

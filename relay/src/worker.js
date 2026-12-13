@@ -24,11 +24,25 @@
      GET  /relay/v1/operator/usage           the operator's: each project's bytes, the ceilings, today's counts
      DELETE /relay/v1/operator/p/:id         the operator's: a project and its files deleted, a record of its lead
                                              and its last number kept, so its lead can start it again
+     POST /relay/v1/requests                 a request to start projects, signed by the asking computer (only used
+                                             where APPROVAL is on)
+     GET  /relay/v1/requests/:id             the request's state, waiting, approved or declined, signed by the same
+     GET  /relay/v1/operator/requests        the operator's: the requests, `?state=waiting` for those not answered
+     POST /relay/v1/operator/requests/:id/approve|decline   the operator's answer to one
+     GET  /relay/v1/operator/starters        the operator's: who started each project, and when
+     POST /relay/v1/operator/starters/:device/revoke        the operator's: a computer may start no more projects
 
    Open since relayopen (18 November 2026, Adam's rulings that day): anyone with the app starts a project and no
    code is asked. Small limits keep the bill small, each named once in LIMITS below. A project made before then
    (no `open` in its meta) keeps OLD_LIMITS and the ceilings never refuse it, though its bytes still count in
    them. The operator's routes take the OPERATOR_KEY secret as their key and are refused while it is not set.
+
+   Approval (relayprivate, 13 December 2026, Adam's ruling of 12 December that the relay at idiograph.app is private):
+   with the var APPROVAL set to "on", a computer starts a new project only once the operator has approved a request
+   it made (name, institution, what it is for, an email to reply to). It is off unless set, so a team's own relay
+   needs no approval, and the relay's record of who started each project and when (the request's id, name and
+   institution, the time) is kept either way. Joining a project stays by invite, a project already on the relay is
+   untouched, and the limits are as they were. The relay still reads no sealed content.
 
    Every call but an invite's is signed by the device making it: X-Device (its id, 32 hex), X-Time (Unix
    seconds, within five minutes of the relay's clock), X-Nonce (16 random bytes in hex, once only) and
@@ -79,6 +93,10 @@ export const LIMITS = {
   invite: 4096,                  // bytes, one join answer
   invitePosts: 10,               // answers one invite holds
   inviteDays: 7,                 // days an invite lives from its first answer
+  requestsPerIp: 5,              // requests to start projects from one address (an IPv6 /56) in a UTC day
+  requestsWaiting: 200,          // requests waiting for the operator, the most
+  requestKeepDays: 90,           // days a request is kept after it is declined, revoked, or its computer has no project left
+  nameMost: 120, institutionMost: 160, purposeMost: 1000, emailMost: 200, // characters in each field of a request
 };
 // a project made before the relay was open keeps these, and the ceilings never refuse it
 export const OLD_LIMITS = { blob: 200 * MB, dayBytes: 2 * 1024 ** 3, dayFiles: 2 * 1024 ** 3, dayMessages: 5000,
@@ -96,6 +114,12 @@ function limitsFor(env) {
     laid = { from: env.TEST_LIMITS, limits: Object.freeze({ ...LIMITS, ...over }) };
   }
   return laid.limits;
+}
+
+/* Whether starting a new project needs the operator's approval: the var APPROVAL is "on", "1" or "true". Off in the
+   code, and wrangler.jsonc does not set it, so only the operator of idiograph.app turns it on. */
+export function approvalOn(env) {
+  return ['on', '1', 'true'].includes(String((env && env.APPROVAL) || '').trim().toLowerCase());
 }
 
 const PREFIX = '/relay/v1';
@@ -240,10 +264,18 @@ async function makeProject(request, env) {
   const bad = await checkSignature(request, key, await sha256(body));
   if (bad) return bad;
   const limits = limitsFor(env);
+  // a new project, with approval on, only for a computer the operator has approved (a restart is of a project the
+  // relay made before, by the key that led it, and is decided in its own object)
+  const device = request.headers.get('X-Device') || '';
+  const approving = approvalOn(env);
+  // a restart is a start too: a computer the operator has not approved, or has revoked, starts none again
+  if (approving && !(await counter(env).mayStart(device)).ok) return refuse(403, 'approval needed');
   if (again !== null) {
     const box = projects(env).get(projects(env).idFromName(again));
-    return answer(await box.again(again, b64url(key), ipKey(request.headers.get('CF-Connecting-IP')),
-      limits.projectsPerDay, limits.projectsPerIp, request.headers.get('X-Nonce') || ''));
+    const said = await box.again(again, b64url(key), ipKey(request.headers.get('CF-Connecting-IP')),
+      limits.projectsPerDay, limits.projectsPerIp, request.headers.get('X-Nonce') || '');
+    if (approving && said.status < 300) await counter(env).started(again, device);
+    return answer(said);
   }
   // the call's nonce kept by the counter, so one signed request sent again makes no second project (review2's L4)
   const counted = await counter(env).admit(ipKey(request.headers.get('CF-Connecting-IP')), limits.projectsPerDay,
@@ -252,7 +284,54 @@ async function makeProject(request, env) {
   const id = hex(crypto.getRandomValues(new Uint8Array(16)));
   const box = projects(env).get(projects(env).idFromName(id));
   await box.init(id, b64url(key));
+  // who started it is recorded only where approval is on: a relay that asks nothing keeps what it kept before
+  if (approving) await counter(env).started(id, device);
   return json({ ok: true, project: id }, 201);
+}
+
+/* A request to start projects (relayprivate): a computer's name, institution, what it is for and an email to reply to,
+   signed by the computer's key like a new project, kept by the counter and answered with its id. The same computer
+   asking again gets the request it has, whatever its state. Where approval is off there is nothing to ask. */
+async function makeRequest(request, env) {
+  if (!approvalOn(env)) return refuse(409, 'not needed');
+  if (!await within(env, 'PROJECT_LIMIT', request)) return refuse(429, 'slow down');
+  const got = await bodyOf(request, 8192);
+  if (got.refusal) return got.refusal;
+  let ask;
+  try { ask = JSON.parse(new TextDecoder().decode(got.body)); } catch (err) { return refuse(400, 'not JSON'); }
+  const key = unb64url(ask && ask.key);
+  if (!key || key.length !== 32) return refuse(400, 'key');
+  const device = request.headers.get('X-Device') || '';
+  if (device !== await deviceId(key)) return refuse(401, 'device');
+  const bad = await checkSignature(request, key, await sha256(got.body));
+  if (bad) return bad;
+  const limits = limitsFor(env);
+  const field = (v, most) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+  const fields = {
+    name: field(ask.name), institution: field(ask.institution), purpose: field(ask.purpose), email: field(ask.email),
+  };
+  for (const [k, most] of [['name', limits.nameMost], ['institution', limits.institutionMost], ['purpose', limits.purposeMost], ['email', limits.emailMost]]) {
+    if (fields[k].length > most) return refuse(400, `${k} too long`);
+  }
+  if (!fields.name) return refuse(400, 'name');
+  if (!fields.purpose) return refuse(400, 'purpose');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fields.email)) return refuse(400, 'email');
+  const said = await counter(env).ask(device, b64url(key), fields, ipKey(request.headers.get('CF-Connecting-IP')),
+    limits.requestsPerIp, limits.requestsWaiting);
+  if (!said.ok) return refuse(429, said.error);
+  return json({ ok: true, request: said.request, state: said.state }, said.fresh ? 201 : 200);
+}
+
+// a request's state, to the computer that made it and no other
+async function requestState(request, env, id) {
+  if (!approvalOn(env)) return refuse(409, 'not needed');
+  const shape = unsigned(request);
+  if (shape) return shape;
+  const row = await counter(env).asked(id);
+  if (!row || row.device !== (request.headers.get('X-Device') || '')) return refuse(404, 'no request');
+  const bad = await checkSignature(request, unb64url(row.key), await sha256(new Uint8Array(0)));
+  if (bad) return bad;
+  return json({ ok: true, request: id, state: row.state === 'revoked' ? 'declined' : row.state });
 }
 
 /* The operator's two routes, keyed by the OPERATOR_KEY secret as a bearer token: what each project keeps, and a
@@ -262,7 +341,7 @@ async function operator(request, env, parts) {
   const given = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   if (key.length < 16 || !given || !sameText(key, given)) return refuse(403, 'operator');
   if (parts.length === 2 && parts[1] === 'usage' && request.method === 'GET') {
-    return json(Object.assign({ ok: true }, await counter(env).usage(limitsFor(env))));
+    return json(Object.assign({ ok: true, approval: approvalOn(env) }, await counter(env).usage(limitsFor(env))));
   }
   if (parts.length === 2 && parts[1] === 'allow' && request.method === 'POST') {
     // today's allowance of new projects: 0 closes the day, a number reopens it after someone has used it up
@@ -274,10 +353,28 @@ async function operator(request, env, parts) {
     if (!Number.isInteger(n) || n < 0 || n > limitsFor(env).projectsMost) return refuse(400, 'projects');
     return json(Object.assign({ ok: true }, await counter(env).allow(n)));
   }
+  if (parts.length === 2 && parts[1] === 'requests' && request.method === 'GET') {
+    const state = new URL(request.url).searchParams.get('state') || '';
+    if (state && !['waiting', 'approved', 'declined', 'revoked'].includes(state)) return refuse(400, 'state');
+    return json({ ok: true, approval: approvalOn(env), requests: await counter(env).requests(state) });
+  }
+  if (parts.length === 4 && parts[1] === 'requests' && HEX32.test(parts[2]) && request.method === 'POST'
+      && ['approve', 'decline'].includes(parts[3])) {
+    const done = await counter(env).decide(parts[2], parts[3] === 'approve' ? 'approved' : 'declined');
+    return done.ok ? json({ ok: true, request: parts[2], state: done.state }) : refuse(404, 'no request');
+  }
+  if (parts.length === 2 && parts[1] === 'starters' && request.method === 'GET') {
+    return json({ ok: true, approval: approvalOn(env), starters: await counter(env).starters() });
+  }
+  if (parts.length === 4 && parts[1] === 'starters' && HEX32.test(parts[2]) && parts[3] === 'revoke' && request.method === 'POST') {
+    const done = await counter(env).revoke(parts[2]);
+    return done.ok ? json({ ok: true, device: parts[2], revoked: done.revoked }) : refuse(404, 'no starter');
+  }
   if (parts.length === 3 && parts[1] === 'p' && HEX32.test(parts[2]) && request.method === 'DELETE') {
     const box = projects(env).get(projects(env).idFromName(parts[2]));
     const gone = await box.erase();
     await counter(env).forget(parts[2], limitsFor(env));
+    await counter(env).unstart(parts[2]);
     return json({ ok: true, project: parts[2], files: gone.files, messages: gone.messages });
   }
   return refuse(404, 'not here');
@@ -311,6 +408,12 @@ export default {
     try {
       if (parts.length === 1 && parts[0] === 'projects') {
         return request.method === 'POST' ? await makeProject(request, env) : refuse(405, 'method');
+      }
+      if (parts.length === 1 && parts[0] === 'requests') {
+        return request.method === 'POST' ? await makeRequest(request, env) : refuse(405, 'method');
+      }
+      if (parts.length === 2 && parts[0] === 'requests' && HEX32.test(parts[1])) {
+        return request.method === 'GET' ? await requestState(request, env, parts[1]) : refuse(405, 'method');
       }
       if (parts[0] === 'operator') return await operator(request, env, parts);
       if (parts[0] === 'invites' && parts.length === 2 && HEX32.test(parts[1])) {
@@ -1029,6 +1132,7 @@ export class Counter extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.keepDays = limitsFor(env).requestKeepDays;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS made(day INTEGER PRIMARY KEY, n INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS made_from(day INTEGER NOT NULL, ip TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, ip));
@@ -1037,6 +1141,10 @@ export class Counter extends DurableObject {
       CREATE TABLE IF NOT EXISTS made_nonces(nonce TEXT PRIMARY KEY, at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS sizes_at ON sizes(at);
       CREATE TABLE IF NOT EXISTS totals(id INTEGER PRIMARY KEY CHECK (id = 1), blobs INTEGER NOT NULL, messages INTEGER NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, device TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, institution TEXT NOT NULL, purpose TEXT NOT NULL, email TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL, decided INTEGER, idle INTEGER);
+      CREATE INDEX IF NOT EXISTS requests_device ON requests(device);
+      CREATE TABLE IF NOT EXISTS asked_from(day INTEGER NOT NULL, ip TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, ip));
+      CREATE TABLE IF NOT EXISTS starts(project TEXT PRIMARY KEY, device TEXT NOT NULL, request TEXT, name TEXT NOT NULL, institution TEXT NOT NULL, at INTEGER NOT NULL);
     `);
   }
 
@@ -1081,6 +1189,12 @@ export class Counter extends DurableObject {
     this.sql.exec('DELETE FROM made WHERE day < ?', day - 2);
     this.sql.exec('DELETE FROM days WHERE day < ?', day - 2);
     this.sql.exec('DELETE FROM made_from WHERE day < ?', day);
+    this.sql.exec('DELETE FROM asked_from WHERE day < ?', day);
+    /* Retention of what a request holds (name, institution, purpose; the email goes the moment it is decided): a request
+       waiting is let go after 90 days, a declined one 90 days after it was declined, a revoked one 90 days after the
+       revoke, and an approved one 90 days after its computer last had a project here (`idle`). */
+    const cut = now() - this.keepDays * DAY;
+    this.sql.exec("DELETE FROM requests WHERE (state = 'waiting' AND at < ?) OR (state = 'declined' AND COALESCE(decided, at) < ?) OR (state = 'revoked' AND COALESCE(decided, at) < ?) OR (state = 'approved' AND idle IS NOT NULL AND idle < ?)", cut, cut, cut, cut);
     // a new project's nonce is kept as long as its signed time can stand
     this.sql.exec('DELETE FROM made_nonces WHERE at < ?', now() - 2 * LIMITS.clockSkew);
   }
@@ -1109,6 +1223,81 @@ export class Counter extends DurableObject {
     this.sql.exec('INSERT OR REPLACE INTO made_from(day, ip, n) VALUES (?, ?, ?)', day, ip, here + 1);
     if (nonce) this.sql.exec('INSERT INTO made_nonces(nonce, at) VALUES (?, ?)', nonce, now());
     return { ok: true };
+  }
+
+  /* A request to start projects, from `device` (its key `key`, base64url). The one a computer already has is answered
+     as it stands, so asking again changes nothing. A new one is refused when `perIp` have come from this address
+     today or `waiting` wait for the operator. The address is kept for the day only. */
+  ask(device, key, fields, ip, perIp, waiting) {
+    this.tidy();
+    const had = this.sql.exec('SELECT id, state FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];
+    if (had) return { ok: true, request: had.id, state: had.state === 'revoked' ? 'declined' : had.state, fresh: false };
+    const day = today();
+    const here = (this.sql.exec('SELECT n FROM asked_from WHERE day = ? AND ip = ?', day, ip).toArray()[0] || { n: 0 }).n;
+    if (here >= perIp) return { ok: false, error: 'requests from here' };
+    if (this.sql.exec("SELECT COUNT(*) AS c FROM requests WHERE state = 'waiting'").one().c >= waiting) return { ok: false, error: 'requests waiting' };
+    this.sql.exec('INSERT OR REPLACE INTO asked_from(day, ip, n) VALUES (?, ?, ?)', day, ip, here + 1);
+    const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+    this.sql.exec('INSERT INTO requests(id, device, key, name, institution, purpose, email, at, state, decided) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)',
+      id, device, key, fields.name, fields.institution, fields.purpose, fields.email, now(), 'waiting');
+    return { ok: true, request: id, state: 'waiting', fresh: true };
+  }
+  // one request with its key, for the signed look at its state
+  asked(id) {
+    return this.sql.exec('SELECT id, device, key, state FROM requests WHERE id = ?', id).toArray()[0] || null;
+  }
+  // whether `device` holds an approval to start projects: its newest request is approved
+  mayStart(device) {
+    const row = this.sql.exec('SELECT state FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];
+    return { ok: !!row && row.state === 'approved' };
+  }
+  // the record of who started a project: its id, the computer, the request it came with, the name and institution then given, the time
+  started(project, device) {
+    this.sql.exec('UPDATE requests SET idle = NULL WHERE device = ?', device);
+    const row = this.sql.exec('SELECT id, name, institution FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];
+    this.sql.exec('INSERT OR REPLACE INTO starts(project, device, request, name, institution, at) VALUES (?, ?, ?, ?, ?, ?)',
+      project, device, row ? row.id : null, row ? row.name : '', row ? row.institution : '', now());
+  }
+  // the operator's list of requests, newest first, those in `state` alone when one is given
+  requests(state) {
+    this.tidy();
+    const sql = 'SELECT id, device, name, institution, purpose, email, at, state, decided FROM requests'
+      + (state ? ' WHERE state = ?' : '') + ' ORDER BY at DESC';
+    return (state ? this.sql.exec(sql, state) : this.sql.exec(sql)).toArray();
+  }
+  // the operator's answer to a request
+  decide(id, state) {
+    const row = this.sql.exec('SELECT id FROM requests WHERE id = ?', id).toArray()[0];
+    if (!row) return { ok: false };
+    // the email is for the answer and goes with it; an approved computer with no project yet starts its idle time now
+    const device = this.sql.exec('SELECT device FROM requests WHERE id = ?', id).one().device;
+    const has = this.sql.exec('SELECT COUNT(*) AS c FROM starts WHERE device = ?', device).one().c;
+    this.sql.exec("UPDATE requests SET state = ?, decided = ?, email = '', idle = ? WHERE id = ?", state, now(),
+      state === 'approved' && !has ? now() : null, id);
+    return { ok: true, state };
+  }
+  /* who has started projects: every computer with a request approved or revoked, and any other that started one (a
+     relay with no approval), each with the projects it started and when */
+  starters() {
+    this.tidy();
+    const rows = this.sql.exec("SELECT id, device, name, institution, state, decided FROM requests WHERE state IN ('approved', 'revoked') ORDER BY decided DESC").toArray();
+    const mine = this.sql.exec('SELECT project, device, request, at FROM starts ORDER BY at DESC').toArray();
+    const out = rows.map((r) => ({ device: r.device, request: r.id, name: r.name, institution: r.institution, state: r.state,
+      approved: r.decided, projects: mine.filter((m) => m.device === r.device).map((m) => ({ project: m.project, at: m.at })) }));
+    const known = new Set(rows.map((r) => r.device));
+    for (const device of [...new Set(mine.map((m) => m.device))].filter((d) => !known.has(d))) {
+      out.push({ device, request: null, name: '', institution: '', state: 'none', approved: null,
+        projects: mine.filter((m) => m.device === device).map((m) => ({ project: m.project, at: m.at })) });
+    }
+    return out;
+  }
+  // a computer may start no more projects: its requests marked revoked. The projects it started stay until the operator deletes them
+  revoke(device) {
+    const had = this.sql.exec("SELECT COUNT(*) AS c FROM requests WHERE device = ? AND state = 'approved'", device).one().c;
+    const known = this.sql.exec('SELECT COUNT(*) AS c FROM requests WHERE device = ?', device).one().c;
+    if (!known) return { ok: false };
+    this.sql.exec("UPDATE requests SET state = 'revoked', decided = ? WHERE device = ? AND state = 'approved'", now(), device);
+    return { ok: true, revoked: had };
   }
 
   // the operator's allowance of new projects for today
@@ -1144,6 +1333,16 @@ export class Counter extends DurableObject {
     return { ok: true, messagesFull };
   }
 
+  // a project the operator deleted leaves the record of who started it, and a computer with none left starts its idle time
+  unstart(project) {
+    const row = this.sql.exec('SELECT device FROM starts WHERE project = ?', project).toArray()[0];
+    if (!row) return;
+    this.sql.exec('DELETE FROM starts WHERE project = ?', project);
+    if (!this.sql.exec('SELECT COUNT(*) AS c FROM starts WHERE device = ?', row.device).one().c) {
+      this.sql.exec("UPDATE requests SET idle = ? WHERE device = ? AND state = 'approved'", now(), row.device);
+    }
+  }
+
   // a project the operator deleted let go, the totals, read before its row goes, moved by what it held
   forget(project, limits = LIMITS) {
     const was = this.sql.exec('SELECT blobs, messages FROM sizes WHERE project = ?', project).toArray()[0];
@@ -1171,6 +1370,7 @@ export class Counter extends DurableObject {
       projects_per_day: d.allow === null || d.allow === undefined ? limits.projectsPerDay : d.allow,
       files_today: d.files, files_per_day: limits.relayFilesPerDay, invites_opened_today: d.opened,
       kept_files: kept.blobs, kept_messages: kept.messages,
+      requests_waiting: this.sql.exec("SELECT COUNT(*) AS c FROM requests WHERE state = 'waiting'").one().c,
     };
   }
 }

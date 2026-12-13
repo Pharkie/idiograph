@@ -28,9 +28,26 @@ Every call but an invite's answers and the operator's is signed by the computer 
 
 A GET's nonce is not written down: a GET sent twice changes nothing, and a row for every look would be most of the relay's writes.
 
+## Approval to start a project
+
+A relay can ask its operator to approve each computer that starts projects. It is off in the code: the var `APPROVAL` is set by nothing in this repository, `wrangler.jsonc` leaves it out, and a relay of your own, a team's or a university's, then starts projects for anyone with the app as before and needs nothing from anyone. The operator of idiograph.app sets `APPROVAL` to `on` (`wrangler.jsonc`'s `vars`, or `--var APPROVAL:on`) to make it private.
+
+With it on, a computer's new project is refused `approval needed` (403) until the operator has approved a request that computer made. Joining a project stays by invite, a project already on the relay is untouched, restarting one the operator deleted is still by the key that led it, and the limits are as below. It reads nothing sealed: what it keeps is the request and who started which project, never content. **The privacy page at idiograph.app must be updated before `APPROVAL` is switched on**, since the relay then keeps names, institutions, purposes and a record of who started each project, which that page does not yet say (a draft is in the build's `wording.md`).
+
+| Route | Does |
+|---|---|
+| `POST /relay/v1/requests` | A request to start projects, signed by the asking computer's key like a new project. The body is `{"key", "name", "institution", "purpose", "email"}` (at most 120, 160, 1000 and 200 characters; `name` and `purpose` needed, `email` an address). Answers `{"request", "state"}`, 201 for a new one. A computer that has asked gets the request it has back, whatever its state. 409 `not needed` where approval is off, 429 `requests from here` (5 an address a day) or `requests waiting` (200). |
+| `GET /relay/v1/requests/:id` | `{"state"}`: `waiting`, `approved` or `declined` (a revoked starter reads `declined`). Signed by the same computer and no other. |
+| `GET /relay/v1/operator/requests[?state=waiting]` | The operator's: each request with its name, institution, purpose, email, time and state, newest first. The operator's key as for every operator route. |
+| `POST /relay/v1/operator/requests/:id/approve`, `.../decline` | The operator's answer to one. Approving a declined request later is allowed. |
+| `GET /relay/v1/operator/starters` | The operator's record of who started each project: each computer with its request, name, institution and state (`approved`, `revoked`, or `none` for a relay that asks nothing), and the projects it started with the time of each. Kept only while approval is on, and deleted with the project. |
+| `POST /relay/v1/operator/starters/:device/revoke` | The operator's: that computer's approval ends and it starts no more projects. The projects it started stay until the operator deletes them. |
+
+What it keeps, and for how long, when approval is on: the reply email is deleted the moment a request is approved or declined. A request waiting is deleted after 90 days. A declined request is deleted 90 days after it was declined, a revoked one 90 days after the revoke. An approved request (name, institution, what it is for) is kept while that computer has a project on the relay, and deleted 90 days after its last project is gone. The record of who started a project is deleted with the project. A restart of a deleted project is a start: it needs approval and is recorded. With approval off the relay records nothing new about who started a project. The operator's usage says `approval` and how many requests wait (`requests_waiting`). To try it on your own computer, `node relay/test/serve.mjs ... --approval on`.
+
 ## Limits
 
-The relay at idiograph.app is open: anyone with Idiograph starts a project, and no code is asked. Invites still decide who joins, and sealing keeps everything private. Small limits keep it inside Cloudflare's free plan. Each is one named constant in `LIMITS` in `src/worker.js`.
+The relay at idiograph.app is open until its operator turns approval on: anyone with Idiograph starts a project, and no code is asked. Invites still decide who joins, and sealing keeps everything private. Small limits keep it inside Cloudflare's free plan. Each is one named constant in `LIMITS` in `src/worker.js`.
 
 - Each project sends at most 100 MB a day, files and messages over 24 KB together. Files take at most 80 MB of that and 150 files, so the rest is always left for changes. A file's number is counted when it is allowed and never handed back. An upload that fails hands its bytes back.
 - A message of 24 KB or less, such as a list of people, is outside the day's bytes, so it goes when larger ones cannot. A project keeps 8 MB of these waiting. Every message counts in the day's 1,000.
@@ -51,7 +68,7 @@ To report something hosted on the relay at idiograph.app, write to hello@idiogra
 
 ## A relay of your own
 
-A team or a university can run its own copy. A team's own relay is open and limited as idiograph.app's is. Change `LIMITS` in `src/worker.js` for other limits.
+A team or a university can run its own copy. A team's own relay is open (it asks no approval, unless you set `APPROVAL`) and limited as idiograph.app's is. Change `LIMITS` in `src/worker.js` for other limits.
 
 `src/worker.js` is the whole of it. Idiograph's side is `family/relay_transport.py`.
 

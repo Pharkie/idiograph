@@ -554,6 +554,8 @@ def api_agent_unseen(body: dict) -> dict:
 TEAM_WRITES = ("on", "off", "set", "choose", "invite", "admit", "join", "joined", "unjoin", "cancel", "remove", "send",
                "lead", "take", "restart")
 TEAM_READS = ("show", "answers", "pick", "offer")
+# the computer's own request to start projects on a relay that asks for approval (relayprivate): no project needed
+TEAM_ASKS = ("request", "request_state")
 
 
 def api_team(body: dict) -> dict:
@@ -579,11 +581,32 @@ def api_team(body: dict) -> dict:
     what of his waits sent at once (`team_sync.sync`), answering `applied`, `sent`, `waiting` and `offline`, with no
     line in History, since what it sends is his work as it stands and what it takes in carries its own History.
     `offer`, `join` with `into` and `pick` with `home` are Join a project on Home's and need no project
-    (`team_home`, teamjoin, 20 November 2026)."""
+    (`team_home`, teamjoin, 20 November 2026). `request` and `request_state` need none either (relayprivate, 13
+    December 2026): the relay at idiograph.app starts a project only for a computer its operator has approved, and
+    says so with the code `relay_needs_approval`. `request` sends the four things the operator asks, `name`,
+    `institution`, `purpose` and `email`, and answers `approval`, `{"state", "request"}`; `request_state` asks where it
+    stands, `none`, `waiting`, `approved` or `declined`. Neither writes to a project, and a dry run checks the fields
+    and sends nothing."""
     import team as team_mod
     op = str(body.get("op") or "show")
-    if op not in TEAM_WRITES + TEAM_READS:
+    if op not in TEAM_WRITES + TEAM_READS + TEAM_ASKS:
         raise WorkbookError(i18n.t("team.refused.no_op"))
+    if op in TEAM_ASKS:
+        # the request goes to the relay the project uses when the body names one (a team's own relay's address), else the
+        # relay the body gives, else idiograph.app's
+        if body.get("root") or body.get("path"):
+            try:
+                named = asked_root(body)
+                if named is not None and not srv.is_demo_root(named):
+                    body = dict(body, relay_url=team_mod.own_relay(team_mod.read_team(named) or {}) or body.get("relay_url") or "")
+            except (WorkbookError, srv.OutsideRoot):
+                pass
+        try:
+            return team_mod.ask_approval(body) if op == "request" else team_mod.approval_look(body)
+        except team_mod.TeamError as exc:
+            if exc.code == team_mod.APPROVAL_CODE:
+                raise WorkbookError(str(exc), code="relay_needs_approval") from None
+            raise WorkbookError(str(exc)) from None
     # the Join card on Home, which needs no project of his: an invite read, its Choose, and a join into a new folder
     if op == "offer" or (op == "join" and str(body.get("into") or "").strip()) or (op == "pick" and body.get("home")):
         return team_home(op, body)
@@ -676,6 +699,9 @@ def api_team(body: dict) -> dict:
             # the join ended (the invite closed, lapsed or a welcome that could not be taken in): the project
             # Join on Home made for it is taken away again while it holds nothing
             join_empty_away(root, ask)
+        if exc.code == team_mod.APPROVAL_CODE:
+            # the relay starts a project only for a computer its operator has approved: the page asks for the request
+            raise WorkbookError(str(exc), code="relay_needs_approval") from None
         raise WorkbookError(str(exc), code="replace_team" if exc.code == "replace_team" else "") from None
     return dict(done, team=team_mod.view(root, team_participants(root)))
 

@@ -2701,6 +2701,15 @@ sent with a copy. You sign as their computer: never read, copy or print either f
   the route its link says, and `into`, the folder a join from Home offers, `~/Documents/Idiograph/<project>`. An
   invite's link says the route it went by (`?via=relay` or `?via=folder`), so a join with no `--route` takes the
   link's, and a link from before links said it joins by the relay.
+  **Starting a project on a relay that asks for approval** (relayprivate, 13 December 2026). The relay at idiograph.app
+  starts a project only for a computer its operator has approved. An invite or a turn-on that needs a new project
+  there is refused with the code `relay_needs_approval` until then, and nothing changes. `idiograph team request
+  --name "Ada" --institution "Hive University" --purpose "Winter bees" --email ada@example.org` (`team_request`)
+  sends this computer's request: ask the researcher for the four, never make them up. It needs no project, writes
+  nothing to one, and answers `request_id` and `approval_state` (`waiting`, `approved` or `declined`); asking again
+  returns the request already made. `--dry-run` checks the four and sends nothing. `idiograph team request-state`
+  (`team_request_state`) says where it stands, `none` when no request was made. The operator answers it, never the
+  agent. A team's own relay takes `--relay-url` and asks for no approval unless its operator turned that on.
   `idiograph team joined --invite ID` (`team_joined`) takes the lead's yes in once it has come, and says joined
   again if asked again after it has.
   `idiograph team unjoin --invite ID` (`team_unjoin`) gives up a join begun and not finished, dropping its asking

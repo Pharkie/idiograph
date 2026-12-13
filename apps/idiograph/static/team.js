@@ -376,17 +376,28 @@ function wtHandOver(others, right, hand) {
   pick.focus();
 }
 
-async function wtCall(body) {
+async function wtCall(body, after) {
   try {
     const got = await api('/api/team', wtBody(body));
     wtSaid('');
     if (got.team) wtDraw(got.team);
     return got;
   } catch (err) {
+    if (refusedAs(err, 'relay_needs_approval')) {
+      wtSaid('');
+      wtAskOpen(async () => {
+        const again = await wtCall(body);
+        if (again) await (after ? after(again) : wtInviteAfter(body, again));
+      });
+      return null;
+    }
     wtSaid(needsRestart(err) ? RESTART_LINE : err.message, !needsRestart(err));
     return null;
   }
 }
+
+/* what follows an invite made once approval has come: its card, as the press would have shown it */
+const wtInviteAfter = async (body, got) => { if (body.op === 'invite') wtInviteShow(got, !!body.own); };
 
 const wtSet = (changes) => wtCall({ op: 'set', ...changes });
 
@@ -468,12 +479,21 @@ const wtRouteBody = (pick) => (pick.route === 'folder'
   ? { route: 'folder', folder: pick.folder, folder_must_exist: true } : { route: 'relay' });
 
 /* a call made from the invite's card: its refusal said in the card's own line, never thrown */
-async function wtCardCall(body) {
+async function wtCardCall(body, after) {
   try {
     const got = await api('/api/team', wtBody(body));
     if (got.team) wtDraw(got.team);
     return got;
   } catch (err) {
+    if (refusedAs(err, 'relay_needs_approval')) {
+      // the request asked for first, then the same call again by itself
+      wtInviteSaid('');
+      wtAskOpen(async () => {
+        const again = await wtCardCall(body);
+        if (again) await (after ? after(again) : wtInviteAfter(body, again));
+      });
+      return null;
+    }
     wtInviteSaid(needsRestart(err) ? RESTART_LINE : err.message, !needsRestart(err));
     return null;
   }
@@ -593,7 +613,7 @@ async function wtInvite(own) {
   const v = WT.view || {};
   if (v.first_invite) {
     wtStep(own, { route: v.route, folder: v.folder }, async (pick, changed) => {
-      if (changed && !await wtCardCall({ op: 'set', ...wtRouteBody(pick) })) return false;
+      if (changed && !await wtCardCall({ op: 'set', ...wtRouteBody(pick) }, () => wtMakeInvite(own))) return false;
       return wtMakeInvite(own);
     });
     return;
@@ -634,6 +654,112 @@ async function wtCopy(from) {
     await navigator.clipboard.writeText($(from).textContent);
     wtInviteSaid(t('team.invite.copied'));
   } catch (err) { wtInviteSaid(err.message, true); }
+}
+
+/* ── asking to start projects (relayprivate, 13 December 2026) ──
+   The relay at idiograph.app starts a project only for a computer its operator has approved. A call it refuses so
+   (`relay_needs_approval`) opens this card: the four things asked with the acceptable use line under them, then the
+   request as waiting, asked about quietly every 15 seconds, and when it is approved the call that was refused is made
+   again by itself. A request already made is shown as it stands, waiting or declined, never asked for twice. */
+const WT_ASK_MS = 15000;
+
+function wtAskSaid(text) {
+  saidIn('wt-appr-said', text || '', true);
+  $('wt-appr-said').hidden = !text;
+}
+
+function wtAskStop() {
+  if (WT.askPoll) { clearInterval(WT.askPoll); WT.askPoll = null; }
+}
+
+function wtAskShut() {
+  wtAskStop();
+  WT.askRetry = null;
+  hide('wt-appr-card');
+}
+
+/* Close, Cancel and the X: while the request is waiting the card is put away and the wait goes on (the poll and the
+   refused call kept, as Escape and a press outside leave them); before it is sent, or once it is declined, they end it */
+function wtAskClose() {
+  if (!$('wt-appr-wait').hidden && WT.askPoll) { hide('wt-appr-card'); return; }
+  wtAskShut();
+}
+
+/* the state drawn: waiting is asked about again, approved shuts the card and goes on, declined says so and stops */
+function wtAskState(state) {
+  $('wt-appr-form').hidden = true;
+  $('wt-appr-wait').hidden = false;
+  if (state === 'approved' || state === 'allowed') {
+    const again = WT.askRetry;
+    wtAskShut();
+    if (again) again();
+    return;
+  }
+  $('wt-appr-state').textContent = state === 'declined' ? t('team.approval.state_declined') : t('team.approval.state_waiting');
+  $('wt-appr-state').dataset.failed = '';
+  wtAskStop();
+  if (state !== 'declined') WT.askPoll = setInterval(wtAskLook, WT_ASK_MS);
+}
+
+async function wtAskLook() {
+  let got;
+  try {
+    got = await api('/api/team', wtBody({ op: 'request_state' }));
+  } catch (err) {
+    // a refusal is said, and the quiet asking stops: pressing the invite again starts it afresh
+    wtAskStop();
+    $('wt-appr-form').hidden = true;
+    $('wt-appr-wait').hidden = false;
+    $('wt-appr-state').textContent = needsRestart(err) ? RESTART_LINE : err.message;
+    return;
+  }
+  const state = (got.approval || {}).state;
+  if (state === 'none') { wtAskOpen(WT.askRetry); return; }
+  wtAskState(state);
+}
+
+async function wtAskOpen(retry) {
+  WT.askRetry = retry || null;
+  wtAskStop();
+  $('wt-appr-kicker').textContent = (WT.p && WT.p.name) || '';
+  wtAskSaid('');
+  let state = 'none';
+  try { state = ((await api('/api/team', wtBody({ op: 'request_state' }))).approval || {}).state || 'none'; } catch (err) {
+    // the relay could not be asked: said in the card, the form kept for when it can be
+    state = 'none';
+    wtAskSaid(needsRestart(err) ? RESTART_LINE : err.message);
+  }
+  if (state === 'allowed') { wtAskState('allowed'); return; }
+  if (state === 'none' || state === 'approved') {
+    // the fields as the page knows them: the researcher's name from Settings, the rest empty
+    $('wt-appr-name').value = WT.yourName || '';
+    $('wt-appr-institution').value = '';
+    $('wt-appr-purpose').value = '';
+    $('wt-appr-email').value = '';
+    $('wt-appr-form').hidden = false;
+    $('wt-appr-wait').hidden = true;
+    $('wt-appr-go').disabled = false;
+    show('wt-appr-card');
+    $('wt-appr-name').focus();
+    return;
+  }
+  show('wt-appr-card');
+  wtAskState(state);
+}
+
+async function wtAskSend() {
+  const body = { op: 'request', name: $('wt-appr-name').value, institution: $('wt-appr-institution').value,
+    purpose: $('wt-appr-purpose').value, email: $('wt-appr-email').value };
+  wtAskSaid('');
+  $('wt-appr-go').disabled = true;
+  try {
+    const got = await api('/api/team', wtBody(body));
+    if (got.approval.state === 'allowed') { wtAskState('allowed'); return; }
+    wtAskState(got.approval.state);
+  } catch (err) {
+    wtAskSaid(needsRestart(err) ? RESTART_LINE : err.message);
+    $('wt-appr-go').disabled = false;
+  }
 }
 
 /* ── joining another's project, from this one while Working together is off ── */
@@ -809,6 +935,10 @@ function wtWire() {
     if (WT.joining) { WT.joining = null; wtOpen(WT.p); }
   };
   $('wt-join-go').onclick = wtJoin;
+  $('wt-appr-go').onclick = wtAskSend;
+  $('wt-appr-cancel').onclick = wtAskClose;
+  $('wt-appr-close').onclick = wtAskClose;
+  $('wt-appr-done').onclick = wtAskClose;
 }
 
 wtWire();

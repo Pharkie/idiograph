@@ -1988,6 +1988,41 @@
   </div>
 </div>
 
+<!-- Ask to start projects (relayprivate, 13 December 2026, Adam's ruling of 12 December): the relay at idiograph.app
+     starts a project only for a computer its operator has approved. The four things asked, the acceptable use line under
+     them, then the request as waiting, approved or declined -->
+<div class="overlay" id="wt-appr-card" hidden>
+  <div class="card wt-card" role="dialog" aria-labelledby="wt-appr-title">
+    <button class="card-close" id="wt-appr-close" type="button" tabindex="-1" aria-label="{{page_idiograph.screens.close}}" title="{{page_idiograph.screens.close}}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M5 5l14 14M19 5L5 19"/></svg>
+    </button>
+    <h2 id="wt-appr-title">{{team.approval.heading}}</h2>
+    <p class="card-for" id="wt-appr-kicker"></p>
+    <div id="wt-appr-form">
+      <p class="fineprint wt-first">{{team.approval.intro}}</p>
+      <div class="wt-join-name"><label class="wt-h" for="wt-appr-name">{{team.approval.field_name}}</label>
+        <input id="wt-appr-name" type="text" maxlength="120" spellcheck="false" autocomplete="name"></div>
+      <div class="wt-join-name"><label class="wt-h" for="wt-appr-institution">{{team.approval.field_institution}}</label>
+        <input id="wt-appr-institution" type="text" maxlength="160" spellcheck="false" autocomplete="organization"></div>
+      <label class="wt-h" for="wt-appr-purpose">{{team.approval.field_purpose}}</label>
+      <textarea id="wt-appr-purpose" rows="3" maxlength="1000" spellcheck="true"></textarea>
+      <div class="wt-join-name"><label class="wt-h" for="wt-appr-email">{{team.approval.field_email}}</label>
+        <input id="wt-appr-email" type="email" maxlength="200" spellcheck="false" autocomplete="email"></div>
+      <p class="fineprint wt-first" id="wt-appr-use">{{team.approval.use}}</p>
+      <p class="fineprint" id="wt-appr-said" role="status" hidden></p>
+      <div class="card-actions">
+        <button class="ghost" type="button" id="wt-appr-cancel">{{page_idiograph.cards_last.cancel}}</button>
+        <button class="primary" type="button" id="wt-appr-go">{{team.approval.send}}</button>
+      </div>
+    </div>
+    <div id="wt-appr-wait" hidden>
+      <p class="wt-h wt-first" id="wt-appr-wait-h">{{team.approval.wait_heading}}</p>
+      <p id="wt-appr-state" role="status"></p>
+      <div class="card-actions"><button class="ghost" type="button" id="wt-appr-done">{{team.approval.close}}</button></div>
+    </div>
+  </div>
+</div>
+
 <!-- Join a project (wtkeys): the link or the words pasted, then the check code to read to the one who invited -->
 <div class="overlay" id="wt-join-card" hidden>
   <div class="card wt-card" role="dialog" aria-labelledby="wt-join-title">

@@ -159,7 +159,7 @@ def test_mcp_server(scratch):
                         "statement_length", "statement_length_set", "settings", "settings_set", "audio_offset", "audio_attach", "quote_heading", "clear_formatting", "clear_made_notes", "transcript_replace", "transcript_replace_undo", "transcript_export", "validate", "agent_changes", "agent_undo_run", "agent_undo_change", "agent_seen", "restore_compact", "agent_log", "project_send", "project_export_qdpx", "project_send_list", "project_open_copy",
                         "project_add_transcripts", "project_boards_in",
                         "project_set", "project_remove", "project_show", "project_history", "team_show", "team_on", "team_set", "team_invite",
-                        "team_answers", "team_admit", "team_join", "team_offer", "team_joined", "team_unjoin", "team_cancel", "team_restart", "team_remove", "team_lead", "team_take", "team_send",
+                        "team_answers", "team_admit", "team_join", "team_offer", "team_request", "team_request_state", "team_joined", "team_unjoin", "team_cancel", "team_restart", "team_remove", "team_lead", "team_take", "team_send",
                         "team_board_send", "team_board_take", "team_board_answer", "team_boards",
                         "names_list", "names_add", "names_check", "names_replace", "names_set", "names_remove",
                         "project_new", "participant_rename", "participant_show", "participant_set",
@@ -201,7 +201,7 @@ def test_mcp_server(scratch):
                                  "project_set", "quote_heading", "restore_compact", "settings_set", "statement_length_set",
                                  "team_admit", "team_ask", "team_board_answer", "team_board_send", "team_board_take",
                                  "team_cancel", "team_comment", "team_invite", "team_join", "team_joined", "team_lead", "team_on",
-                                 "team_remove", "team_reply", "team_restart", "team_review_done", "team_review_send", "team_send",
+                                 "team_remove", "team_reply", "team_request", "team_restart", "team_review_done", "team_review_send", "team_send",
                                  "team_set", "team_suggest", "team_suggestion_answer", "team_take", "team_thread", "team_unjoin",
                                  "timepoints_set",
                                  "trajectories_apply", "trajectories_export", "transcript_export", "transcript_replace", "transcript_replace_undo", "turn_assign", "turn_assign_undo", "turn_edit",
@@ -210,7 +210,7 @@ def test_mcp_server(scratch):
                       for t in tools if t["name"] not in writers and t["name"] not in sifts)
               and all({"request", "dry_run"} <= set(t["inputSchema"]["properties"]) and "request" in t["inputSchema"]["required"]
                       for n, t in writers.items() if n not in ("board_export", "gets_export", "participant_export", "project_send", "project_export_qdpx", "trajectories_export", "transcript_export", "codes_export",
-                                                                        "project_open_copy", "team_send", "restore_compact"))
+                                                                        "project_open_copy", "team_send", "restore_compact", "team_request"))
               # Send now writes no History, so it takes request without asking for it (smokefix, 9 November 2026)
               and {"request", "dry_run"} <= set(writers["team_send"]["inputSchema"]["properties"])
               and "request" not in (writers["team_send"]["inputSchema"].get("required") or [])
