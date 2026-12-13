@@ -367,6 +367,9 @@ const menuRows = () => {
   return { pop, rows, heads: pop ? [...pop.querySelectorAll('.th-cmenu-head')].map((h) => h.textContent) : [],
     on: rows.filter((r) => !r.disabled).map((r) => r.textContent.trim()), icons: rows.every((r) => !!r.querySelector('svg')) };
 };
+// a bar too narrow for any of the eight, so all of them stand under the dots, as the menu holds them
+$('th-palette').style.flex = '0 0 300px';
+thPaletteFit();
 const menu = {};
 for (const [name, n, locked] of [['none', 0, false], ['one', 1, false], ['two', 2, false], ['three', 3, false], ['locked', 3, true]]) {
   picked = n; TH.v.readonly = locked; thPaletteState();
@@ -457,12 +460,12 @@ def _toolbar_holds_switch(page, tjs):
               and o.get("row") is True and o.get("cut") is False and o.get("over") is False and o.get("palOver") is False
               and (o.get("tools") or 0) > 0, str(o)[:500])
     wide, narrow = seen[1280], seen[720]
-    check("269: in a real browser 1280 wide, the docked toolbar keeps the words of Sticky note, Group, Auto-arrange, "
-          "Undo and Redo, with Align and Spread under the dots in place of their eight buttons (option B, Adam, 26 "
-          "October 2026), and at 720 the dots still hold them",
+    check("269, updated 13 December 2026 (toolbar, idg-9de): in a real browser 1280 wide, the docked toolbar keeps the "
+          "words of Sticky note, Group, Auto-arrange, Undo and Redo and, with the room, Align's six and Spread's two on "
+          "the bar with no dots (the bar fills before the dots), and at 720 the dots hold what has no room",
           all(w in (wide.get("words") or []) for w in ("Sticky note", "Group", "Auto-arrange", "Undo", "Redo"))
-          and wide.get("fits") is False and wide.get("more") is True and "fold" in (wide.get("steps") or [])
-          and "bare" not in (wide.get("steps") or []) and narrow.get("fits") is False and narrow.get("more") is True,
+          and wide.get("fits") is True and wide.get("more") is False and "fold" not in (wide.get("steps") or [])
+          and "bare" not in (wide.get("steps") or []) and narrow.get("more") is True and "fold" in (narrow.get("steps") or []),
           str({w: {k: seen[w].get(k) for k in ("words", "fits", "more", "steps")} for w in seen})[:600])
     m = wide.get("menu") or {}
     align, spread = ["Left", "Centre", "Right", "Top", "Middle", "Bottom"], ["Across", "Down"]

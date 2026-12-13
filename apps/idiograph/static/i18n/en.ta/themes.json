@@ -19,8 +19,8 @@
   "themes.quote": "Extract",
   "themes.statement": "Code",
   "themes.stack.here": {
-    "one": "Stack the selected code under this one",
-    "other": "Stack the {n} selected under this one"
+    "one": "Stack the other code under this one",
+    "other": "Stack the other {n} under this one"
   },
   "themes.stack.select_two": "Select two codes or more, then press S.",
   "themes.pair.menu_head": "Close pairs, codes from one sheet within",

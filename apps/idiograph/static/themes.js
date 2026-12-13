@@ -3624,7 +3624,8 @@ function thStackClear(top) {
 }
 
 /* the menu's entries for a stack on a card: Show stack or Stack again on a top, and with others
-   selected, Stack the selected statement (or the 3 selected) under this one */
+   selected, Stack the other statement (or the other 3) under this one, the clicked card being
+   one of the selected, so it is not counted */
 function thStackItems(v, key) {
   if (!TH.stackable || thLocked(v)) return [];
   const out = [];
@@ -4711,29 +4712,64 @@ function thPalettePlace(place, spec = TH_TOOLS) {
   stage.style.setProperty('--th-pal-w', `${pal.offsetWidth}px`);
 }
 
-/* The words give way to the room (drawing 09). Docked, Align and Spread stand under the dots (option B,
-   Adam, 26 October 2026), so at 1280 Sticky note, Group, Auto-arrange, Undo and Redo keep their words, and
-   where the bar runs out of room Select all loses its word first, then every word goes. Floating, where the
-   canvas is too short for the column, Align and Spread go under the dots, and then the words. */
+/* The toolbar is a priority-plus bar (idg-9de, 13 December 2026, Adam: use the room, put as many buttons on as fit and
+   only then the dots). Docked, Sticky note, Group, Select all and Auto-arrange stay, then Align's six and Spread's two
+   follow in their order for as many as the width holds, and only the rest stand under the dots, which are there only
+   while something is left out. The words give way first where the bar runs short (Select all loses its word, then every
+   word goes), and the eight, which would fill the row with their words, give theirs up before one of them goes under the
+   dots. Floating, where the canvas is too short for the column, all eight go under the dots, and then the words.
+   `th-pal-off` marks what is under the dots, from the end of the order back. */
 const TH_PAL_STEPS = ['snug', 'terse', 'bare', 'fold'];
 const TH_DOCK_STEPS = ['snug', 'bare'];
 function thPaletteFit(spec = TH_TOOLS) {
   const pal = $(spec.pal);
   if (!pal || !pal.classList) return;
   pal.classList.remove(...TH_PAL_STEPS);
+  // a stand-in toolbar in the suite's node runs may hold no children to ask for
+  const all = (sel) => { const r = pal.querySelectorAll ? pal.querySelectorAll(sel) : null; return r && typeof r[Symbol.iterator] === 'function' ? [...r] : []; };
+  const fits = all('.th-pal-fit');
+  const parts = all('.th-pal-fits').map((el) => ({ el, at: el.classList.contains('th-pal-set') ? fits.indexOf(el.querySelector('.th-pal-fit')) : -1 }));
+  // the rules before the sets stand at the first button of the set after them
+  parts.forEach((part, i) => { if (part.at < 0 && parts[i + 1]) part.at = parts[i + 1].at; });
+  const space = all('.th-pal-space')[0];
+  // the first `k` of the eight stand on the bar, the rest are under the dots, with the sets, the rules and the gap between
+  // Left, Centre and Right and Top, Middle and Bottom going with them
+  const show = (k) => {
+    fits.forEach((b, i) => b.classList.toggle('th-pal-off', i >= k));
+    for (const { el, at } of parts) el.classList.toggle('th-pal-off', k <= at);
+    if (space) space.classList.toggle('th-pal-off', k <= 3);
+    pal.classList.toggle('fold', k < fits.length);
+  };
+  show(fits.length);
   if (!pal.getClientRects || !pal.getClientRects().length) return;
   if (pal.classList.contains('docked')) {
     const over = () => pal.scrollWidth > pal.clientWidth + 1;
-    pal.classList.add('fold');
+    if (!fits.length) {
+      for (const step of TH_DOCK_STEPS) {
+        if (!over()) break;
+        pal.classList.add(step);
+      }
+      return;
+    }
+    // every tool with its word on the bar, the eight too
+    if (!over()) return;
+    // the tools alone, the dots held for the eight, and the words giving way until they stand in the room
+    show(0);
     for (const step of TH_DOCK_STEPS) {
       if (!over()) break;
       pal.classList.add(step);
+    }
+    // then the eight, their words gone, as many as the room has left, the dots there only while one is left out
+    pal.classList.add('terse');
+    for (let k = fits.length; k >= 0; k--) {
+      show(k);
+      if (!over()) break;
     }
     return;
   }
   const stage = $(spec.stage);
   const room = stage.clientHeight - spec.foot(stage) - 32;
-  if (pal.offsetHeight > room) pal.classList.add('fold');
+  if (pal.offsetHeight > room) show(0);
   if (pal.offsetHeight > room) pal.classList.add('bare');
 }
 
@@ -5061,7 +5097,16 @@ function thAlignRows() {
 const TH_ALIGN_WORDS = { left: t('themes.align.left'), centre: t('themes.align.centre'), right: t('themes.align.right'), top: t('themes.align.top'), middle: t('themes.align.middle'), bottom: t('themes.align.bottom'),
   across: t('themes.align.across'), down: t('themes.align.down') };
 function thAlignMoreRows() {
-  return thAlignRows().map((r, i) => Object.assign(r, { label: TH_ALIGN_WORDS[r.way], head: i === 0 ? t('themes.align.head') : i === 6 ? t('themes.align.spread_head') : '' }));
+  const pal = $('th-palette');
+  const left = (w) => { const b = pal && pal.querySelector(`[data-align="${w}"], [data-spread="${w}"]`); return !b || b.classList.contains('th-pal-off'); };
+  let spread = false;
+  let align = false;
+  return thAlignRows().filter((r) => left(r.way)).map((r) => {
+    const isSpread = TH_SPREAD_WAYS.includes(r.way);
+    const head = isSpread ? (spread ? '' : t('themes.align.spread_head')) : (align ? '' : t('themes.align.head'));
+    if (isSpread) spread = true; else align = true;
+    return Object.assign(r, { label: TH_ALIGN_WORDS[r.way], head });
+  });
 }
 function thAlignMore() {
   thToolMenu($('th-pal-more'), '', thAlignMoreRows(), (r) => thAlignDo(r.way));

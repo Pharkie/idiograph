@@ -927,9 +927,10 @@
 .th-palette-rule { flex: none; height: 1px; background: var(--rule); margin: 4px 4px; }
 .th-palette.docked .th-palette-rule { width: 1px; height: 22px; margin: 0 5px; }
 .th-palette.docked .th-pal-end { display: none; }
-/* the dots that hold Align and Spread, always on the docked bar (option B) and where the floating column is too short */
+/* the dots that hold what the bar has no room for: Align's six and Spread's two from the end back (idg-9de, the bar is
+   priority-plus), all eight where the floating column is too short; there only while something is left out */
 .th-pal-more { display: none; }
-.th-palette.fold .th-pal-fits { display: none; }
+.th-palette .th-pal-off { display: none !important; }
 .th-palette.fold .th-pal-more { display: inline-flex; justify-content: center; }
 /* a narrower bar gives way: Select all loses its word, then Align and Spread theirs, then every word goes */
 .th-palette.terse .th-pal-fits .th-pal-word, .th-palette.terse .th-pal-head, .th-palette.snug #th-selall .th-pal-word,

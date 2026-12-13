@@ -10046,3 +10046,15 @@ tag on a participant's row, and the explanation when Mark GETs complete is refus
 carries one, never a toast, and a Home card's line stays plain since the card is one button. The relay's lines
 (`team.held.*`, `team.refused.*`) carry none yet: the server sends the words alone. Area 432 reads every anchor the page links
 and fails when the manual has no heading for it.
+
+The boards' toolbar is a priority-plus bar (idg-9de, 13 December 2026). `thPaletteFit` in themes.js fits it by measuring: docked, with every
+tool and its word on the bar it stops; if the row overflows, Align's six and Spread's two (`.th-pal-fit`, in that order) go under the dots, the
+words of Select all and then of every tool give way until Sticky note, Group, Select all, Auto-arrange, Undo and Redo stand, and the eight
+come back one by one, icons alone (`terse`), for as many as the row holds. What is left out carries `th-pal-off`, with its set, its rule and
+the gap, and the dots (`#th-pal-more`, shown by `fold`) stand only while something is left out; `thAlignMoreRows` lists just those, with the
+head of each section on its first row. Floating, where the column is too tall, all eight go under the dots. It runs again from the
+ResizeObserver on `#th-dock`, and the Inspector and Not placed open beside the canvas below the dock, so they never narrow it. Area 467 holds it
+in a real browser at 1600, 1100 and 720 on PETs and GETs. The statements screen's toolbar has no dots and keeps the old two word steps.
+The stack item on a card's menu (`thStackItems`, `themes.stack.here`) says "Stack the other statement under this one", or "Stack the other 3
+under this one", when the card right-clicked is one of the selected, counting the others; a card not selected is selected alone by the
+click, so it has no stack item. Area 467 holds the words.

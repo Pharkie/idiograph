@@ -64,8 +64,8 @@
   "themes.stack.again": "Stack again",
   "themes.stack.show": "Show stack",
   "themes.stack.here": {
-    "one": "Stack the selected statement under this one",
-    "other": "Stack the {n} selected under this one"
+    "one": "Stack the other statement under this one",
+    "other": "Stack the other {n} under this one"
   },
   "themes.stack.select_two": "Select two statements or more, then press S.",
   "themes.pair.same": "Same passage",
