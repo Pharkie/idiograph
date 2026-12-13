@@ -8786,7 +8786,7 @@ def api_commit(body: dict) -> dict:
                         codes_mod.put_on(moved["after"], moved["before"]), swapped(moved["before"], moved["after"])))
                 elif follows:
                     result["copies"] = passage_follow(path, body["sheet"], int(body["row"]), moved["before"],
-                                                      moved["after"], lines)
+                                                      moved["after"], lines, quotes=moved.get("quotes"))
                     result["notice"] = copies_blocked_notice(result["copies"])
                 if said and not coded:
                     # and every copy across the participants takes the words, each board with a card of it keeping
@@ -12212,7 +12212,7 @@ def timepoint_sheets_of(path: Path) -> list[dict]:
 
 
 def passage_follow(path: Path, sheet: str, row: int, old: list[str], new: list[str], lines: dict,
-                   dry: bool = False) -> dict:
+                   dry: bool = False, quotes: tuple[list[str], list[str]] | None = None) -> dict:
     """A passage's statements written, `old` and `new` before and after and `lines` each old statement's new place
     or None (see `themes.passage_lines`), carried to every copy of them across the participants (lpetdrop, 13
     November 2026, Adam by dialog: as the boards do): the GETs file's, and in a project of timepoints the
@@ -12220,7 +12220,8 @@ def passage_follow(path: Path, sheet: str, row: int, old: list[str], new: list[s
     copy and its boards, one merged following the statement it joined, and one added joining each copy at its
     timepoint unplaced (`gets.copies_added`, copiesadd, 16 November 2026), its keys under `added`. The caller holds
     the project's lock. Answers what each file took by its kind, and `failed`, a line for each file that could not be
-    read, left as it was."""
+    read, left as it was. `quotes`, the row's quotes before and after, brings each copy's line of the row to the
+    quotes as they now stand, so a merge leaves the copy current (mergekeep, 13 December 2026)."""
     root, kinds = statement_copies(path)
     # a thematic analysis project's GETs gather a code's extracts by the code list, which keeps them (see `codes`)
     if root is None or read_project(root).get("method") == "ta":
@@ -12239,7 +12240,8 @@ def passage_follow(path: Path, sheet: str, row: int, old: list[str], new: list[s
         books = timepoint_sheets_of(path) if kind == "lpets" else None
         try:
             with copy_scope(kind, path, root):
-                done = gets_mod.passage_followed(root, path, sheet, int(row), old, new, lines, books, dry=dry)
+                done = gets_mod.passage_followed(root, path, sheet, int(row), old, new, lines, books, dry=dry,
+                                                 row_quotes=quotes)
         except (WorkbookError, OSError) as exc:
             failed.append(i18n.t("server.passage_copy_unmoved", name=COPY_NAMES[kind], exc=copy_exc(exc)))
             continue

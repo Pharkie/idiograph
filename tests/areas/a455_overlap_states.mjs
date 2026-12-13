@@ -2,6 +2,7 @@
 // every state a card's outline can change in, the count of card outlines that meet printed for each as one JSON line.
 // Run by tests/areas/a455_cards_never_overlap.py: node a455_overlap_states.mjs <server address> (nooverlap, 12 December 2026).
 import { launch } from '../../packaging/motion/chrome.mjs';
+import { guards } from './guard.mjs';
 
 const url = process.argv[2];
 const LONG = ' and I kept turning it over for weeks afterwards, in the kitchen, on the walk, in the car, long after the dog had stopped caring about it at all';
@@ -31,14 +32,21 @@ const FILE = `(() => {
 })()`;
 
 const out = {};
-const b = await launch();
-const guard = setTimeout(() => { console.log(JSON.stringify({ hung: true, out })); process.exit(1); }, 100000);
+// guarded as areas 457 and 458 are (tests/areas/guard.mjs): a stuck step names itself and node ends when the run is
+// done, and the page's own state is waited for, not a fixed time, since under load the board was not yet drawn
+// (13 December 2026)
+const G = guards(out, { each: 45000 });
+const b = await G.within(launch(), 'launching Chrome').catch((e) => G.hang(e.message));
+const until = async (test, label) => { G.at(label); let last; for (let i = 0; i < 150; i++) { last = await p.evaluate(test); if (last) return; await p.wait(200); } throw new Error(`${label}: not after 30 s (${JSON.stringify(last)}, ${await p.evaluate(() => typeof TH === 'undefined' ? 'no TH' : JSON.stringify({ v: !!TH.v, keys: TH.v ? Object.keys(TH.v).slice(0, 8) : null }))})`); };
+let p;
 try {
-  const p = await b.newPage({ width: 1280, height: 800 });
+  p = G.guarded(await G.within(b.newPage({ width: 1280, height: 800 }), 'opening a page'));
   await p.goto(url);
-  await p.wait(1800);
+  await until(() => [...document.querySelectorAll('a,button,[role=button]')].some((e) => /^PETs/.test(e.textContent.trim())), 'waiting for the PETs tab');
   await p.evaluate(() => [...document.querySelectorAll('a,button,[role=button]')].filter((e) => /^PETs/.test(e.textContent.trim()))[0].click());
-  await p.wait(2200);
+  // the tab is in the page before the app has wired it, so a click that came too soon is made again until the board is up
+  await until(() => { if (typeof TH !== 'undefined' && TH.v && TH.v.cards && Object.keys(TH.v.cards).length) return true; const t = [...document.querySelectorAll('a,button,[role=button]')].filter((e) => /^PETs/.test(e.textContent.trim()))[0]; if (t) t.click(); return false; }, 'waiting for the board');
+  await p.wait(600);
   const rep = async (name, ms = 900, file = false) => { await p.wait(ms); out[name] = await p.evaluate(OVER); if (file) out[`${name} (file)`] = await p.evaluate(FILE); };
   await p.evaluate(() => thQuotesSet('off')); await p.wait(700);
   await p.evaluate(async (L) => { for (const k of Object.keys(TH.v.cards).filter((k, i) => i % 3 === 0)) await thStatementWrite(k, TH.v.cards[k].text, TH.v.cards[k].text + L, false); }, LONG);
@@ -90,8 +98,7 @@ try {
   const after = await rect(keys.loose[4]);
   out.targetMoved = Math.abs(after[0] - target[0]) + Math.abs(after[1] - target[1]) > 2;
   out.errors = p.errors.slice(0, 3);
-} finally {
-  clearTimeout(guard);
-  await b.close();
+} catch (e) {
+  await G.hang(e.message);
 }
-console.log(JSON.stringify(out));
+await G.finish(b);

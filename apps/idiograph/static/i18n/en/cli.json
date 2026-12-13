@@ -353,6 +353,8 @@
   "cli.effect_lines.it_removed": "It removed",
   "cli.effect_lines.it_would_remove": "It would remove",
   "cli.card_lines.on_the_card_its_statement_removed": "On {name}, the card {key_} '{text}' {went}, its statement removed.",
+  "cli.card_lines.kept_in_place": "On {name}, the card {keys} stays where it was.",
+  "cli.card_lines.kept_in_place_many": "On {name}, the cards {keys} stay where they were.",
   "cli.card_lines.was_taken_off": "was taken off",
   "cli.card_lines.would_be_taken_off": "would be taken off",
   "cli.card_lines.on_the_card_where_its_statement": "On {name}, the card {from_} '{text}' {went} {to}, where its statement now is.",

@@ -2878,8 +2878,13 @@ def put_back_cut(data: dict, record: dict) -> None:
 def merged_into(old: list[str], new: list[str], lines: dict, i: int) -> int | None:
     """The statement a removed one was merged into by a write, `lines` each old statement's new place (see
     `themes.passage_lines`): a new statement that another old one became, reworded, holding MERGED or more of the
-    removed one's words, the most first. None when no statement holds them, a statement removed outright."""
+    removed one's words, the most first, or the new statement `themes.passage_merged` says the boards merged it
+    into (mergekeep, 13 December 2026), so a copy follows every merge it followed before and the boards' new ones.
+    None when no statement holds them, a statement removed outright."""
     import difflib
+    into = themes.passage_merged(old, new, lines).get(i)
+    if into is not None:
+        return into
     said = themes.words(old[i]).lower() if i < len(old) else ""
     if not said:
         return None
@@ -2916,7 +2921,8 @@ def passage_map(sheet: str, row: int, old: list[str], new: list[str], lines: dic
 
 
 def passage_followed(root: Path, workbook: Path, sheet: str, row: int, old: list[str], new: list[str], lines: dict,
-                     books: list[dict] | None = None, dry: bool = False) -> dict:
+                     books: list[dict] | None = None, dry: bool = False,
+                     row_quotes: tuple[list[str], list[str]] | None = None) -> dict:
     """A write of one passage's statements carried to the copy the file in scope keeps of the participant
     (lpetdrop, 13 November 2026, Adam by dialog: as the boards do): `old` and `new` the passage's statements
     before and after, `lines` each old statement's new place or None (see `themes.passage_lines`). A statement
@@ -2925,7 +2931,11 @@ def passage_followed(root: Path, workbook: Path, sheet: str, row: int, old: list
     every other statement of the passage that moves takes its new key, its quote with it. The copy keeps its
     words, so a change of wording shows as ever. Written once with the board's History as it was, and with `dry`
     not at all. Answers `removed`, `merged` and `moved`, the statements' keys, and `boards`, each board's cards
-    that changed by its id, nothing when the file has no copy of the participant or nothing moved."""
+    that changed by its id, nothing when the file has no copy of the participant or nothing moved.
+
+    `row_quotes`, the row's quotes before and after the write, makes each line of the copy on the row that held the
+    quotes as they stood take the quotes as they now stand, so a merge that drops a second pair leaves the copy
+    holding the first pair's quote alone, current with no `copies refresh` (mergekeep, 13 December 2026)."""
     cmap, merged = passage_map(sheet, row, old, new, lines)
     if not cmap:
         return {}
@@ -2943,6 +2953,8 @@ def passage_followed(root: Path, workbook: Path, sheet: str, row: int, old: list
         done = remap_case(data, case, hit, qhit, merged=merged & set(hit))
         for k, v in hit.items():
             (out["merged"] if k in merged else out["removed"] if v is None else out["moved"]).append(k)
+        if row_quotes is not None:
+            quotes_kept(data["cases"][case], sheet, row, row_quotes[0], row_quotes[1], None if dry else workbook, cmap)
         for bid, keys in done["boards"].items():
             out["boards"].setdefault(bid, []).extend(keys)
     if not (out["removed"] or out["merged"] or out["moved"] or out["boards"]):
@@ -2955,6 +2967,36 @@ def passage_followed(root: Path, workbook: Path, sheet: str, row: int, old: list
         data["updated"] = when
         write(root, data)
     return out
+
+
+def quotes_kept(rec: dict, sheet: str, row: int, before: list[str], after: list[str], workbook: Path | None,
+                cmap: dict | None = None) -> None:
+    """The lines of a copy on a row whose quotes read as the write found them given the quotes it leaves
+    (mergekeep): each line holding the row's quotes `before`, as `themes.quote_words` reads them, takes `after`,
+    and a statement whose own quote now reads otherwise takes the span and time a fresh read gives, with the
+    workbook given, once it is saved. A line's old place is found through `cmap`, the keys the write moved, so a
+    statement moved by a merge is compared with the quote it had. Trailing empty places go, as `quotes_carried`
+    drops them. A line holding other quotes, a change waiting, keeps them."""
+    back = {to: k for k, to in (cmap or {}).items() if to is not None}
+    words = lambda qs: [themes.quote_words(q) for q in qs if q]
+    if words(before) == words(after):
+        return
+    for key, line in (rec.get("lines") or {}).items():
+        if not isinstance(line, dict) or line.get("sheet") != sheet or line.get("row") != row:
+            continue
+        if words([str(q or "") for q in line.get("quotes") or []]) != words(before):
+            continue
+        kept = [str(q or "") for q in after]
+        while kept and not kept[-1]:
+            kept.pop()
+        line["quotes"] = kept
+        place = themes.split_card_key(key)[2]
+        at = themes.split_card_key(back.get(key, key))[2]
+        was = before[at] if at is not None and at < len(before) else ""
+        now = after[place] if place is not None and place < len(after) else ""
+        if workbook is not None and now and themes.quote_words(was) != themes.quote_words(now):
+            spans_followed(rec, workbook, key, now)
+    rec["hash"] = snap_hash(rec)
 
 
 # ------------------------------------------------------- a sheet's timecodes shifted reach the copies (timeshift)

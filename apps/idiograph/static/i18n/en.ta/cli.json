@@ -123,6 +123,8 @@
   "cli.span_lines.the_quote_in_rows_of": "The extract {quote} {verb} in rows {listed} of {sheet}, {time}.",
   "cli.effect_lines.the_turns_with_no_statement_of": "{verb} the turn's {quotes}, with no code of {v_} own, as {v_2}: ",
   "cli.card_lines.on_the_card_its_statement_removed": "On {name}, the card {key_} '{text}' {went}, its code removed.",
+  "cli.card_lines.kept_in_place": "On {name}, the card {keys} stays where it was.",
+  "cli.card_lines.kept_in_place_many": "On {name}, the cards {keys} stay where they were.",
   "cli.card_lines.on_the_card_where_its_statement": "On {name}, the card {from_} '{text}' {went} {to}, where its code now is.",
   "cli.quote_refusal.the_quote_skips_the_passage_at": "The extract {said} skips the passage at row {row}. An extract can take in only the same speaker's passages next to its own, one after another, with only the interviewer's turns between them.",
   "cli.quote_refusal.the_quote_takes_words_from_another": "The extract {said} takes words from another speaker's passage at row {row}. An extract holds only one speaker's words.",

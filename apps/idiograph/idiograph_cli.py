@@ -6882,6 +6882,10 @@ def card_lines(boards: list[dict], dry: bool) -> list[str]:
         for m in b["removed"]:
             went = i18n.t("cli.card_lines.would_be_taken_off") if dry else i18n.t("cli.card_lines.was_taken_off")
             out.append(i18n.t("cli.card_lines.on_the_card_its_statement_removed", name=b['name'], key_=m['key'], text=m['text'], went=went))
+        if b.get("kept") and b["removed"]:
+            keys = ", ".join(b["kept"])
+            out.append(i18n.t("cli.card_lines.kept_in_place", name=b['name'], keys=keys) if len(b["kept"]) == 1 else
+                       i18n.t("cli.card_lines.kept_in_place_many", name=b['name'], keys=keys))
     return out
 
 
@@ -7129,7 +7133,7 @@ def turn_write(p: Project, args) -> tuple:
 
     def effects_of(boards: list[dict]) -> dict:
         picks = [dict(m, board=x["board"], name=x["name"]) for x in boards for m in x["picks"]]
-        cards = [{k: x[k] for k in ("board", "name", "moved", "removed")} for x in boards if x["moved"] or x["removed"]]
+        cards = [{k: x[k] for k in ("board", "name", "moved", "removed", "kept")} for x in boards if x["moved"] or x["removed"]]
         return {"lone_kept": kept_lone, "lone_written": written_lone, "lone_removed": gone, "picks": picks,
                 "cards": cards}
 
@@ -7168,7 +7172,8 @@ def turn_write(p: Project, args) -> tuple:
             boards, failed = [], []
         copies = routes.follow_statements(book, reworded, {}, dry=True, quotes=requoted) if follows else {}
         # a statement removed or merged, or one moved, on every copy of it, the LPETs' among them (lpetdrop)
-        followed = (routes.passage_follow(book, args.sheet, first, turn["statements"], after_s, moves_lines, dry=True)
+        followed = (routes.passage_follow(book, args.sheet, first, turn["statements"], after_s, moves_lines, dry=True,
+                                          quotes=(turn["places"], after_q) if pairing else None)
                     if copies_move else {})
         # and what the Themes boards would take of a change to the passage's codes, read from a scratch copy (cardsync4)
         recoded = routes.recode_take(book, history=history, dry=True, passage=(args.sheet, first, pairs)) if recode else {}
@@ -7223,7 +7228,8 @@ def turn_write(p: Project, args) -> tuple:
         boards, failed = carry(now, themes.read_cards(book), False, mark(args, at)) if now is not None else ([], [])
         # every copy of the participant, the LPETs' among them, drops a removed statement and follows a merged
         # or moved one, in the same write (lpetdrop, 13 November 2026)
-        followed = (routes.passage_follow(book, args.sheet, first, turn["statements"], after_s, moves_lines)
+        followed = (routes.passage_follow(book, args.sheet, first, turn["statements"], after_s, moves_lines,
+                                      quotes=(turn["places"], after_q) if pairing else None)
                     if copies_move else {})
         # and the GETs' copies of the participant, a board with a card of it marked changed in a conversation
         copies = routes.follow_statements(book, reworded, copies_were, changed=mark(args, at),

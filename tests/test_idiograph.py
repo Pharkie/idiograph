@@ -484,6 +484,7 @@ AREAS = {
     "a457_edge_pan": "idiograph",
     "a458_text_ways": "idiograph",
     "a459_relay_approval": "idiograph",
+    "a460_merge_keeps": "idiograph",
     "a461_last_card_out": "idiograph",
 }
 

@@ -5408,7 +5408,53 @@ def cards_refreshed(workbook: Path, dry: bool = False, history: str = "", change
 # statement's card left stale. A write now moves every board with its lines, by the line each
 # statement of the write was, and takes the cards of the removed ones off.
 
+MERGE_WORDS = 0.5   # the share of an old line's longer words a new line must hold, likewise
+MERGE_SHARE = 0.7   # the share of an old line's words a new line must hold for it to count as that line merged in
 SIMILAR = 0.6   # how alike two wordings are, by difflib's ratio, to be taken for one statement reworded
+
+
+def merged_share(old: str, new: str) -> bool:
+    """Whether a new line holds most of an old line's words, so that it may be the old line merged into it
+    (mergekeep): seven in ten of its characters found in the new line in the same order, or half of its longer
+    words (four letters or more) found in it, however they are reworded around."""
+    import difflib
+    if not old or not new:
+        return False
+    found = difflib.SequenceMatcher(None, old.lower(), new.lower(), autojunk=False).get_matching_blocks()
+    if sum(b.size for b in found) / len(old) >= MERGE_SHARE:
+        return True
+    long = {w for w in re.findall(r"[\w']+", old.lower()) if len(w) >= 4}
+    return bool(long) and len(long & set(re.findall(r"[\w']+", new.lower()))) / len(long) >= MERGE_WORDS
+
+
+def merge_of(was: list[str], new_line: str, pool: list[int]) -> list[int]:
+    """The lines of `pool` (indexes into `was`, the old lines' words) a new line is the merge of, in place order,
+    or none: only when no single old line explains it (its best ratio against any of `was` is below `SIMILAR`) and
+    at least two of the pool each pass `merged_share`. Delete one and reword the other is never a merge."""
+    if not new_line:
+        return []
+    if any(difflib.SequenceMatcher(None, w, new_line).ratio() >= SIMILAR for w in was if w):
+        return []
+    held = [i for i in pool if merged_share(was[i], new_line)]
+    return held if len(held) >= 2 else []
+
+
+def passage_merged(old: list[str], new: list[str], lines: dict) -> dict[int, int]:
+    """Each old line `passage_lines` removed that a new line merged: its place to the new line's place (mergekeep, the
+    one rule the boards, the copies and the report all read). `lines` is what `passage_lines` answered."""
+    was, now = [words(x) for x in old], [words(x) for x in new]
+    out: dict[int, int] = {}
+    for j in sorted({j for j in lines.values() if j is not None}):
+        src = [i for i, to in lines.items() if to == j]
+        gone = [i for i, to in lines.items() if to is None and i < len(was)]
+        if len(src) != 1 or j >= len(now) or was[src[0]] == now[j]:
+            continue
+        held = merge_of(was, now[j], sorted(src + gone))
+        if src[0] in held:
+            for i in held:
+                if i != src[0] and lines.get(i) is None:
+                    out[i] = j
+    return out
 
 
 def passage_lines(old: list[str], new: list[str], named: list | None = None) -> dict[int, int | None]:
@@ -5434,6 +5480,18 @@ def passage_lines(old: list[str], new: list[str], named: list | None = None) -> 
             used.add(j)
     left = [i for i in range(len(was)) if i not in out]
     fresh = [j for j in range(len(now)) if j not in used]
+    # a new line that no single old line explains and that holds most of the words of two or more old ones is those
+    # lines merged (mergekeep, 13 December 2026): the first of them keeps its place and its card and the others are
+    # removed. Only while more old lines are left than new ones, so a line reworded in its place, a delete with
+    # another line reworded, and a write that replaces a passage's lines with others are matched as before.
+    for j in list(fresh):
+        if len(left) <= len(fresh):
+            break
+        held = merge_of(was, now[j], left)
+        if held:
+            out[held[0]] = j
+            left = [i for i in left if i not in held]
+            fresh.remove(j)
     if len(left) == len(fresh):
         out.update(zip(left, fresh))
     elif left and fresh:
@@ -5577,7 +5635,12 @@ def passage_moved(version: dict, sheet: str, row: int, old: list[str], new: list
                 picks.append({"label": gid, "title": titles.get(gid, ""), "key": k, "to": None})
             elif to != k:
                 picks.append({"label": gid, "title": titles.get(gid, ""), "key": k, "to": to})
-    return after, {"moved": moved, "removed": removed, "picks": picks, "reworded": reworded}
+    # the cards that stay at their own key while a line of the passage is removed, which a merge leaves: the write
+    # says so (mergekeep, 13 December 2026), never a card moved or taken off
+    into = set(passage_merged(old, new, lines).values())
+    survivors = {card_key(sheet, row, i) for i, j in lines.items() if j is not None and j in into}
+    kept = [k for k in sorted(before["cards"], key=_order) if k in survivors and k not in cmap and k not in gone]
+    return after, {"moved": moved, "removed": removed, "picks": picks, "reworded": reworded, "kept": kept}
 
 
 def keys_stay(old: list[str], new: list[str], lines: dict, quote_lines: dict) -> bool:

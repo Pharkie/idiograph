@@ -1052,6 +1052,7 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
         raise StaleTurn(dict(now, sheet=sheet, row=row))
     # the statements as they read before, when the save changes them, for the boards' History (histreplace)
     es_was = split_entries(held("es")) if "es" in todo else None
+    kq_was = quote_entries(held("kq")) if "kq" in todo else None
     for role, value in todo.items():
         ws.cell(row, cols[role]).value = value
     changed = bool(todo)
@@ -1065,6 +1066,9 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
            "v": passage_version(es_now, en_now, kq_now)}
     if es_was is not None:
         out["statements"] = {"before": es_was, "after": split_entries(es_now)}
+        if kq_was is not None:
+            # and the row's quotes, for the copies of the participant to follow a merge with (mergekeep)
+            out["statements"]["quotes"] = (kq_was, quote_entries(kq_now))
     if sheets is not None:
         out["outline"] = sheets
     return out
