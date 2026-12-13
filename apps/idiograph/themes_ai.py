@@ -727,8 +727,10 @@ def revise_start(read: dict, version: dict) -> dict:
             kept[th.DESCRIPTION] = th.description_of(g)
         groups.append(kept)
     quotes = {row: [q["key"] for q in held.get("quotes") or []] for row, held in (read.get("quotes") or {}).items()}
+    # a label holding a sticky note is not empty, which the plain board has no notes to say
+    noted = sorted({n["in"] for n in merged.get("stickies") or [] if isinstance(n, dict) and n.get("in")})
     return {"items": items, "groups": groups, "picks": {g: list(k) for g, k in merged["picks"].items()},
-            "quotes": quotes}
+            "quotes": quotes, "noted": noted}
 
 
 class Refused(Exception):
@@ -761,6 +763,7 @@ def revise_ops(board: dict, raw) -> tuple[dict, list[dict], list[str], dict]:
                if str(g["id"]).startswith(prefix) and str(g["id"])[len(prefix):].isdigit()]
     top = max(numbers, default=0)
     carried = board.get("card_quotes") if isinstance(board.get("card_quotes"), dict) else None
+    noted = set(board.get("noted") or [])
     pick_max = board.get("pick_max", PICKS_MAX)
     pick_max = None if pick_max is None else max(1, int(pick_max))
     refs: dict[str, str] = {}
@@ -768,6 +771,7 @@ def revise_ops(board: dict, raw) -> tuple[dict, list[dict], list[str], dict]:
     gone: dict[str, str | None] = {}
     applied: list[dict] = []
     refused: list[str] = []
+    left_from: list[tuple[dict, list[str]]] = []
 
     def ids() -> dict:
         return {g["id"]: g for g in groups}
@@ -898,11 +902,16 @@ def revise_ops(board: dict, raw) -> tuple[dict, list[dict], list[str], dict]:
                 if to in moving:
                     raise Refused(_w("INSIDE_ITSELF"))
                 no_loop(moving, to)
+                homes = [h for h in dict.fromkeys(parent_of(it) for it in moving) if h is not None and h not in moving]
                 for it in moving:
                     detach(it)
                     if to is not None:
                         ids()[to]["members"].append(it)
-                applied.append({"op": kind, "items": moving, "to": to})
+                # the last one out of a label takes it away once every operation of the change has run (below), so a
+                # later operation may still name it, as a swap of two labels' contents does
+                entry = {"op": kind, "items": moving, "to": to}
+                applied.append(entry)
+                left_from.append((entry, homes))
             elif kind == "make":
                 title = clean_label(op.get("title") or op.get("label")) or UNTITLED
                 inside = where(op.get("inside"))
@@ -979,6 +988,16 @@ def revise_ops(board: dict, raw) -> tuple[dict, list[dict], list[str], dict]:
         except Refused as why:
             refused.append(str(why))
 
+    # a label every statement has left, and which holds no sticky note, is taken away, as the canvas takes it away when
+    # the last card is dragged out (lastcard, 13 December 2026), each by the move that emptied it
+    for entry, homes in left_from:
+        for h in homes:
+            if h in ids() and h != entry["to"] and not ids()[h]["members"] and h not in noted \
+                    and not any(h in e.get("emptied", []) for e, _ in left_from):
+                up = parent_of(h)
+                remove(h)
+                gone[h] = up
+                entry.setdefault("emptied", []).append(h)
     # a pick keeps only quotes of a row still under its label, and a label gone took its own
     known = ids()
     for gid in list(picks):
@@ -1071,6 +1090,8 @@ def change_line(applied: list[dict], before: dict) -> str:
                 cards = i18n.t("themes_ai.change.moved_out", what=_units(n, unit)) if n else ""
                 lifted = i18n.t("themes_ai.change.lifted", what=_units(labels, "label")) if labels else ""
                 said.append(formats.list_words([x for x in (cards, lifted) if x]))
+            if op.get("emptied"):
+                said.extend(i18n.t("themes_ai.change.emptied_removed", label=name(g)) for g in op["emptied"])
         elif kind == "make":
             titles[op["label"]] = op["title"]
             inside = name(op["inside"]) if op["inside"] else ""

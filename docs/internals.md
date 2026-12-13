@@ -7135,6 +7135,20 @@ them holding the pointer (`thInnermost`), never with Alt held, and from `TH.layo
 the Cases panel. `thWay` sets `drag.out` when that body is not the statements' own, and `thPreview` and
 `thPlace` then show them leaving as Alt does, `thInsertAt` reading them among that theme's members, and
 `thDragEnd` hands the theme to `thDrop` as `frame`, which joins it.
+The last item out of a group takes the emptied group away (lastcard, 13 December 2026, Adam: "a group can't exist with no ES in it"):
+`thDrop` records where each item dragged sat, and after the join and the Alt leave it hands the groups something left to
+`thEmptied`, which deletes each one now empty through `thDelete`, so the drop is one `thDone` step and one Undo puts the group
+back whole, title, note, description, colour, place and its place in the group above. The same runs at every place a card leaves a group: Take out of PET and
+Backspace (`thLeaveThemes`, `thWaitDo`), Set aside (`thDiscardKey`, `thDiscardOne`), a stack (`thStackDo`, a drop on a card's
+middle) and a drop on the sidebar, each noting the groups with `thHomes` first. The rule for empty is one rule on the canvas and for agents: a group is
+empty when it holds no member, a card or a sub-group, and no sticky note (`n.in`); one that still holds any of them stays. It
+applies only to a group an item left in that very drop, never to an empty group made on purpose, and does not
+cascade, so a PET whose last sub-PET went is left empty and stays. The group of a lone card goes along with it by thMoving as before, `drag.implied` naming such groups, and `thImplied` sets them down while Alt is held (on press, on release, at the drop, so the preview is the drop). An Alt drop on the item's own frame still leaves it
+(as before), and so takes the group when it was the last. A label taken away leaves `TH.sel.groups` and `TH.lastPick`. No animation, no toast. For agents, `themes_ai.revise_ops` does it on a
+`move`, after all the change's operations have run, so a swap of two labels' contents still applies: the board it starts from
+carries `noted`, the labels holding a sticky note (`revise_start`, and GETs' start in `cmd_gets_apply`); the sidebar and
+stack operations do it through `take_emptied` in `idiograph_cli.py`. The applied move carries `emptied`, the label ids removed, `info["gone"]` maps each to the label it sat in or
+None, and the answer says "removed 'Title', left empty". Area 461 checks it.
 Design A (dragA, 31 October, Adam's dialog after the drag audit, `.verify/wip-31Oct26/dragaudit/audit.md`): no
 PET or sub-PET moves out of the way while a drag lasts. `thDragStart` keeps `drag.frames` from
 `thBodiesFor(v, moving, layout)`: every frame for statements and notes, for a sub-PET or a group the frames one

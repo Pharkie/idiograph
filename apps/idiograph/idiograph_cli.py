@@ -4884,6 +4884,27 @@ def named_list(value) -> list:
     return value if isinstance(value, list) else [value] if isinstance(value, str) and value.strip() else []
 
 
+def held_labels(landed: dict) -> set:
+    """The labels of a board that hold a member now, to tell after an operation which it emptied."""
+    return {g["id"] for g in landed.get("groups") or [] if g.get("members")}
+
+
+def take_emptied(landed: dict, held: set) -> list[str]:
+    """A label that was in `held` and holds no member and no sticky note now is taken away, as the canvas takes it away
+    when the last card leaves it (lastcard, 13 December 2026), the board changed in place: what is said of each."""
+    noted = {n.get("in") for n in landed.get("notes") or [] if isinstance(n, dict)}
+    gone = [g for g in landed.get("groups") or [] if g["id"] in held and not g.get("members") and g["id"] not in noted]
+    if not gone:
+        return []
+    ids = {g["id"] for g in gone}
+    landed["groups"] = [g for g in landed["groups"] if g["id"] not in ids]
+    for g in landed["groups"]:
+        g["members"] = [m for m in g["members"] if m not in ids]
+    for gid in ids:
+        (landed.get("picks") or {}).pop(gid, None)
+    return [i18n.t("themes_ai.change.emptied_removed", label=g.get("label") or g["id"]) for g in gone]
+
+
 def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, problems: list) -> tuple[dict, list[str]]:
     """Each operation on a stack, `ops` by its number in the change, done in turn on the board the
     others left, through `themes.stack_onto`, `themes.take_out` and `themes.make_top`: the board
@@ -5190,7 +5211,9 @@ def cmd_board_apply(p: Project, args) -> tuple:
         for k in unloosed:
             landed["cards"][k] = {x: y for x, y in landed["cards"][k].items() if x != themes.LOOSE}
         ordered, problems = [], []
+        held = held_labels(landed)
         landed, stacked_said = run_stacks(landed, stacking, read, keys, sids, problems)
+        stacked_said += take_emptied(landed, held)
         refs = made_refs(start, [op for _, op in plain])
         landed, ordered = run_orders(landed, orders, refs, lambda name: statement_key(name, read, keys), sids, problems)
         titles = lambda k: (f"'{next(g['label'] for g in landed['groups'] if g['id'] == k)}'"
@@ -5798,7 +5821,8 @@ def cmd_gets_apply(p: Project, args) -> tuple:
                                  **({"note": g["note"]} if g.get("note") else {}),
                                  **({themes.DESCRIPTION: g[themes.DESCRIPTION]} if g.get(themes.DESCRIPTION) else {}))
                             for g in plain["groups"]],
-                 "picks": {}, "quotes": {}}
+                 "picks": {}, "quotes": {},
+                 "noted": sorted({n["in"] for n in plain.get("notes") or [] if isinstance(n, dict) and n.get("in")})}
         # an order runs after the rest, on the board they leave, as on a PETs board
         # and Arrange by participant after that, on the board the change and its orders leave (19 October)
         listed = [(n, op) for n, op in enumerate(ops, start=1)
@@ -5840,7 +5864,9 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         renamed = dict(zip(made_before, info.get("made") or []))
         refs = {ref: renamed.get(g, g) for ref, g in made_refs(start, [op for _, op in listed]).items()}
         problems = []
+        held = held_labels(landed)
         landed, aside_said, set_aside, put_back = run_gets_asides(landed, asides, problems)
+        aside_said += take_emptied(landed, held)
         if problems:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
         landed, ordered = run_orders(landed, orders, refs, lambda name: name if name in landed["cards"] else None, {},

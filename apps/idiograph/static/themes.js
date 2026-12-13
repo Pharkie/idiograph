@@ -751,8 +751,9 @@ function thLayout(v, size, apart, strict = false, pins = null, only = null) {
 
 /* What moves when the selection is dragged: the cards and sticky notes selected, the labels
    selected and all they hold, and any group every member of which is moving, so its label goes
-   with them. A group that moves takes its sticky notes with it. */
-function thMoving(v, cards, groups, stickies = []) {
+   with them. A group that moves takes its sticky notes with it. With `carry` false only what is selected and what
+   it holds moves, which tells the groups that go along for having every member dragged (`thImplied`). */
+function thMoving(v, cards, groups, stickies = [], carry = true) {
   const set = new Set();
   for (const key of cards) if (thOnCanvas(v, key)) set.add(key);
   for (const id of stickies) if (thIsSticky(v, id)) set.add(id);
@@ -761,7 +762,7 @@ function thMoving(v, cards, groups, stickies = []) {
     set.add(id);
     for (const d of thDescendants(v, id)) if (thExists(v, d)) set.add(d);
   }
-  let grew = true;
+  let grew = carry;
   while (grew) {
     grew = false;
     for (const g of v.groups) {
@@ -858,6 +859,9 @@ function thDrop(v, moving, target, frame, leave = false) {
   const top = [...moving].filter((it) => !moving.has(parents[it]));
   const ok = (g) => g && !moving.has(g) && thIsGroup(v, g);
   const dest = ok(target) ? target : ok(frame) ? frame : null;
+  // where each sat as the drop began, to tell afterwards which groups it left
+  const placeOf = (it) => { const n = thSticky(v, it); return n ? n.in : thParents(v)[it]; };
+  const was = new Map(top.map((it) => [it, placeOf(it)]));
   // a sticky note comes inside the group as a card joins it, though it never becomes a member
   const notes = top.filter((it) => thIsSticky(v, it));
   const joined = dest ? thJoin(v, top.filter((it) => !notes.includes(it) && !(leave && parents[it] === dest)), dest)
@@ -870,7 +874,33 @@ function thDrop(v, moving, target, frame, leave = false) {
       left.push(it);
     }
   }
-  return { joined, left, dest };
+  const sources = top.filter((it) => was.get(it) !== undefined && placeOf(it) !== was.get(it)).map((it) => was.get(it));
+  // `gone` only when a group was taken away, so a drop that took none answers as it always did
+  const gone = thEmptied(v, sources, moving);
+  return gone.length ? { joined, left, dest, gone } : { joined, left, dest };
+}
+
+/* The groups `ids` sit in now, for `thEmptied` to look at once they have left. */
+function thHomes(v, ids) {
+  return ids.map((id) => { const n = thSticky(v, id); return n ? n.in : thParents(v)[id]; }).filter((g) => g !== undefined);
+}
+
+/* The last item out of a group takes the emptied group away with it, as one step (Adam, 12 December 2026: a group
+   cannot exist with nothing in it, so taking the last one out is binning the group). A group is empty when it
+   holds no member, a card or a sub-group, and no sticky note, as the table's and the server's own count has it.
+   `ids` are the groups something just left, `keep` what is moving. The ids of the groups taken away, in order. Every way a card
+   leaves a group runs it: a drop, Take out of PET, Backspace, Set aside and a stack. */
+function thEmptied(v, ids, keep = new Set()) {
+  const gone = [];
+  for (const gid of new Set(ids)) {
+    const g = thGroup(v, gid);
+    if (!g || keep.has(gid) || g.members.length || thStickies(v).some((n) => n.in === gid)) continue;
+    if (thDelete(v, gid)) gone.push(gid);
+  }
+  // a label gone is selected no more, and the Inspector no longer follows it
+  if (gone.length && TH.sel && TH.sel.groups) for (const gid of gone) TH.sel.groups.delete(gid);
+  if (gone.length && TH.lastPick && TH.lastPick.kind === 'group' && gone.includes(TH.lastPick.id)) TH.lastPick = null;
+  return gone;
 }
 
 /* ── nothing overlaps ── */
@@ -3464,8 +3494,10 @@ function thStackDo(items, top) {
   if (thRefuse('stack') || !TH.stackable) return;
   const v = TH.v;
   const before = thSnap(v, TH.removed);
+  const homes = thHomes(v, items);
   const done = thStackOnto(v, items, top);
   if (!done.length) return;
+  thEmptied(v, homes);
   thAck(done);
   for (const k of done) TH.opened.delete(k);
   TH.sel.cards = new Set([top]);
@@ -6122,7 +6154,9 @@ function thDiscardKey() {
   if (!keys.length) { say(t('themes.aside.select_first')); return; }
   const before = thSnap(TH.v, TH.removed);
   thAck(keys);
+  const homes = thHomes(TH.v, keys);
   thDiscard(TH.v, keys);
+  thEmptied(TH.v, homes);
   thDone(before, t('themes.step.set_aside', { n: keys.length }));
   thSideFlash(keys, 'aside');
 }
@@ -6193,7 +6227,9 @@ function thDiscardOne(key) {
   if (!TH.live || TH.busy || !thOnCanvas(TH.v, key) || thRefuse('discard')) return;
   const before = thSnap(TH.v, TH.removed);
   thAck([key]);
+  const homes = thHomes(TH.v, [key]);
   thDiscard(TH.v, [key]);
+  thEmptied(TH.v, homes);
   TH.sel.cards.delete(key);
   thDone(before, t('themes.step.set_aside', { n: 1 }));
   thSideFlash([key], 'aside');
@@ -6212,9 +6248,11 @@ function thLeaveThemes(ids) {
   const before = thSnap(v, TH.removed);
   const was = thLabelBoxes(TH.layout);
   thAck(live.filter((id) => !thIsGroup(v, id)));
+  const homes = thHomes(v, live);
   for (const id of live) thLeave(v, id);
   // a statement among a label or a note taken out with it waits in Not placed all the same
   if (thWaits(v)) for (const id of thSendWaiting(v, live.filter((id) => !!v.cards[id]))) TH.sel.cards.delete(id);
+  thEmptied(v, homes, new Set(live));
   const cards = live.filter((id) => !thIsGroup(v, id)).length;
   const what = live.length > 1 ? t('themes.step.took_out_n', { n: live.length })
     : thIsSticky(v, live[0]) ? t('themes.step.took_note_out')
@@ -10732,6 +10770,9 @@ function thDragStart() {
     }
     const v = TH.v;
     const moving = thMoving(v, TH.sel.cards, TH.sel.groups, TH.sel.stickies);
+    // the groups that go along only for having every member dragged, which Alt let go of at the drop sets down again
+    const explicit = thMoving(v, TH.sel.cards, TH.sel.groups, TH.sel.stickies, false);
+    const implied = [...moving].filter((it) => !explicit.has(it));
     const starts = {};
     for (const it of moving) {
       const at = thIsGroup(v, it) ? thGroup(v, it) : (v.cards[it] || thSticky(v, it));
@@ -10759,7 +10800,7 @@ function thDragStart() {
     const cards = moving.size > 0 && [...moving].every((it) => !!v.cards[it]);
     // what it goes into when let go in a body, by the frames as they stand now, keeping its level (see thBodiesFor)
     // `home` is the place it makes way in and `layout` the board's as the drop would leave it, each move's
-    TH.drag = { moving, grabbed, starts, nest, cards, frames: thBodiesFor(v, moving, TH.layout),
+    TH.drag = { moving, implied, impliedOut: false, grabbed, starts, nest, cards, frames: thBodiesFor(v, moving, TH.layout),
       before: lifted || thSnap(v, TH.removed), lifted: !!lifted, was: thLabelBoxes(TH.layout),
       from: thSpots(v), x0: p.x0, y0: p.y0, vx0: TH.view.x, vy0: TH.view.y, dx: 0, dy: 0, alt: !!p.alt, lean: 0, lastX: p.x0, still: null,
       tip: thLeavers(v, moving).size > 0, tipUnit: thTipUnit(v, moving, p.item.id), tipX: p.x0, tipY: p.y0,
@@ -11006,6 +11047,7 @@ function thDragMove(e, now) {
   // the pointer's own move, which a rest a margin from the neighbours may shift (see thNearRest)
   d.free = { dx: d.dx, dy: d.dy };
   d.alt = e.altKey;
+  thImplied(d, d.alt);
   d.px = e.clientX;
   d.py = e.clientY;
   for (const it of d.moving) {
@@ -11126,6 +11168,31 @@ function thTrailTick(now) {
   if (busy) d.trail.raf = requestAnimationFrame(thTrailTick);
 }
 
+/* The groups that go along with a drag only for having every one of their members dragged (`drag.implied`) stay where
+   they stood while Alt is held, which takes what is dragged out of its group, and go along again when it is let
+   go, so the preview is what the drop does (lastcard, 13 December 2026). Idempotent: `out` is whether Alt is held now. */
+function thImplied(d, out) {
+  if (!d || !d.implied || !d.implied.length || !!d.impliedOut === !!out) return;
+  d.impliedOut = !!out;
+  const v = TH.v;
+  for (const it of d.implied) {
+    const at = thIsGroup(v, it) ? thGroup(v, it) : (v.cards[it] || thSticky(v, it));
+    if (!at || !d.starts[it]) continue;
+    const el = TH.els && (TH.els.cards[it] || TH.els.labels[it] || (TH.els.stickies || {})[it]);
+    if (out) {
+      d.moving.delete(it);
+      Object.assign(at, d.starts[it]);
+      if (el) el.classList.remove('dragging', 'trailing');
+    } else {
+      d.moving.add(it);
+      at.x = Math.round(d.starts[it].x + d.dx);
+      at.y = Math.round(d.starts[it].y + d.dy);
+      if (el) el.classList.add('dragging', 'trailing');
+    }
+  }
+  if (TH.els) thCarry(d);
+}
+
 /* Alt pressed or let go in the middle of a drag shows the leaving at once, with no move needed,
    and the tip says what letting go now does. */
 function thDragAlt(on) {
@@ -11133,6 +11200,7 @@ function thDragAlt(on) {
   if (d && d.next) thDragStep(d);
   if (!d || d.alt === on) return;
   d.alt = on;
+  thImplied(d, on);
   // Alt held takes the Merge away, and let go brings it back where the pointer is
   const hit = thTargetAt(d.px === undefined ? d.x0 : d.px, d.py === undefined ? d.y0 : d.py);
   thWay(d, hit);
@@ -11182,6 +11250,9 @@ function thDragEnd(e) {
   // where everything shows this moment, partway through making way, which the drop eases on from,
   // and the neighbours where they made way for the spot it is let go on, Alt at the drop counted
   const shown = thSpots(d.seen || v);
+  // Alt held at the drop takes what was dragged out of its group, so a group that only went along for having every
+  // one of its members dragged stays where it stood, its last card leaving it
+  thImplied(d, d.alt);
   d.hitNow = hit;
   d.out = !!(hit && hit.body) && thMergeInto(v, d.moving, hit.group);
   thNearRest(d, thWayHome(v, d.moving, d.nest, hit, d.alt));
@@ -11217,7 +11288,9 @@ function thDragEnd(e) {
     const keys = handled.filter((key) => thOnCanvas(v, key));
     if (!keys.length) { thRender(); thEase(from, lifted); return; }
     thAck(keys);
+    const homes = thHomes(v, keys);
     if (hit.discard) thDiscard(v, keys); else thSendWaiting(v, keys);
+    thEmptied(v, homes);
     TH.sel.cards.clear();
     thDone(d.before, hit.discard ? t('themes.step.set_aside', { n: keys.length })
       : t('themes.step.back_to_unplaced', { n: keys.length }), { from, lifted });
@@ -11232,8 +11305,10 @@ function thDragEnd(e) {
       Object.assign(at, d.starts[it]);
     }
     const keys = handled.filter((key) => thOnCanvas(v, key) && key !== hit.stack);
+    const homes = thHomes(v, keys);
     const done = keys.length ? thStackOnto(v, keys, hit.stack) : [];
     if (!done.length) { thRender(); thEase(from, lifted); return; }
+    thEmptied(v, homes);
     thAck(done);
     for (const k of done) TH.opened.delete(k);
     TH.sel.cards = new Set([hit.stack]);
@@ -13962,7 +14037,9 @@ function thWaitDo(keys) {
   const before = thSnap(v, TH.removed);
   const was = thLabelBoxes(TH.layout);
   thAck(live);
+  const homes = thHomes(v, live);
   const sent = thSendWaiting(v, live);
+  thEmptied(v, homes);
   for (const key of sent) TH.sel.cards.delete(key);
   thDone(before, t('themes.step.back_to_unplaced', { n: sent.length }), { was });
   thSideFlash(sent, 'wait');
@@ -14810,8 +14887,8 @@ function gtPullTableDrop(card, target) {
     v.cards[key] = Object.assign({}, card, { x: Math.round(at.x), y: Math.round(at.y) });
   }
   if (binned) v.discarded = v.discarded.filter((k) => k !== key);
-  if (target.gid) thTableJoin(v, [key], target.gid);
-  else if (now !== undefined) thLeave(v, key);
+  if (target.gid) { thTableJoin(v, [key], target.gid); if (now !== undefined && now !== target.gid) thEmptied(v, [now]); }
+  else if (now !== undefined) { thLeave(v, key); thEmptied(v, [now]); }
   TH.z = TH.z.filter((k) => k !== key).concat([key]);
   thSelectOnly({ kind: 'card', id: key });
   TH.lastPick = { kind: 'card', id: key };

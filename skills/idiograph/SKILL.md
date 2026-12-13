@@ -1815,6 +1815,8 @@ each label's `description`, and every other write, their saves in the app, `turn
 operations among them, keeps it as it stands (22 October). One that cannot
 stand refuses the whole change, with a line for each.
 
+A label every statement has left, by a `move`, `set_aside`, `put_back`, `stack` or `unstack` (into another label, to Unplaced or under another statement), is removed as taking the last card out of it does on the canvas (13 December 2026): one a `move` empties once the change's other moves have run, so a later move of the same change may still name it and a label that gets a statement back stays; one a `set_aside`, `put_back`, `stack` or `unstack` empties straight after those operations, before any `order` or layout, so an `order` or layout of the same change cannot name it. The answer says "removed 'Title', left empty", and for a `move` the applied move lists it as `emptied` and `gone` names it. A label still holding another statement, a sub-label or a sticky note stays, and so does one emptied by an operation of its own (a `make` with no members).
+
 The canvas, the PETs table and its exports read order from where things stand on the canvas, top to
 bottom and left to right, so `move` within the same label changes no order. `order` sets it: `under`
 names a label, and `items` the statements and labels directly in it in the order to read, those not
