@@ -407,7 +407,8 @@ console.log(JSON.stringify(out));
             check("153: q runs in node", False, run.stderr.strip()[:300])
         else:
             out = json.loads(run.stdout)
-            woke, socks, hum = '"The bees woke me"', '"I went out in my socks"', '"the hum was the whole morning"'
+            legacy = '"The bees woke me"'
+            woke, socks, hum = "The bees woke me", "I went out in my socks", "the hum was the whole morning"
             added = "The quote is added word for word."
             check("153: in node, q fills the empty key quote of the pair in hand though it has a statement, adds no pair, "
                   "puts the caret in its statement and pushes one entry",
@@ -431,20 +432,20 @@ console.log(JSON.stringify(out));
                   out["noQuote"] == {"kqs": [hum], "n": 1} and out["noQuoteBack"] == ["(no quote)"],
                   str([out["noQuote"], out["noQuoteBack"]]))
             check("153: in node, q never writes over a quote, a new pair takes the words",
-                  out["never"] == {"kqs": [woke, '"before the alarm"'], "n": 2, "caret": 1}, str(out["never"]))
+                  out["never"] == {"kqs": [legacy, "before the alarm"], "n": 2, "caret": 1}, str(out["never"]))
             check("153: in node, with nothing selected q says to select first and makes no pair and no entry",
                   out["none"] == {"kqs": [""], "n": 1, "said": "Select the words inside the passage first, then press Q.",
                                   "undos": 0}, str(out["none"]))
             check("153: in node, words selected in another of her passages move there first, the passage left saved on "
                   "the way, and fill that passage's empty key quote, the caret in its statement, the entry its own",
-                  out["elsewhere"] == {"at": 1, "gone": [1], "kqs": ['"a cup going cold"'], "ess": ["Watching them leave"],
-                                       "caret": 0, "key": "Initial:5", "saved": [[["Woken", woke]]], "said": added}
+                  out["elsewhere"] == {"at": 1, "gone": [1], "kqs": ["a cup going cold"], "ess": ["Watching them leave"],
+                                       "caret": 0, "key": "Initial:5", "saved": [[["Woken", legacy]]], "said": added}
                   and out["elsewhereUndo"] == {"at": 1, "kqs": [""]}, str([out["elsewhere"], out["elsewhereUndo"]]))
             check("153: in node, a card the move raised leaves the words as the candidate and writes nothing",
                   out["card"] == {"at": 1, "kqs": [""], "pending": 1, "undos": 0}, str(out["card"]))
             check("153: in node, q with an interviewer note open keeps the note first and fills the pair in hand, where "
                   "until 16 October the key filled the hidden pair with the note still open",
-                  out["note"] == {"kept": 1, "open": None, "kqs": ['"to hear them"'], "caret": 0}, str(out["note"]))
+                  out["note"] == {"kept": 1, "open": None, "kqs": ["to hear them"], "caret": 0}, str(out["note"]))
             check("153: in node, a selection in an interviewer passage, no selection for q, leaves the note open and says "
                   "the line",
                   out["noteStays"] == {"kept": 0, "open": True, "kqs": [""],

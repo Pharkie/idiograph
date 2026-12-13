@@ -188,7 +188,7 @@ def test_momentum(scratch):
 
         # ── F. in node: the statements left on the PETs screen
         tpieces = [line_of(tjs, "const thStickies = "), line_of(tjs, "const thIsGroup = "), line_of(tjs, "const thCalm = "), line_of(tjs, "const thStacks = "), whole(tjs, "thTopOf"),
-                   whole(tjs, "thParents"), whole(tjs, "thCounts"), whole(tjs, "thMomentum"), whole(tjs, "thFlash")]
+                   whole(tjs, "thParents"), whole(tjs, "thInAside"), whole(tjs, "thCounts"), whole(tjs, "thMomentum"), whole(tjs, "thFlash")]
         script = root / "pets-left.js"
         script.write_text(support.i18n_js() + 
             "let reduce = false; let cheer = true;\n"

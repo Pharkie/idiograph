@@ -9,7 +9,7 @@ What is checked, in node on the page's own code: the one layout of loose cards, 
 Auto-arrange of loose cards share, sets cards of any heights, tall ones among them, in rows with no two outlines meeting;
 and the room's last word, which moves the lower of two cards that meet, with its neighbours below, down until the margin
 stands clear, never a card above, and moves nothing that stands clear. And in a headless browser, on the demo with long
-statements, the page itself taken through Put all on the board, New board, quotes Off, Short and Full, Auto-arrange of loose
+statements, the page itself taken through all loose with none waiting, New board, quotes Off, Short and Full, Auto-arrange of loose
 cards selected and with nothing selected, PETs made and arranged, a card of a PET and a loose card gaining lines, a stack
 shut, opened and shut, and drops on a card's edge, on a loose card's edge and on a card's middle: after each, no two card
 outlines meet, nothing but the dragged card moves during a drag, and the drop on a middle stacks with the target still."""
@@ -151,7 +151,7 @@ def test_cards_never_overlap(scratch: Path):
                                "corpus_exclude": [], "updates_url": "http://127.0.0.1:9/updates",
                                "feedback_url": "http://127.0.0.1:9/feedback"}), encoding="utf-8")
     port = free_port()
-    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), IDIOGRAPH_STAY_OPEN="1", IDIOGRAPH_CHROME=str(chrome))
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), IDIOGRAPH_STAY_OPEN="1")
     log = (base / "server.log").open("w", encoding="utf-8")
     server = subprocess.Popen([support.sys.executable, str(support.source("server.py")), "--port", str(port), "--no-browser",
                                "--root", str(root), "--config", str(cfg)], env=env, stdout=log, stderr=log)
@@ -165,7 +165,7 @@ def test_cards_never_overlap(scratch: Path):
             except OSError:
                 time.sleep(0.5)
         driver = support.source("tests/areas/a455_overlap_states.mjs")
-        ran = support.run_browser([node, str(driver), f"http://127.0.0.1:{port}/"], timeout=170)
+        ran = support.run_browser([node, str(driver), f"http://127.0.0.1:{port}/"], timeout=170, chrome=exe)
         try:
             states = json.loads(ran.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -182,11 +182,11 @@ def test_cards_never_overlap(scratch: Path):
         check("455: the page's states in a real browser run to the end", False, states)
         return
     counts = {k: v for k, v in states.items() if isinstance(v, dict) and "over" in v}
-    check("455: in a real browser, after each state a card's outline can change in, Put all on the board, New board, quotes "
+    check("455: in a real browser, after each state a card's outline can change in, all loose with none waiting, New board, quotes "
           "Off, Short and Full, Auto-arrange of loose cards, PETs made and arranged, a card gaining lines, a stack opened "
-          "and shut and a drop on an occupied place, no two card outlines meet, and the places the page saves after Put all, New board and "
+          "and shut and a drop on an occupied place, no two card outlines meet, and the places the page saves after opening, New board and "
           "Auto-arrange stand clear without the view's room",
-          len(counts) >= 24 and states.get("waiting", 0) >= 30 and all(v["over"] == 0 and v["cards"] >= 30 for v in counts.values()),
+          len(counts) >= 24 and states.get("waiting") == 0 and states.get("loose", 0) >= 30 and all(v["over"] == 0 and v["cards"] >= 30 for v in counts.values()),
           ({k: v for k, v in counts.items() if v["over"] or v["cards"] < 30} or len(counts), states.get("waiting")))
     edges = {k: v for k, v in states.items() if k.endswith("cards moved during the drag") and "edge" in k}
     check("455: during a drag onto a card's edge nothing but the dragged card moves",

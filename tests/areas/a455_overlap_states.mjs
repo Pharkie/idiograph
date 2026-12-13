@@ -53,7 +53,7 @@ try {
   // a new board with every statement waiting in the sidebar, for Put all on the board to lay out
   await p.evaluate(() => thMakeBoard('new')); await p.wait(1500);
   out.waiting = await p.evaluate(() => thWaitingKeys(TH.v, TH.sheets).length);
-  await p.evaluate(() => thSideAll()); await rep('put all', 900, true);
+  out.loose = await p.evaluate(() => thLooseCards(TH.v).length); await rep('all loose', 900, true);
   await p.evaluate(() => thMakeBoard('new-canvas')); await rep('new board', 1500, true);
   for (const [i, way] of ['short', 'full', 'off', 'short', 'full'].entries()) { await p.evaluate((w) => thQuotesSet(w), way); await rep(`quotes ${way} (${i + 1})`, 1500); }
   await p.evaluate(() => { for (const [i, k] of Object.keys(TH.v.cards).entries()) { TH.v.cards[k].x = (i % 3) * 30; TH.v.cards[k].y = i * 7; } thRender(); }); await rep('scrambled', 500);

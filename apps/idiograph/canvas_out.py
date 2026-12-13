@@ -165,10 +165,8 @@ def bare_quote(said) -> str:
     text = str(said or "").strip()
     if text.lower() == "(no quote)":
         return ""
-    marks = ('"“”', "'‘’")
-    while len(text) >= 2 and any(text[0] in m and text[-1] in m for m in marks):
-        text = text[1:-1].strip()
-    return text
+    import themes_print
+    return themes_print.bare(text)
 
 
 def _language() -> dict:
@@ -203,6 +201,13 @@ def typst_data(state: dict, heading: str, *, gets: bool = False, lgets: bool = F
     card: Code with its extracts, the code's name and each participant's letter with how many are theirs."""
     way = quotes if quotes in QUOTES else "off"
     groups = state.get("groups") or []
+    if any(g.get("aside") for g in groups):
+        import themes
+        hidden, keys = themes.aside_members(state)
+        groups = [dict(g, members=[m for m in g["members"] if m not in hidden])
+                  for g in groups if g["id"] not in hidden]
+        state = dict(state, groups=groups, cards=[c for c in state.get("cards") or [] if c["key"] not in keys],
+                     stickies=[n for n in state.get("stickies") or [] if n.get("in") not in hidden])
     ids = {g["id"] for g in groups}
     discarded = set(state.get("discarded") or [])
     stacks = (state.get("stacks") or {}) if not gets else {}

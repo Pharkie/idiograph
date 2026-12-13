@@ -197,7 +197,46 @@ try {
     const retained = await p.evaluate((text) => TH.history.some((r) => r.name === text), revision);
     check('deleting a duplicate leaves the original open and Primary with its named revision intact',
       final.tick.join() === original && final.radio.join() === original && retained, final);
+    const starts = await p.evaluate(() => [...document.querySelectorAll('#th-vmenu [data-vop^="new"]')].map(el=>el.textContent.trim()));
+    check('one New board action', starts.length === 1 && starts[0] === 'New board', starts);
     await click('#th-board');
+    out.screen = screen + ' aside';
+    const result = await p.evaluate(async () => {
+      const v = TH.v;
+      const shape = () => JSON.stringify(v.groups.map(g => [g.id, g.members]));
+      const positions = () => JSON.stringify(Object.values(v.cards).map(c=>[c.x,c.y]));
+      const gid = v.groups.find(g=>g.members.some(id=>thIsGroup(v,id)))?.id || v.groups[0].id;
+      const before = shape();
+      const count = () => thStatusNumbers(v, thGets()).binned;
+      const n = count();
+      thAsidePut([], [gid]);
+      const hidden = thAsideMembers(v);
+      const set = hidden.groups.has(gid) && count() > n && shape() === before;
+      const visible = [...hidden.cards].every(k=>!thOnCanvas(v,k));
+      const table = thGets() ? gtTableFace(v) : thTablePets(v);
+      const foot = table.includes('data-return-group="' + gid + '"');
+      const xy = positions();
+      const bounds = JSON.stringify(thAsideBounds());
+      TH.asideFrame.head.click();
+      const folded = TH.asideFrame.folded && positions() === xy && JSON.stringify(thAsideBounds()) === bounds;
+      TH.asideFrame.head.click();
+      await thFlush();
+      const saved = !TH.dirty && thBody(v, TH.meta).groups.some(g=>g.id===gid && g.aside);
+      thAsideReturn([], [gid]);
+      const restored = count() === n && shape() === before;
+      await thFlush();
+      return {set, visible, foot, folded, saved, restored, sidebar: document.getElementById('th-cpanel').hidden};
+    });
+    check('nested groups keep their members, fold without moving cards, save and restore', Object.values(result).every(Boolean), result);
+    if (screen === 'PETs') {
+      await open();
+      await click(menu + ' [data-vop="new"]');
+      await wait('new board', (id)=>TH.meta.id!==id && !TH.busy,original);
+      const loose = await p.evaluate(()=>[Object.keys(TH.v.cards).length,thLooseCards(TH.v).length,thWaitingKeys(TH.v).length]);
+      check('all statements start loose on the canvas', loose[0]>0 && loose[0]===loose[1] && loose[2]===0,loose);
+      await key('Escape');
+      await p.evaluate(async()=>{thVmenu(false);await thFlush();});
+    }
   }
   out.finished = true;
   out.errors = p.errors;

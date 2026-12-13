@@ -2838,3 +2838,63 @@ input.tj-title:focus { outline: 0; border-color: var(--field-edge); background: 
 #th-phase:empty { display: none; }
 #th-phase button { font-size: 12px; padding: 3px 7px; }
 @media(max-width: 420px) { #th-vmenu { --action: 30px; } }
+
+/* Set aside. The inactive groups are a view of the board, laid out within
+   one frame. Folding hides the contents without changing their measurement. */
+.th-aside-frame {
+  position: absolute; box-sizing: border-box; color: var(--ink-soft);
+  border: 2px dashed var(--rule-firm); border-radius: 12px;
+  background: color-mix(in srgb, var(--ink-faint) 11%, transparent);
+}
+.th-aside-frame.over {
+  border-color: var(--ink); box-shadow: 0 0 0 3px var(--rule-firm);
+  background: color-mix(in srgb, var(--ink-faint) 21%, transparent);
+}
+.tm-frame.tm-aside { border: 1px dashed var(--ink-soft); background: var(--rule); }
+.th-aside-frame .th-aside-head {
+  display: grid; grid-template-columns: 20px 1fr; justify-items: start;
+  align-items: center; gap: 2px 4px; text-align: left; padding: 10px 12px;
+  width: 100%; min-height: 54px; white-space: normal; color: var(--ink);
+}
+.th-aside-head::before { content: '▾'; justify-self: center; font-size: 15px; }
+.th-aside-head[aria-expanded="false"]::before { content: '▸'; }
+.th-aside-head span { font: 20px/1.2 var(--serif); overflow-wrap: anywhere; }
+.th-aside-head small { grid-column: 2; color: var(--ink-soft); font-size: 11px; }
+.th-aside-frame button:focus-visible { box-shadow: var(--focus); }
+.th-aside-body { display: grid; gap: 10px; padding: 0 12px 12px; }
+.th-aside-frame.folded .th-aside-body { position: absolute; width: 100%; visibility: hidden; pointer-events: none; }
+.th-aside-unit { position: relative; cursor: grab; touch-action: none; min-width: 0; }
+.th-aside-unit.lifting { opacity: .35; }
+.th-aside-ghost {
+  position: absolute; z-index: 6; background: var(--card); border-radius: 8px;
+  pointer-events: none; box-shadow: var(--rest); opacity: .9;
+}
+.th-aside-unit > button.ghost {
+  position: absolute; top: 3px; right: 3px; width: 28px; height: 28px;
+  padding: 0; font-size: 19px; color: var(--ink-soft); background: var(--card);
+}
+.th-aside-group {
+  grid-column: 1/-1; padding: 8px; border-radius: 8px; border: 1px solid var(--rule-firm);
+  background: color-mix(in srgb, var(--ink-faint) 5%, transparent);
+}
+.th-aside-label {
+  display: inline-block; min-height: 25px; max-width: calc(100% - 30px);
+  font: 17px/1.25 var(--serif); color: var(--ink); overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--ink-faint); margin-bottom: 8px;
+}
+.th-aside-label::before { content: '●'; margin-right: 7px; font-size: 11px; color: var(--ink-faint); }
+.th-aside-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr)); align-items: start; gap: 10px; }
+.th-aside-grid:empty { display: none; }
+.th-aside-card, .th-aside-paper {
+  min-width: 0; padding: 9px 11px 7px; border-radius: 4px; border: 1px solid var(--rule-firm);
+  background: color-mix(in srgb, var(--card) 72%, transparent); box-shadow: var(--rest);
+}
+.th-aside-unit > .th-aside-card { padding-right: 34px; min-height: 42px; }
+.th-aside-unit .th-text { color: var(--ink-soft); }
+.th-aside-unit .th-time { display: block; margin-top: 5px; color: var(--ink-soft); white-space: normal; overflow-wrap: anywhere; }
+.th-aside-paper { font-style: italic; }
+.th-aside-unit:hover > :first-child { border-color: var(--ink-faint); }
+.th-stage.th-viewing .th-aside-unit { cursor: default; }
+
+.tb-aside-group { padding: 10px 0 6px 16px; border-left: 1px dashed var(--rule); color: var(--ink-soft); }
+.tb-aside-group > button { margin-left: 12px; }

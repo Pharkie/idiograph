@@ -51,7 +51,7 @@ out.drawn = {
   short: drawn({ card_quotes: true }),
   full: drawn({ card_quotes: true, card_quotes_full: true }),
   fullOff: drawn({ card_quotes: false, card_quotes_full: true }),
-  whole: `‘${WORDS}’`,
+  whole: `“${WORDS}”`,
 };
 // on GETs a PET unfolded in place shows its statements' quotes whole at Full too
 TH.mode = 'gets';

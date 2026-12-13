@@ -293,6 +293,15 @@ def test_span_follow(scratch: Path):
               "a fresh read, and Arlo still reads in",
               not saved.get("error") and (copy_line("lpets", key29) or {}).get("span") == [secs[27], secs[29]]
               and ok_lp and ok_lg and all_in(), json.dumps([saved.get("error"), off_lp[:5], off_lg[:5]])[:500])
+        first = lead(words[27])
+        correction = first.replace(" ", ", ", 1)
+        answer = page(lambda: routes.api_edit_turn({"path": str(arlo), "sheet": "T2", "row": 27,
+                                                    "text": words[27].replace(first, correction, 1)}))
+        check("412: a comma inside a multi-turn quote reaches its owning statement and both copies",
+              any(change["row"] == 29 and correction in change["kq"] for change in answer.get("related", []))
+              and all(correction in str(copy_line(kind, key29)["quotes"]) and against_fresh(kind)[0]
+                      for kind in ("lpets", "lgets")), str(answer.get("copies")))
+        page(lambda: routes.api_edit_turn({"path": str(arlo), "sheet": "T2", "row": 27, "text": words[27]}))
         edited = page(lambda: routes.api_edit_turn({"path": str(arlo), "sheet": "T2", "row": 27,
                                                     "text": words[27], "timecode": "00:07:59"}))
         ok_lp, off_lp = against_fresh("lpets")

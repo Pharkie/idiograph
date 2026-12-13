@@ -721,6 +721,8 @@ def lpet_unplaced(parts: dict) -> list[dict]:
     if not gt.in_lpets():
         return []
     data, board = parts["data"], parts["board"]
+    kept = th.normalise(board)
+    excluded = {gt.base_key(k) for k in set(kept["discarded"]) | th.aside_members(kept)[1]}
     held = data.get("cases") or {}
     out = []
     for case in sorted(parts["inside"], key=gt.case_order):
@@ -728,7 +730,7 @@ def lpet_unplaced(parts: dict) -> list[dict]:
         drawn = gt.drawn_on(data, board, case)["pets"]
         why = gt.drawn_on_why(data, board, case)
         for p in pets_in_order(rec):
-            if drawn.get(p["id"]):
+            if drawn.get(p["id"]) or gt.card_of(case, "group", p["id"]) in excluded:
                 continue
             sub = p.get("parent") is not None
             out.append({"case": case, "head": tp_head(case, gt.who(case)), "pet": p["id"], "kind": "sub" if sub else "pet",
@@ -1168,6 +1170,44 @@ def study_parts(root: Path, books: list[dict], board: str | None, when: str) -> 
             "looks": gt.looks([e["case"] for e in cases], data)}
 
 
+def aside_appendix(parts: dict, notes: bool = False, descriptions: bool = True) -> dict | None:
+    """Set-aside GETs and cards in canvas order, shared by Word, the print view and PDF.
+
+    Read full groups so the appendix retains nested labels. Respect the study and the participant
+    notes tick, just as for the table. The appendix never contributes rows to the active table.
+    """
+    board = gt.normal(parts["board"], parts["data"])
+    if not board["discarded"] and not any(g.get("aside") for g in board["groups"]):
+        return None
+    groups = th.aside_groups(board)
+    by_id = {g["id"]: g for g in groups}
+    parents = th.parents_of(groups)
+    cards = {c["key"]: c for c in gt.cards_shown(board, parts["data"]) if c["case"] in parts["inside"]
+             and (notes or c["kind"] != "pn")}
+    shown = gt.named(dict(board, groups=groups), parts["data"])
+    drawn = th.layout_boxes(shown, gt.card_height)
+    rows = []
+
+    def add(key: str, depth: int) -> None:
+        if key in by_id:
+            group = by_id[key]
+            rows.append({"depth": depth, "group": True, "text": group["label"]})
+            for line in (th.description_of(group) if descriptions else "", group.get("note")):
+                if line:
+                    rows.append({"depth": depth + 1, "group": False, "text": line})
+            for member in th.theme_order(shown, key, drawn):
+                add(member, depth + 1)
+        elif key in cards:
+            card = cards[key]
+            rows.append({"depth": depth, "group": False, "text": f"{card['who']} · {card['text']}"})
+
+    for gid in th.canvas_order([g for g in by_id if g not in parents], by_id):
+        add(gid, 0)
+    for key in board["discarded"]:
+        add(key, 0)
+    return {"heading": i18n.t("exports.qdpx_set_aside"), "rows": rows} if rows else None
+
+
 def gets_table(parts: dict) -> list[dict]:
     """The table of the board, each row saying whether its case changed since it came in, with its
     case's colour and badge as the GETs board gives them."""
@@ -1294,7 +1334,7 @@ def foot_of(project: dict, parts: dict, kind: str, sending: bool, researcher: st
 def page(root: Path, books: list[dict], project: dict, board: str | None = None, what: str = "table",
          detail: str = "full", notes: bool = False, get: str | None = None, auto: bool = True, audio=None,
          now: datetime | None = None, sending: bool = False, descriptions: bool = True, researcher: str = "",
-         confidential: bool = True, people: dict | None = None, heading: str = "") -> str:
+         confidential: bool = True, people: dict | None = None, heading: str = "", binned: bool = False) -> str:
     """The GET table, the audit trail or the full set of a board of the GETs, the current one when
     `board` names none, as one HTML page. `get` keeps the trail to one GET. `audio` gives a turn the
     address of its recording, or None when its case has none. A board the file does not hold is
@@ -1355,6 +1395,13 @@ def page(root: Path, books: list[dict], project: dict, board: str | None = None,
             sections = f'<p class="none">{none}</p>'
         body.append(f'<section class="part{" first" if what == "trail" and first else ""}" id="trail">'
                     + (f"<h2>{audit}</h2>" if headed else "") + sections + "</section>")
+    aside = aside_appendix(parts, notes, descriptions) if binned and not get else None
+    if aside:
+        body.append(f'<section class="part"><h2>{esc(aside["heading"])}</h2>')
+        for row in aside["rows"]:
+            tag = "h3" if row["group"] else "p"
+            body.append(f'<{tag} style="margin-left:{min(8, row["depth"])}em">{esc(row["text"])}</{tag}>')
+        body.append("</section>")
     title = w["title"]
     foot, middle, pieces, fit = foot_of(project, parts, w["kind"], sending, researcher, confidential, now)
     style =f"{tp.HEAD}{tp.ROW}{PAGE}{tp.scoped(tp.BLOCKS, '.pets')}{STYLE}{ACROSS}{CASES}{TRAIL}{tp.TAIL}"
@@ -1511,7 +1558,7 @@ def trail_data(get: dict, hue: dict, recs: dict, words: dict, total: int, minimu
 def typst_data(root: Path, books: list[dict], project: dict, board: str | None = None, what: str = "table",
                detail: str = "full", notes: bool = False, get: str | None = None, now: datetime | None = None,
                sending: bool = False, descriptions: bool = True, researcher: str = "", confidential: bool = True,
-               people: dict | None = None) -> dict:
+               people: dict | None = None, binned: bool = False) -> dict:
     """The GET table, the audit trail or both of a board of the GETs as the Typst templates take them (TEMPLATE),
     from the same walk as the HTML page (`walked`), with the same arguments as `page`, every word the page prints
     in the run's language: the head, the foot in its pieces, and each GET's part. `all` gives the table and the
@@ -1560,4 +1607,7 @@ def typst_data(root: Path, books: list[dict], project: dict, board: str | None =
         out["contents"] = {"cases": [gt.who(c) for c in cases], "gets": [g["label"] for g in w["table"]],
                            "pets": not ta()}
         out["pets"] = [pet_data(c, w["recs"].get(c) or {}, selected, labels, sending, descriptions) for c in cases]
+    aside = aside_appendix(parts, notes, descriptions) if binned and not get else None
+    if aside:
+        out["aside"] = aside
     return out

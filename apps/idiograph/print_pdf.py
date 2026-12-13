@@ -144,7 +144,7 @@ def write_gets(root: Path, books: list[dict], project: dict, board: dict, what: 
                detail: str = "full", notes: bool = False, get: str | None = None, sending: bool = False,
                out=None, replace: bool = False, dry_run: bool = False, now: datetime | None = None,
                descriptions: bool = True, researcher: str = "", people: dict | None = None, heading: str = "",
-               folder: Path | None = None) -> dict:
+               folder: Path | None = None, binned: bool = False) -> dict:
     """Write a GETs board as a PDF at the project's root, beside the GETs file, or where `out` names, as
     the GETs screen's print card makes it: the GET
     table, the audit trail or the full set (`what`), Full or Selected (`detail`), Include participant
@@ -165,7 +165,8 @@ def write_gets(root: Path, books: list[dict], project: dict, board: dict, what: 
     bid = str(board.get("id") or "") or None
     # its data made first, dry run or not, so a board or a GET no longer there is refused before a name is given
     data = gets_print.typst_data(root, books, project, bid, what=what, detail=detail, notes=notes, get=get, now=now,
-                                 sending=sending, descriptions=descriptions, researcher=researcher, people=people)
+                                 sending=sending, descriptions=descriptions, researcher=researcher, people=people,
+                                 binned=binned)
     template = gets_print.FULL_TEMPLATE if what == "all" else gets_print.TEMPLATE
     parts = gets_print.study_parts(root, books, bid, th.now_iso())
     table = gets_print.gets_table(parts)

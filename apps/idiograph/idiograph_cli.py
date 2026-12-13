@@ -2679,9 +2679,10 @@ def placements(read: dict, data: dict | None) -> list[dict]:
         parents = themes.parents_of(v["groups"])
         reasons = (v.get("ai") or {}).get("discarded") or {}
         where = {}
+        aside = set(v["discarded"]) | themes.aside_members(v)[1]
         for c in read["cards"]:
             k = c["key"]
-            if k in v["discarded"]:
+            if k in aside:
                 where[k] = {"where": BIN, "label": None}
             elif k in parents:
                 where[k] = {"where": paths.get(k, ""), "label": parents[k]}
@@ -2763,15 +2764,17 @@ def board_entry(board: dict, data: dict, read: dict | None = None) -> dict:
     canvas and `board show` have it (30 October)."""
     v = themes.normalise(board) if read is None else themes.with_new(
         themes.follow(board, read["cards"], read["quotes"]), read["cards"])
+    groups, grouped = themes.aside_members(v)
+    aside = set(v["discarded"]) | grouped
     parents = themes.parents_of(v["groups"])
-    tops = [g for g in v["groups"] if g["id"] not in parents]
-    placed = sum(1 for k in v["cards"] if k in parents)
-    stacked = len(themes.stacked_keys(v))
+    tops = [g for g in v["groups"] if g["id"] not in parents and g["id"] not in groups]
+    placed = sum(1 for k in v["cards"] if k in parents and k not in aside)
+    stacked = len(set(themes.stacked_keys(v)) - aside)
     out = {"id": v["id"], "name": v["name"], "note": v["note"], "created": v["created"], "updated": v["updated"],
            "current": v["id"] == themes.chosen_of(data), "canvas": v["id"] == (themes.current_version(data) or {}).get("id"),
-           "pets": len(tops), "placed": placed, "not_placed": len(v["cards"]) - placed - len(v["discarded"]) - stacked,
+           "pets": len(tops), "placed": placed, "not_placed": len(v["cards"]) - placed - len(aside) - stacked,
            "waiting": len(themes.waiting_keys(v)),
-           "discarded": len(v["discarded"]), "set_aside": len(v["discarded"]), "stacked": stacked,
+           "discarded": len(aside), "set_aside": len(aside), "stacked": stacked,
            "revisions": themes.revision_count(board)}
     for key in themes.AGENT_KEYS:
         if v.get(key):
@@ -2808,7 +2811,7 @@ def shown_board(read: dict, board: dict, sids: dict, labels: str = themes.LETTER
     it, A1 or PET 1a by `labels`, and Unplaced with the reason each was left out when it was given
     one. A top carries `stacked`, the statements stacked under it, each with its short id."""
     v = themes.follow(board, read["cards"], read["quotes"])
-    tree = themes.outline(read, v)
+    tree = themes.outline(read, v, binned=True)
     reasons = (v.get("ai") or {}).get("discarded") or {}
     numbers = themes.pet_numbers(tree["themes"], labels)
 
@@ -2839,6 +2842,8 @@ def shown_board(read: dict, board: dict, sids: dict, labels: str = themes.LETTER
 
     out = dict(tree, id=v["id"], themes=[theme(t) for t in tree["themes"]],
                unplaced=[statement(s) for s in tree["unplaced"]], discarded=[statement(s) for s in tree["discarded"]])
+    if tree.get("aside_groups"):
+        out["aside_groups"] = [theme(t) for t in tree["aside_groups"]]
     out["set_aside"] = out["discarded"]
 
     def stale_keys(items: list[dict], themes_in: list[dict]) -> list[str]:
@@ -2936,6 +2941,8 @@ def board_text(case: str, shown: dict) -> list[str]:
     lines += ["", f"{BIN} ({len(shown['discarded'])})"]
     for s in shown["discarded"]:
         lines += statement_line(s, "   ")
+    for t in shown.get("aside_groups", []):
+        lines += ["", BIN] + tree_lines(t)
     close = shown.get("close")
     if close is not None:
         marked = len(close["not_same"])
@@ -5391,6 +5398,8 @@ def gets_tree(answer: dict, board: dict, data: dict) -> dict:
     parents = themes.parents_of(answer["groups"])
     inside = {c for c, s in answer["study"].items() if s["in"]}
     kept = gets_mod.normal(board, data)
+    aside, _ = themes.aside_members(kept)
+    roots = [g["id"] for g in themes.aside_groups(kept) if g["id"] in groups and parents.get(g["id"]) not in aside]
     # the order the canvas reads, top to bottom and left to right, as `board show` gives a PETs board's
     drawn = themes.layout_boxes(kept, gets_mod.card_height)
     by_kept = {g["id"]: g for g in kept["groups"]}
@@ -5407,17 +5416,18 @@ def gets_tree(answer: dict, board: dict, data: dict) -> dict:
 
     def theme(gid: str, seen: frozenset) -> dict:
         g = groups[gid]
-        members = in_order(gid)
+        members = [m for m in in_order(gid) if gid in aside or m not in aside]
         return {"id": gid, "label": g["label"], "note": g.get("note") or "", "description": themes.description_of(g),
                 "participants": gets_mod.count(kept, gid, inside),
                 "cards": [card(m) for m in members if m in cards],
                 "themes": [theme(m, seen | {m}) for m in members if m in groups and m not in seen],
                 "order": [m for m in members if m in cards or (m in groups and m not in seen)]}
 
-    tops = [g["id"] for g in answer["groups"] if g["id"] not in parents]
+    tops = [g["id"] for g in answer["groups"] if g["id"] not in parents and g["id"] not in aside]
     tops = themes.canvas_order([t for t in tops if t in by_kept], by_kept) + [t for t in tops if t not in by_kept]
     return {"id": answer["version"]["id"], "name": answer["version"]["name"], "minimum": answer["minimum"],
             "total": answer["total"], "themes": [theme(g, frozenset({g})) for g in tops],
+            **({"aside_groups": [theme(g, frozenset({g})) for g in roots]} if roots else {}),
             "unplaced": [card(k) for k in cards if k not in parents and k not in answer["discarded"]],
             "discarded": [card(k) for k in answer["discarded"] if k in cards]}
 
@@ -5489,6 +5499,8 @@ def cmd_gets_show(p: Project, args) -> tuple:
         lines += [""] + gets_theme_lines(t, tree["total"])
     lines += ["", f"{NOT_PLACED} ({len(tree['unplaced'])})"] + [gets_card_line(c, "   ") for c in tree["unplaced"]]
     lines += ["", f"{BIN} ({len(tree['discarded'])})"] + [gets_card_line(c, "   ") for c in tree["discarded"]]
+    for t in tree.get("aside_groups", []):
+        lines += ["", BIN] + gets_theme_lines(t, tree["total"])
     # a statement's card the board shows a second time, inside its PET's card (lpetsaside, 17 November 2026), by key
     tree["shown_twice"] = gets_mod.shown_twice(board, data)
     tree["n_shown_twice"] = len(tree["shown_twice"])
@@ -6520,6 +6532,8 @@ def cmd_gets_history(p: Project, args) -> tuple:
         lines += [""] + gets_theme_lines(t, tree["total"])
     lines += ["", f"{NOT_PLACED} ({len(tree['unplaced'])})"] + [gets_card_line(c, "   ") for c in tree["unplaced"]]
     lines += ["", f"{BIN} ({len(tree['discarded'])})"] + [gets_card_line(c, "   ") for c in tree["discarded"]]
+    for t in tree.get("aside_groups", []):
+        lines += ["", BIN] + gets_theme_lines(t, tree["total"])
     return dict(tree, revision=summary), lines
 
 

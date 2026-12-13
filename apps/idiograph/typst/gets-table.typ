@@ -38,7 +38,7 @@
 // sets a quote's words in bold
 #let quote-of(r) = if r.quote != none {
   let said = if r.quote.at("words", default: none) == none { r.quote.text } else {
-    { "\u{2018}"; r.quote.words.map(((t, b)) => if b { text(weight: "bold", t) } else { t }).join(); "\u{2019}" }
+    { "\u{201C}"; r.quote.words.map(((t, b)) => if b { text(weight: "bold", t) } else { t }).join(); "\u{201D}" }
   }
   lh(1.35, { emph(said); place-of(r.quote.time, r.quote.sheet) })
 } else if r.no_quote != "" {

@@ -291,14 +291,14 @@ TH.quotes = { 'Initial:12': { time: '4:12', seconds: 252, quotes: [{ key: 'Initi
               'Initial:14': { time: '18:05', seconds: 1085, quotes: [{ key: 'Initial:14:0', text: 'I count, one, two, three … if I lose count that is when it gets me' }] } };
 TH.config = { card_quotes: true };
 const html = thKqHtml(v, 'Initial:12:0');
-out.html = { pets: html.includes('‘my legs just would not go’') && !html.includes('"my'),
+out.html = { pets: html.includes('“my legs just would not go”') && !html.includes('"my'),
              none: thKqHtml(v, 'Initial:13:0'),
              pieces: thKqHtml(v, 'Initial:14:0').includes('three … if I lose'),
              off: (() => { TH.config = { card_quotes: false }; const h = thKqHtml(v, 'Initial:12:0'); TH.config = { card_quotes: true }; return h; })() };
 TH.mode = 'gets';
 TH.gets = { cases: [{ case: 'Ivo', lines: { 'Initial:5:0': { sheet: 'Initial', row: 5, time: '7:41', quotes: ['‘it was like the air had been punched out of me’'] } } }] };
 const gv = { cards: { 'Ivo/es/Initial:5:0': { x: 0, y: 0, kind: 'es', case: 'Ivo', text: 'The first breath under water' } }, groups: [], discarded: [] };
-out.html.gets = thKqHtml(gv, 'Ivo/es/Initial:5:0').includes('‘it was like the air had been punched out of me’');
+out.html.gets = thKqHtml(gv, 'Ivo/es/Initial:5:0').includes('“it was like the air had been punched out of me”');
 
 // ── a click on the quote, then Show in passage
 TH.mode = 'pets';
@@ -308,7 +308,7 @@ TH.press = { item: { kind: 'card', id: 'Initial:12:0' }, x0: 0, y0: 0, add: fals
 thPointerUp({ pointerId: 1, clientX: 0, clientY: 0 });
 const pop = ELS['th-kqpop'];
 out.click = { open: TH.kqpop, selected: [...TH.sel.cards], whole: !pop.hidden && pop.innerHTML.includes('Show in passage')
-  && pop.innerHTML.includes('‘my legs just would not go’') };
+  && pop.innerHTML.includes('“my legs just would not go”') };
 thKqGo();
 Object.assign(out.click, { passage: passaged.slice(), after: TH.kqpop, hidden: pop.hidden });
 

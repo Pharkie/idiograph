@@ -222,19 +222,19 @@ console.log(JSON.stringify(out));
     if out.get("error"):
         check("241: the node run", False, out["error"][:600])
         return
-    quote = '"the whole hill went quiet"'
+    quote = 'the whole hill went quiet'
     check("241: the arrow by a statement takes the selected words as that statement's quote, verbatim, and the "
           "selection's pieces are let go", out["arrow"]["kqs"] == ["", quote] and out["arrow"]["n"] == 2
           and out["arrow"]["pending"] == 0, str(out["arrow"]))
     check("241: the arrow's quote is the one Q makes from the same words", out["sameAsQ"] is True, str(out))
     check("241: the arrow by a statement that has a quote never writes over it, the words going to a pair of their "
           "own under the last, as Q's do", out["over"]["n"] == 3 and out["over"]["kqs"][1] == quote
-          and out["over"]["kqs"][2] == '"The kite pulled at my wrists"', str(out["over"]))
+          and out["over"]["kqs"][2] == 'The kite pulled at my wrists', str(out["over"]))
     check("241: with nothing selected the arrow changes nothing and says to select first",
           out["none"]["same"] is True and "Select" in (out["none"]["said"] or ""), str(out["none"]))
     check("241: the save carries the arrow's quote with its statement to the workbook, as Q's save does",
           out["saved"] == [["Pulled before she was ready", ""], ["The hill goes quiet", quote],
-                           ["", '"The kite pulled at my wrists"']], str(out["saved"]))
+                           ["", 'The kite pulled at my wrists']], str(out["saved"]))
     check("241: a statement with no quote set stays at the passage's top while words are only selected",
           out["noQuote"] == [100, 308], str(out["noQuote"]))
     check("241: once its quote is set the box goes level with the quote's first line",

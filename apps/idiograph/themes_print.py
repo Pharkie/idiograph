@@ -64,7 +64,7 @@ import formats
 import i18n
 import themes as th
 # a quote without the marks the workbook keeps round it, as the PET draft and the CSV take it too
-from themes import MARKS, bare
+from themes import MARKS
 from workbook import WorkbookError
 
 # The tints the canvas draws the themes in, as paper shows them: eight for the top-level themes,
@@ -129,6 +129,11 @@ def reference(s: dict) -> str:
     "(Initial, 12:04, no longer in the workbook)" for a line gone from the workbook."""
     where = th.where_said(s)
     return f"({where})" if where else ""
+
+
+def bare(quote) -> str:
+    """Print, PDF and Word share the same presentation of reported speech."""
+    return th.speech(th.bare(quote))
 
 
 def quoted(quote) -> str:
@@ -694,7 +699,7 @@ def title_of(case: str, board_name: str, sending: bool = False) -> str:
 
 
 def walk(workbook: Path, board: str | None, labels: str = th.LETTERS, stacked: bool = False,
-         descriptions: bool = True) -> tuple[dict, dict, dict]:
+         descriptions: bool = True, binned: bool = False) -> tuple[dict, dict, dict]:
     """The one walk of a board the HTML view (`page`) and the Typst view (`typst_data`) both read, so the two
     cannot disagree about what is on it: the board as the canvas reads it, the stacks and the descriptions as
     the ticks ask, each group's tint and the labels the Word document gives, letters or numbers. A board the
@@ -708,9 +713,12 @@ def walk(workbook: Path, board: str | None, labels: str = th.LETTERS, stacked: b
             raise WorkbookError(i18n.t("page_print.pets.board_gone"))
         version = th.blank_version(read["cards"])
     version = th.normalise(version)
-    board_ = th.descriptions_shown(th.stacks_shown(th.outline(read, version), stacked), descriptions)
+    board_ = th.descriptions_shown(th.stacks_shown(th.outline(read, version, binned=binned), stacked), descriptions)
     # the labels the Word document gives, from the one place both take them
-    return board_, tints(version["groups"]), th.pet_numbers(board_["themes"], labels)
+    numbers = th.pet_numbers(board_["themes"], labels)
+    if board_.get("aside_groups"):
+        numbers.update(th.pet_numbers(board_["aside_groups"], labels))
+    return board_, tints(th.active_only(version)["groups"]), numbers
 
 
 # ------------------------------------------------------------- the Typst view
@@ -766,7 +774,7 @@ def typst_data(workbook: Path, case: str, board: str | None = None, question: st
     empty board's line, Not placed and the statements set aside with their ticks, and the foot in its three parts,
     the project the one piece that may be cut. With `sending` the board stays out of the foot and the document's
     title, as on the HTML view."""
-    board_, shades, numbers = walk(workbook, board, labels, stacked, descriptions)
+    board_, shades, numbers = walk(workbook, board, labels, stacked, descriptions, binned)
     named = "" if sending else board_["name"]
     table = i18n.t("page_print.pets.table_name")
     project = " ".join(str(project or "").split())
@@ -796,6 +804,9 @@ def typst_data(workbook: Path, case: str, board: str | None = None, question: st
         "none": "" if board_["themes"] else i18n.t("page_print.pets.none"),
         "empty": i18n.t("page_print.pets.empty"),
         "rest": rest,
+        **({"aside": {"heading": i18n.t("exports.qdpx_set_aside"),
+                      "themes": [block_data(t, shades, 0, numbers) for t in board_["aside_groups"]]}}
+           if board_.get("aside_groups") else {}),
         "foot": {"left": [p for p in pieces if p], "fit": fit, "middle": middle, "whole": foot,
                  "page_of": i18n.t("page_print.page_of", page="{page}", pages="{pages}"),
                  "room_mm": foot_room(STYLE), "gap_mm": FOOT_GAP_MM},
@@ -818,7 +829,7 @@ def page(workbook: Path, case: str, board: str | None = None, question: str = ""
     foot kept. Each label's description sits under its title only with `descriptions`, on by default.
     `who`, given with Pen portrait ticked and None without, is the participant's label and pen portrait
     (`participants.printed`), set under the head, its tick on the page ticked."""
-    board_, shades, numbers = walk(workbook, board, labels, stacked, descriptions)
+    board_, shades, numbers = walk(workbook, board, labels, stacked, descriptions, binned)
     asked = " ".join(str(question or "").split())
     said = str(board_["note"] or "").strip()
     # the participant heads the page with the table's name under it, smaller, the project and the research question
@@ -843,6 +854,9 @@ def page(workbook: Path, case: str, board: str | None = None, question: str = ""
     if binned and board_["discarded"]:
         rest += [f"<h2>{esc(th.counted(BINNED, len(board_['discarded'])))}</h2>",
                  *(statement_html(s, reasons=True) for s in board_["discarded"])]
+    if board_.get("aside_groups"):
+        rest.append(f"<h2>{esc(i18n.t('exports.qdpx_set_aside'))}</h2>")
+        rest.extend(block_html(t, shades, numbers=numbers) for t in board_["aside_groups"])
     if rest:
         rest = ['<section class="rest">', *rest, "</section>"]
     tick = ('<label class="tick"><input type="checkbox" id="board-note"' + (" checked" if note else "")

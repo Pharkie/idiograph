@@ -182,7 +182,7 @@ def _in_place(js: str):
              "const thExists = ", "const thStickies = ", "const thSticky = ", "const thIsSticky = ", "const thUnitHead = ",
              "const thDescOf = ", "const thDescStep = ", "const TH_STICKY = ", "const TH_CARD = ", "const TH_LABEL = ",
              "const TH_LABEL_W = ", "const TH_TITLE_INSET = ", "const TH_TITLE_RIGHT = ", "const thPad = ", "function thGroup("]
-    fns = ["function thSetDesc(", "function thSize(", "function thUnion(", "function thLayout(",
+    fns = ["function thAsidePlace(", "function thInAside(", "function thSetDesc(", "function thSize(", "function thUnion(", "function thLayout(",
            "function thLabelsWiden(", "function thMeasure(", "function thPlace(", "function thTitleOpen(", "function thTitleDone("]
     try:
         pieces = "".join(_line(js, n) for n in names) + "\n".join(_cut(js, f) for f in fns)

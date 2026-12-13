@@ -130,7 +130,7 @@ def board_blocks(parts: dict, notes: bool = False, selected: bool = False, descr
     if gt.in_lpets():
         return lpet_blocks(parts, descriptions)
     data, board = parts["data"], parts["board"]
-    kept = gt.normal(board, data)
+    kept = gt.normal(th.active_only(board), data)
     shown = gt.named(kept, data)
     drawn = th.layout_boxes(shown, gt.card_height)
     by_id = {g["id"]: g for g in kept["groups"]}
@@ -216,19 +216,28 @@ def table_name() -> str:
 
 
 def blocks(project: dict, parts: dict, notes: bool = False, selected: bool = False,
-           descriptions: bool = True, people: dict | None = None, heading: str = "") -> list[dict]:
+           descriptions: bool = True, people: dict | None = None, heading: str = "",
+           binned: bool = False) -> list[dict]:
     """The document as paragraphs: the project, or `heading`, a participant's LPETs' participant, and the table's
     name, with `people` (Participants table ticked) the participants table on the first page, then the themes."""
     name = heading or " ".join(str(project.get("name") or "").split()) or i18n.t("page_print.gets.project")
     first = people_blocks(people_mod.table_of(people, parts["inside"], gt.who)) if people is not None else []
-    return ([{"style": 1, "runs": [run(name)]}, {"style": tw.SUBTITLE, "runs": [run(table_name())]}]
-            + first + board_blocks(parts, notes, selected, descriptions))
+    out = [{"style": 1, "runs": [run(name)]}, {"style": tw.SUBTITLE, "runs": [run(table_name())]}]
+    out.extend(first)
+    out.extend(board_blocks(parts, notes, selected, descriptions))
+    aside = gets_print.aside_appendix(parts, notes, descriptions) if binned else None
+    if aside:
+        out.append({"style": 2, "runs": [run(aside["heading"])]})
+        for row in aside["rows"]:
+            out.append({"style": min(tw.DEEPEST, 3 + row["depth"]) if row["group"] else 0,
+                        "runs": [run("  " * row["depth"] + row["text"], bold=row["group"])]})
+    return out
 
 
 def write(root: Path, books: list[dict], project: dict, board: dict, detail: str = "full", notes: bool = False,
           sending: bool = False, descriptions: bool = True, author: str = "", dry_run: bool = False,
           now: datetime | None = None, people: dict | None = None, heading: str = "",
-          folder: Path | None = None) -> dict:
+          folder: Path | None = None, binned: bool = False) -> dict:
     """Write a board of themes as a Word document at the project's root, never over a file there, named as its PDF
     is with .docx, every code and extract or with `detail` "selected" each participant's key extract alone,
     participant notes only with `notes`, the board's name left out with `sending`, each theme's description under
@@ -249,7 +258,7 @@ def write(root: Path, books: list[dict], project: dict, board: dict, detail: str
     named = "" if sending else f"{shown.get('name') or th.FIRST_NAME} - "
     stem = print_pdf.safe_stem(f"{name} - {named}{gets_print.gword('page_print.gets.table')}")
     path, dated = tw.free_name(where, stem, now)
-    kept = gt.normal(shown, parts["data"])
+    kept = gt.normal(th.active_only(shown), parts["data"])
     tops = [g for g in kept["groups"] if g["id"] not in th.parents_of(kept["groups"])]
     codes = sum(1 for k in kept["cards"] if gt.split_key(k)["kind"] == "es" and any(
         k in (g.get("members") or []) for g in kept["groups"]))
@@ -260,7 +269,7 @@ def write(root: Path, books: list[dict], project: dict, board: dict, detail: str
     if dry_run:
         return dict(out, dry_run=True)
     gets_print.TP_HEADS.set(gets_print.tp_heads(project))
-    paras = blocks(project, parts, notes, detail == "selected", descriptions, people, heading)
+    paras = blocks(project, parts, notes, detail == "selected", descriptions, people, heading, binned)
     title = f"{' '.join(str(name).split())}, {table_name()}"
     data = tw.package(paras, title, now, author)
     while True:

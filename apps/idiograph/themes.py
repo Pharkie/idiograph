@@ -1671,6 +1671,101 @@ def put_back(version: dict, keys: list[str]) -> tuple[dict, list[str]]:
     return normalise(v), done
 
 
+def aside_members(version: dict) -> tuple[set[str], set[str]]:
+    """Group ids and card keys hidden by a set-aside root on a normalised board, including stacks."""
+    groups = {g["id"]: g for g in version.get("groups") or []}
+    pending = [gid for gid, g in groups.items() if g.get("aside") is True]
+    hidden, cards = set(), set()
+    while pending:
+        gid = pending.pop()
+        if gid in hidden:
+            continue
+        hidden.add(gid)
+        for key in groups[gid]["members"]:
+            if key in groups:
+                pending.append(key)
+            else:
+                cards.add(key)
+    return hidden, set(with_stacked(cards, version.get("stacks") or {}))
+
+
+def aside_fields(board: dict) -> dict:
+    """Derived ids and keys for readers. Keep the original memberships and individual discards on save."""
+    groups, cards = aside_members(board)
+    return {"aside_ids": sorted(groups), "aside_cards": sorted(cards)} if groups else {}
+
+
+def set_groups_aside(version: dict, ids: list[str], *, aside: bool = True) -> tuple[dict, list[str]]:
+    """Mark selected roots, or restore them in place with aside=False. Return the board and ids changed.
+
+    Keep the original parent link and member order in storage so even a parent pick on a nested
+    statement survives the round trip. Only the active view cuts that link. An independently
+    set-aside child stays aside when its parent returns. As with set_aside, skip ineligible ids.
+    """
+    v = normalise(version)
+    groups = v["groups"]
+    hidden, _ = aside_members(v)
+    wanted = set(ids)
+    chosen = {g["id"] for g in groups if g["id"] in wanted and
+              (g["id"] not in hidden if aside else g.get("aside"))}
+    parents = parents_of(groups)
+    blocked = chosen | hidden
+    done = []
+    for g in groups:
+        gid = g["id"]
+        if gid not in chosen:
+            continue
+        parent = parents.get(gid)
+        while parent is not None and parent not in blocked:
+            parent = parents.get(parent)
+        if parent is not None:
+            continue
+        done.append(gid)
+    # Apply only the marker to the original records, preserving fields this version does not edit.
+    changed = set(done)
+    out = []
+    for group in version.get("groups") or []:
+        if isinstance(group, dict) and str(group.get("id") or "").strip() in changed:
+            group = dict(group)
+            if aside:
+                group["aside"] = True
+            else:
+                group.pop("aside")
+        out.append(group)
+    return dict(version, groups=out), done
+
+
+def active_board(version: dict) -> dict:
+    """A derived board for reads only. Never save this view or use it as the source of a restore.
+
+    Revalidate picks, stacks and card references after removing the hidden subtrees. Grouped
+    sticky notes and GET table rows stay with their groups. Legacy discards stay separate.
+    """
+    v = normalise(version)
+    hidden, keys = aside_members(v)
+    if hidden:
+        v["groups"] = [g for g in v["groups"] if g["id"] not in hidden]
+        v["cards"] = {k: c for k, c in v["cards"].items() if k not in keys}
+        v["notes"] = [n for n in v.get("notes", []) if n.get("in") not in hidden]
+        v = normalise(v)
+    if isinstance(version.get(TABLE_ROWS), dict):
+        v[TABLE_ROWS] = {gid: row for gid, row in version[TABLE_ROWS].items() if gid not in hidden}
+    return v
+
+
+def active_only(board: dict) -> dict:
+    """For report readers. Leave unmarked boards alone, including any reader-specific fields."""
+    if any(isinstance(g, dict) and g.get("aside") is True for g in board.get("groups") or []):
+        return active_board(board)
+    return board
+
+
+def aside_groups(board: dict) -> list[dict]:
+    """A detached forest for the optional appendix. Keep each subtree intact, without its marker."""
+    hidden, _ = aside_members(board)
+    return [{k: v for k, v in g.items() if k != "aside"} for g in board["groups"] if g["id"] in hidden]
+
+
 def _number(value, fallback: float = 0) -> int:
     try:
         number = float(value)
@@ -1685,6 +1780,8 @@ def label_kept(group: dict, gid: str) -> dict:
     LPET's domain, its members and its place. A field with nothing in it is left out, so a file from before it
     reads and writes as it did. Its members are read as they come, `normalise` checking them."""
     kept = {"id": gid, "label": str(group.get("label") or "").strip() or UNTITLED}
+    if group.get("aside") is True:
+        kept["aside"] = True
     note = str(group.get("note") or "").strip()
     if note:
         kept["note"] = note
@@ -2376,7 +2473,7 @@ def close_pairs(version: dict, cards, gap: int = CLOSE_GAP) -> list[dict]:
     sheet, row and time. A statement stacked under another, in the bin or in no group is in no pair,
     so a pair already stacked is none. A statement close to two others is in a pair with each. The
     pairs run in the board's group order, then in transcript order. Nothing is written."""
-    v = normalise(version)
+    v = active_board(version)
     info = cards if isinstance(cards, dict) else {c["key"]: c for c in cards}
     apart = {tuple(p) for p in v.get("not_same") or []}
     groups = {g["id"] for g in v["groups"]}
@@ -2796,7 +2893,7 @@ def merge(cards: list[dict], version: dict, quotes=None) -> dict:
     # from before the sticky notes sends none. `stacks` is each top's stacked statements, and a server
     # from before them sends none. `not_same` is the close pairs marked Not the same, and a server from
     # before them sends none
-    return {"cards": out, "groups": version["groups"], "discarded": version["discarded"],
+    return {**aside_fields(version), "cards": out, "groups": version["groups"], "discarded": version["discarded"],
             "picks": version["picks"], "discard_reasons": (version.get("ai") or {}).get("discarded") or {},
             "stickies": version.get("notes") or [],
             "stacks": version.get("stacks") or {}, "not_same": version.get("not_same") or []}
@@ -2828,7 +2925,7 @@ def tops_of(version: dict | None) -> int:
     that no group holds, and those held by one of them, a group deeper riding inside its sub-theme's card."""
     if not isinstance(version, dict):
         return 0
-    groups = normalise(version)["groups"]
+    groups = active_board(version)["groups"]
     owners = parents_of(groups)
     return sum(1 for g in groups if owners.get(g["id"]) is None or owners.get(owners[g["id"]]) is None)
 
@@ -3185,6 +3282,9 @@ def places_print(board: dict) -> str:
     held = {"cards": sorted(v["cards"]), "loose": sorted(k for k, c in v["cards"].items() if c.get(LOOSE)),
             "groups": [[g["id"], g["label"], list(g["members"])] for g in v["groups"]],
             "discarded": sorted(v["discarded"]), "stacks": {k: list(x) for k, x in (v.get("stacks") or {}).items()}}
+    roots = sorted(g["id"] for g in v["groups"] if g.get("aside"))
+    if roots:
+        held["aside"] = roots
     text = json.dumps(held, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
@@ -6129,6 +6229,8 @@ def label_paths(version: dict) -> dict[str, str]:
     joined with ` / `, `Binned` for a binned card, "Stacked under: <its top's words>" for a
     stacked one, and nothing for a card in no group."""
     version = normalise(version)
+    _, aside = aside_members(version)
+    version = active_only(version)
     by_id = {g["id"]: g for g in version["groups"]}
     parents = parents_of(version["groups"])
     out = {}
@@ -6145,6 +6247,7 @@ def label_paths(version: dict) -> dict[str, str]:
     for top, keys in (version.get("stacks") or {}).items():
         for key in keys:
             out[key] = i18n.t("exports.stacked_under_words", words=(version["cards"].get(top) or {}).get("text") or top)
+    out.update(dict.fromkeys(aside, DISCARDED))
     return out
 
 
@@ -6219,7 +6322,7 @@ def placed_order(version: dict) -> list[str]:
     """Every statement placed in a theme, theme by theme in canvas order, and inside each theme as
     the canvas reads it, a sub-theme's statements at the place its frame's top sits, and the
     statements stacked under a top straight after it."""
-    version = normalise(version)
+    version = active_board(version)
     drawn = layout_boxes(version)
     by_id = {g["id"]: g for g in version["groups"]}
     parents = parents_of(version["groups"])
@@ -6274,6 +6377,14 @@ def quote_mark_trouble(text) -> str:
 
 # the marks a workbook may keep round a quote, double or single, taken off before a page's own
 MARKS = ("\"\u201c\u201d", "'\u2018\u2019")
+
+
+def speech(text: str) -> str:
+    """Single marks inside a printed quotation. Keep offsets, apostrophes and inch marks."""
+    # Cuts can keep only the opening or closing mark. Read its neighbouring
+    # character rather than alternating pairs across unrelated fragments.
+    text = re.sub(r'(^|[\s(\[—:])["“”](?=\S)', r'\1‘', text)
+    return re.sub(r'(?<=[^\s\d])["“”](?=$|[\s.,;:!?…)\]—])', '’', text)
 
 
 def bare(quote: str) -> str:
@@ -6380,7 +6491,7 @@ def said_line(s: dict) -> list[str]:
     double curly quotation marks, set in under the item and joined to it by a line break, never
     doubled when the workbook keeps marks round it, as the print view and the Word document set it."""
     out = [f"- {s['text']} ({where_said(s)})"]
-    said = bare(s.get("quote"))
+    said = speech(bare(s.get("quote")))
     if said:
         out = [out[0] + "\\", f"  \u201c{said}\u201d"]
     # the statements stacked under it, when the export asks for them, a list a step in under a line
@@ -6392,7 +6503,7 @@ def said_line(s: dict) -> list[str]:
 
 
 def draft_markdown(workbook: Path, case: str, vid=None, labels: str = LETTERS,
-                   stacked: bool = False) -> tuple[str, dict]:
+                   stacked: bool = False, binned: bool | None = None) -> tuple[str, dict]:
     """A board as a PET grouping draft in markdown, and the board it was made from.
 
     Its labels are the ones the print view and the Word document give, from `pet_numbers` with the
@@ -6428,7 +6539,7 @@ def draft_markdown(workbook: Path, case: str, vid=None, labels: str = LETTERS,
         version = blank_version(read["cards"])
     # the keys follow their words first, so the order the canvas reads names the keys the cards have
     version = follow(version, read["cards"], read["quotes"])
-    board = stacks_shown(outline(read, version), stacked)
+    board = stacks_shown(outline(read, version, binned=bool(binned)), stacked)
     numbers = pet_numbers(board["themes"], labels)
     # each label under its letter or number, as the print view and the Word document have them
     titled = lambda t: numbered(numbers[t["id"]], t["label"])
@@ -6464,13 +6575,22 @@ def draft_markdown(workbook: Path, case: str, vid=None, labels: str = LETTERS,
 
     for t in board["themes"]:
         theme(t, 1)
-    for title, items in ((i18n.t("exports.not_placed"), board["unplaced"]), (i18n.t("exports.set_aside_heading"), board["discarded"])):
+    # Older direct callers always included individual discards. The page passes its tick.
+    sections = [(i18n.t("exports.not_placed"), board["unplaced"])]
+    if binned is not False:
+        sections.append((i18n.t("exports.set_aside_heading"), board["discarded"]))
+    for title, items in sections:
         if items:
             out.extend([f"## {counted(title, len(items))}", ""] + [x for s in items for x in said_line(s)] + [""])
+    if board.get("aside_groups"):
+        out.extend([f"## {i18n.t('exports.qdpx_set_aside')}", ""])
+        numbers = pet_numbers(board["aside_groups"], labels)
+        for group in board["aside_groups"]:
+            theme(group, 2)
     return "\n".join(out).rstrip("\n") + "\n", version
 
 
-def outline(read: dict, version: dict) -> dict:
+def outline(read: dict, version: dict, *, binned: bool = False) -> dict:
     """A board as a document sets it out, for the titles' prompt and the print view.
 
     Its themes in canvas order, each with its own statements in the order the canvas reads them,
@@ -6487,6 +6607,19 @@ def outline(read: dict, version: dict) -> dict:
     """
     # the keys follow their words first, so the order the canvas reads names the keys the cards have
     version = follow(version, read["cards"], read["quotes"])
+    hidden, keys = aside_members(version)
+    if not hidden:
+        return _outline(read, version)
+    # Merge adds every new workbook line to Unplaced. Restrict the workbook view as well as
+    # the board so hidden cards never reappear as unplaced, including after a row was moved.
+    active = _outline(dict(read, cards=[c for c in read["cards"] if c["key"] not in keys]), active_board(version))
+    if binned:
+        appendix = dict(version, groups=aside_groups(version))
+        active["aside_groups"] = _outline(read, appendix)["themes"]
+    return active
+
+
+def _outline(read: dict, version: dict) -> dict:
     drawn = layout_boxes(version)
     merged = merge(read["cards"], version, read["quotes"])
     cards = {c["key"]: c for c in merged["cards"]}
@@ -6562,6 +6695,8 @@ def stacks_shown(board: dict, stacked: bool) -> dict:
         return dict(t, statements=[plain(s) for s in t.get("statements") or []],
                     themes=[theme(x) for x in t.get("themes") or []])
 
+    if board.get("aside_groups"):
+        board = dict(board, aside_groups=[theme(t) for t in board["aside_groups"]])
     return dict(board, themes=[theme(t) for t in board.get("themes") or []],
                 unplaced=[plain(s) for s in board.get("unplaced") or []],
                 discarded=[plain(s) for s in board.get("discarded") or []])
@@ -6577,14 +6712,17 @@ def descriptions_shown(board: dict, shown: bool) -> dict:
     def theme(t: dict) -> dict:
         return dict({k: v for k, v in t.items() if k != DESCRIPTION}, themes=[theme(x) for x in t.get("themes") or []])
 
+    if board.get("aside_groups"):
+        board = dict(board, aside_groups=[theme(t) for t in board["aside_groups"]])
     return dict(board, themes=[theme(t) for t in board.get("themes") or []])
 
 
-def write_draft(workbook: Path, case: str, vid=None, labels: str = LETTERS, stacked: bool = False) -> dict:
+def write_draft(workbook: Path, case: str, vid=None, labels: str = LETTERS, stacked: bool = False,
+                binned: bool | None = None) -> dict:
     """Write the PET draft of a board into the case's `Working/` folder, its PETs labelled the
     project's way, `labels`, the statements stacked under a top beneath it only with `stacked`. The
     workbook is only read."""
-    text, version = draft_markdown(workbook, case, vid, labels, stacked)
+    text, version = draft_markdown(workbook, case, vid, labels, stacked, binned)
     path = draft_path(workbook, version["name"])
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")

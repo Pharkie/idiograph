@@ -3,7 +3,7 @@
 // (Adam, 1 November 2026), the parts the views in gets-table.typ and gets-trail.typ, which a full set imports.
 // With Participants table ticked (pbioexport, 11 November 2026) the participants table comes first under its
 // heading, and the part after it from a new page under its own, as the HTML's `.part > h2`.
-#import "gets-parts.typ": gets-page, head, part-head, people-table
+#import "gets-parts.typ": gets-page, head, part-head, aside-appendix, people-table
 #import "gets-table.typ": gets-table
 #import "gets-trail.typ": gets-trail
 
@@ -20,3 +20,4 @@
 #if "table" in d { gets-table(d) }
 #if "table" in d and "trail" in d { pagebreak(weak: true) }
 #if "trail" in d { gets-trail(d) }
+#aside-appendix(d)

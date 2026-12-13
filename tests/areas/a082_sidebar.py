@@ -136,7 +136,7 @@ console.log(JSON.stringify(out));
     check("183, 156, 208: in node, Inspect comes first in a card's and a label's menu, Go to the passage after it on a card, "
           "New group inside after it on a label, and on a revision on view the card keeps the two and the label Inspect and the copy",
           out["menuCard"] == ["inspect", "passage", "groupsel", "discard"]
-          and out["menuLabel"] == ["inspect", "inside", "arrange", "rename", "desc", "note", "copyto", "delete"]
+          and out["menuLabel"] == ["inspect", "inside", "arrange", "rename", "desc", "note", "copyto", "discard", "delete"]
           and out["menuLocked"] == [["inspect", "passage"], ["inspect", "copyto"]], str(out["menuCard"]) + str(out["menuLabel"]))
     check("183: in node, with the screen gone nothing opens it",
           out["dead"]["open"] is False, str(out["dead"]))

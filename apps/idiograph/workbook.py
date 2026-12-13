@@ -363,12 +363,22 @@ def quote_reach(quote, texts, home: int = 0) -> list[tuple[int, int, int]]:
             if (turn != t and i == 0) or turn >= len(texts):
                 continue
             words, at = flat(turn)
-            k = words.find(wants[i], frm)
+            # A speech mark moved across a cut belongs to the omission, never the highlight.
+            want = wants[i]
+            k = words.find(want, frm)
+            if k < 0 and i and want.startswith('"'):
+                mark = words.find('"', frm)
+                if mark < 0:
+                    continue
+                want = want[1:].lstrip()
+                k = words.find(want, mark + 1)
+                if k > 0 and words[k - 1].isalnum():
+                    continue
             if k < 0:
                 continue
-            rest = find(i + 1, turn, k + len(wants[i]))
+            rest = find(i + 1, turn, k + len(want))
             if rest is not None:
-                return [(turn, at[k], at[k + len(wants[i]) - 1] + 1)] + rest
+                return [(turn, at[k], at[k + len(want) - 1] + 1)] + rest
         failed.add((i, t, start))
         return None
 
@@ -1140,6 +1150,100 @@ def rewrite_transcript(cell, new: str) -> list[str]:
     return dropped
 
 
+def _correct_excerpt(old, new, start, end, edits):
+    """Map an unambiguous excerpt through edits inside it. Insertions at its edges belong outside."""
+    phrase = old[start:end]
+    flat = _flat(old)[0]
+    key = _flat(phrase)[0]
+    if not key or flat.find(key) != flat.rfind(key):
+        return phrase
+    # Require at least half the excerpt to survive. A replacement passage needs human review.
+    kept = sum(max(0, min(b, end) - max(a, start)) for op, a, b, _, _ in edits if op == "equal")
+    if kept * 2 < len(phrase):
+        return phrase
+    left, right = start, end
+    for op, a, b, c, d in edits:
+        if op == "equal":
+            continue
+        delta = d - c - (b - a)
+        if b <= start:
+            left += delta
+            right += delta
+        elif a >= end:
+            break
+        elif a < start or b > end or (a == start and b == end):
+            return phrase
+        else:
+            right += delta
+    changed = new[left:right]
+    if kept * 2 < len(changed) or not changed.strip() or changed != changed.strip() or ENTRY_SPLIT.search(changed):
+        return phrase
+    # Do not move a highlight to another occurrence, or silently turn a deletion into a new quote.
+    target = _flat(changed)[0]
+    now = _flat(new)[0]
+    if now.find(target) != now.rfind(target) or not any(ch.isalnum() for ch in changed):
+        return phrase
+    return changed
+
+
+def _correct_quotes(ws, cols, row, old, new, path):
+    """Update only quotes that the reader could place before the edit and can still place afterwards."""
+    if not old or "kq" not in cols:
+        return {}
+    from difflib import SequenceMatcher
+
+    def value(r, role):
+        return ws.cell(r, cols[role]).value if role in cols else None
+
+    turns = [{"name": str(value(r, "name") or ""), "text": plain_text(value(r, "transcript")),
+              "context": bool(str(value(r, "ctx") or "").strip())} for r in range(2, ws.max_row + 1)]
+    target = row - 2
+    after = list(turns)
+    after[target] = dict(turns[target], text=new)
+    who = interviewer_name(path)
+    changes = {}
+    edits = None
+    for i, turn in enumerate(turns):
+        if i != target and _norm(turn["name"]) != _norm(turns[target]["name"]):
+            continue
+        r = i + 2
+        raw = value(r, "kq")
+        if not raw or ws.cell(r, cols["kq"]).data_type == "f":
+            continue
+        before = quote_entries(raw)
+        corrected = list(before)
+        for n, quote in enumerate(before):
+            if not quote or (i != target and not QUOTE_CUT.search(quote)):
+                continue
+            spans = quote_turns(turns, i, quote, who)
+            if not any(k == target for k, _, _ in spans):
+                continue
+            if edits is None:
+                edits = SequenceMatcher(None, old, new, autojunk=max(len(old), len(new)) > 4096).get_opcodes()
+            # Keep the researcher's quotation marks, omissions and bracketed clarifications verbatim.
+            updated = quote
+            # A bracketed clarification may repeat the preceding words. Never edit inside it.
+            searchable = QUOTE_CUT.sub(lambda m: " " * len(m.group()), quote)
+            cursor = len(quote)
+            for piece, (k, start, end) in reversed(list(zip(quote_pieces(quote), spans))):
+                pos = searchable.rfind(piece, 0, cursor)
+                cursor = pos
+                if k != target or pos < 0:
+                    continue
+                replacement = _correct_excerpt(old, new, start, end, edits)
+                if replacement != old[start:end]:
+                    # Keep an editorial opening mark outside the corrected source words.
+                    if piece[0] in DOUBLE_MARKS and old[start] not in DOUBLE_MARKS:
+                        replacement = piece[:len(piece) - len(piece[1:].lstrip())] + replacement
+                    updated = updated[:pos] + replacement + updated[pos + len(piece):]
+            if updated != quote and [k for k, _, _ in quote_turns(after, i, updated, who)] == [k for k, _, _ in spans]:
+                corrected[n] = updated
+        if corrected != before:
+            ws.cell(r, cols["kq"]).value = join_entries(q or NO_QUOTE for q in corrected)
+            changes[r] = (before, corrected)
+    return changes
+
+
 def edit_turn(path: Path, sheet: str, row: int, text: str, typed: str | None = None, dry: bool = False,
               form: str | None = None, follow=None, saved=None) -> dict:
     """Rewrite one row's transcript text, keeping the cell and re-keying its highlights.
@@ -1151,8 +1255,8 @@ def edit_turn(path: Path, sheet: str, row: int, text: str, typed: str | None = N
 
     `typed` is a timecode, optional, `MM:SS` or `H:MM:SS`, and one that differs from the cell's is
     written into the timestamp cell in the representation that cell already holds. One that cannot
-    be read is refused before anything is written. Nothing else is touched: the statements, the
-    notes, the key quotes and the speaker are left exactly as they were, and a text and a timecode
+    be read is refused before anything is written. Linked quotes follow corrections inside their excerpts. Statements,
+    notes and speaker stay as they were. A text and a timecode
     that have not changed write nothing. With `dry` everything is read and checked as for a write, and
     nothing is saved, so an agent's dry run answers what the write would (26 October). The answer's
     times are written as `form` says, by default as the project's timecodes say.
@@ -1191,7 +1295,13 @@ def edit_turn(path: Path, sheet: str, row: int, text: str, typed: str | None = N
         old = plain_text(cell.value)
         dropped: list[str] = []
         text_changed = new != old
+        corrections = {}
+        annotations = {}
         if text_changed:
+            corrections = _correct_quotes(ws, cols, row, old, new, path)
+            for r in corrections:
+                annotations[r] = turn_now(*(ws.cell(r, cols[k]).value if k in cols else None
+                                            for k in ("es", "en", "kq")))
             dropped = rewrite_transcript(cell, new)
         old_seconds = ts_seconds(ws.cell(row, cols["ts"]).value) if "ts" in cols else None
         time_changed = wanted is not None and "ts" in cols and wanted != old_seconds
@@ -1218,7 +1328,7 @@ def edit_turn(path: Path, sheet: str, row: int, text: str, typed: str | None = N
                 "text": plain_text(cell.value), "runs": cell_runs(cell.value), "dropped": dropped,
                 "text_changed": text_changed, "time_changed": time_changed,
                 "old_time": timecode(old_seconds, form), "seconds": seconds, "time": timecode(seconds, form),
-                "followed": followed}
+                "followed": followed, "corrections": corrections, "annotations": annotations}
     finally:
         wb.close()
 

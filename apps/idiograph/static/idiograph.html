@@ -881,7 +881,7 @@
     <!-- Set aside, what the bin held until 20 October (Adam, way A of the drawings), pinned to the panel's
          foot on both boards, folded until he opens it, its count at the right. On PETs the list above is
          Not placed, the statements waiting off the canvas in interview order -->
-    <div class="th-aside" id="th-aside" role="region" aria-label="{{page_idiograph.screens.set_aside}}"></div>
+    <div class="th-aside" id="th-aside" hidden role="region" aria-label="{{page_idiograph.screens.set_aside}}"></div>
   </div>
   <!-- the sidebars' doors as slim tabs on the canvas's left and right edges (toolbar10, 16 November 2026, Adam's
        go on drawing 10, the way of JetBrains' tool windows and Visual Studio's auto-hide panels), out of the
@@ -2442,6 +2442,7 @@
     </div>
     <div class="gt-print-ticks">
       <label class="gt-print-notes" title="{{page_idiograph.cards_last.each_gets_pets_description}}"><input type="checkbox" id="gt-print-descriptions" data-include="export_descriptions"> {{page_idiograph.cards_last.descriptions}}</label>
+      <label class="gt-print-notes" id="gt-print-aside"><input type="checkbox" data-include="export_binned"> {{themes.export.set_aside}}</label>
       <label class="gt-print-notes"><input type="checkbox" id="gt-print-notes"> {{page_idiograph.cards_last.include_participant_notes}}</label>
       <!-- Participants table: a first page listing each participant, their number, pseudonym, label and pen portrait,
            never their picture, for the GET table, the audit trail and all of it, off on a new install and kept as he

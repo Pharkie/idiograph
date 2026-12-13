@@ -730,7 +730,7 @@
       y += m.from
     }
     if m.q > 0 {
-      let quoted = "\u{2018}" + k.quote + "\u{2019}"
+      let quoted = "\u{201C}" + k.quote + "\u{201D}"
       let said = if d.quotes == "short" {
         clamp(px, inner - 10, quoted, 3, 12.5 * 1.38, s => run(px, s, size: 12.5, style: "italic"))
       } else { quoted }

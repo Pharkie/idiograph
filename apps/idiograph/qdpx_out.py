@@ -271,6 +271,8 @@ def pets_tree(plan: dict, book: Path, statements: dict[str, dict], timepoint: in
             statements[k]["used"] = True
         return ([loose] if loose["children"] else []), [], {}
     version = themes_mod.follow(board, read["cards"], read["quotes"])
+    _, hidden = themes_mod.aside_members(version)
+    version = themes_mod.active_only(version)
     by_id = {g["id"]: g for g in version["groups"]}
     parents = themes_mod.parents_of(version["groups"])
     drawn = themes_mod.layout_boxes(version)
@@ -306,7 +308,8 @@ def pets_tree(plan: dict, book: Path, statements: dict[str, dict], timepoint: in
         sets.append({"guid": guid(), "name": by_id[gid]["label"], "description": themes_mod.description_of(by_id[gid]),
                      "codes": members})
     aside = node(i18n.t("exports.qdpx_set_aside"), False)
-    for key in version.get("discarded") or []:
+    # Preserve the full workbook in the exchange package, with no active title for an aside card.
+    for key in list(version.get("discarded") or []) + sorted(hidden):
         take(key, aside, [])
     loose = node(i18n.t("exports.not_placed"), False)
     for key in live:
@@ -326,7 +329,7 @@ def gets_sets(plan: dict, root: Path, pets: dict, statements: dict, chosen: set)
     if not boards:
         return []
     board = next((b for b in boards if b.get("id") == data.get("current")), boards[0])
-    kept = gets_mod.normal(board, data)
+    kept = gets_mod.normal(themes_mod.active_only(board), data)
     by_id = {g["id"]: g for g in kept["groups"]}
     parents = themes_mod.parents_of(kept["groups"])
     out = []
@@ -396,7 +399,7 @@ def lpets_tree(plan: dict, book: Path, statements: dict[str, dict], names: dict)
     board = gets_mod.source_board(data)[0] if data else None
     if board is None:
         return None, [], {}
-    kept = gets_mod.normal(board, data)
+    kept = gets_mod.normal(themes_mod.active_only(board), data)
     by_id = {g["id"]: g for g in kept["groups"]}
     parents = themes_mod.parents_of(kept["groups"])
     thrown = set(kept.get("discarded") or [])
@@ -469,7 +472,7 @@ def lgets_sets(plan: dict, root: Path, lpets: dict, statements: dict, chosen: se
     if not boards:
         return []
     board = next((b for b in boards if b.get("id") == data.get("current")), boards[0])
-    kept = gets_mod.normal(board, data)
+    kept = gets_mod.normal(themes_mod.active_only(board), data)
     by_id = {g["id"]: g for g in kept["groups"]}
     parents = themes_mod.parents_of(kept["groups"])
     out = []
@@ -516,7 +519,7 @@ def themes_tree(plan: dict, root: Path, codes: dict[str, dict], row_code: dict) 
     nodes: list[dict] = []
     if boards:
         board = next((b for b in boards if b.get("id") == data.get("current")), boards[0])
-        kept = gets_mod.normal(board, data)
+        kept = gets_mod.normal(themes_mod.active_only(board), data)
         by_id = {g["id"]: g for g in kept["groups"]}
         parents = themes_mod.parents_of(kept["groups"])
 

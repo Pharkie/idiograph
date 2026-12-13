@@ -171,10 +171,12 @@ def lpets_snapshot(workbook: Path) -> dict:
                                   discarded=False)
     pets = []
     if board is not None:
+        hidden = themes.aside_members(themes.normalise(board))[1]
+        board = themes.active_only(board)
         groups = [g for g in board.get("groups") or [] if isinstance(g, dict) and g.get("id")]
         by_id = {g["id"]: g for g in groups}
         owners = themes.parents_of(groups)
-        thrown = set(board.get("discarded") or [])
+        thrown = set(board.get("discarded") or []) | hidden
 
         def under_card(member: str) -> list[str]:
             k = split_key(member)
@@ -744,10 +746,13 @@ def snapshot_read(workbook: Path) -> dict:
     board, complete = source_board(data)
     read = themes.read_cards(workbook, explore=True)
     shown = themes.follow(board, read["cards"], read["quotes"]) if board is not None else None
+    hidden = themes.aside_members(shown)[1] if shown else set()
+    tops = {k: t for t, keys in ((shown or {}).get("stacks") or {}).items() for k in keys}
+    if shown:
+        shown = themes.active_only(shown)
     owners = themes.parents_of(shown["groups"]) if shown else {}
     thrown = set(shown["discarded"]) if shown else set()
     # a statement stacked under another goes where its top goes, its PET or the bin, and names its top
-    tops = {k: t for t, keys in ((shown or {}).get("stacks") or {}).items() for k in keys}
     lines = {}
     for c in read["cards"]:
         row = themes.row_key(c["sheet"], c["row"])
@@ -756,7 +761,7 @@ def snapshot_read(workbook: Path) -> dict:
                            **({"span": c["span"]} if c.get("span") else {}), "text": c["text"],
                            "quotes": row_places((read["quotes"].get(row) or {}).get("quotes") or []),
                            "notes": list(read["explored"].get(row) or []),
-                           "pet": owners.get(at), "discarded": at in thrown}
+                           "pet": owners.get(at), "discarded": at in thrown or at in hidden}
         if c["key"] in tops:
             lines[c["key"]]["stacked"] = tops[c["key"]]
     pets = []
@@ -970,6 +975,7 @@ def minimum_of(settings: dict, n: int) -> tuple[int, bool]:
 def count(board: dict, gid: str, inside: set[str]) -> int:
     """The cases with a PET, a sub-theme or a statement of theirs anywhere under a group, of the
     cases in the study. A participant note never counts."""
+    board = themes.active_only(board)
     by_id = {g["id"]: g for g in board.get("groups") or []}
     thrown = set(board.get("discarded") or [])
     found = set()
@@ -1565,7 +1571,7 @@ def answer(data: dict, cases: list[dict], disk: dict | None, board: str | None =
     settings = settings_of(data)
     minimum, is_band = minimum_of(settings, len(inside))
     look = looks([e["case"] for e in cases], data)
-    return {"gets": True, "schema": SCHEMA, "current": kept["id"], "chosen": themes.chosen_of(data),
+    return {**themes.aside_fields(kept), "gets": True, "schema": SCHEMA, "current": kept["id"], "chosen": themes.chosen_of(data),
             "complete": themes.complete_of(data), "versions": [themes.summary(b, on_disk(disk, b)) for b in boards],
             "version": themes.summary(kept, on_disk(disk, shown)), "saved": disk is not None,
             "cards": cards_shown(kept, data), "groups": kept["groups"], "discarded": kept["discarded"],
@@ -2026,7 +2032,7 @@ def quote_by_words(rec: dict, was: str, mark: str) -> str | None:
 
 def view_state(board: dict, data: dict) -> dict:
     kept = normal(board, data)
-    return {"cards": cards_shown(kept, data), "groups": kept["groups"], "discarded": kept["discarded"],
+    return {**themes.aside_fields(kept), "cards": cards_shown(kept, data), "groups": kept["groups"], "discarded": kept["discarded"],
             "picks": {}, "discard_reasons": (kept.get("ai") or {}).get("discarded") or {},
             "why": kept.get(themes.WHY) or {}, "stickies": kept.get("notes") or []}
 
@@ -3256,7 +3262,8 @@ def spans_followed(rec: dict, workbook: Path, key: str, quote: str) -> bool:
     return True
 
 
-def spans_reread(root: Path, workbook: Path, sheet: str, row: int, books: list[dict] | None = None):
+def spans_reread(root: Path, workbook: Path, sheet: str, row: int, books: list[dict] | None = None,
+                 corrections=None):
     """The spans the copy the file in scope keeps of the participant has for a passage's words corrected (spanfix,
     21 November 2026, lowsE): a quote that takes in the same speaker's passages is placed by the words those passages
     now hold, so a words edit moves a span as a quote reworded does. Each line of the sheet holding a span or a quote
@@ -3281,7 +3288,7 @@ def spans_reread(root: Path, workbook: Path, sheet: str, row: int, books: list[d
             place = themes.split_card_key(key)[2]
             quotes = line.get("quotes") if isinstance(line.get("quotes"), list) else []
             quote = str(quotes[place] or "") if place is not None and place < len(quotes) else ""
-            if (line["row"] == int(row) or isinstance(line.get("span"), list)
+            if (line["row"] == int(row) or line["row"] in (corrections or {}) or isinstance(line.get("span"), list)
                     or len(themes.quote_pieces(quote)) >= 2):
                 wanted.setdefault(e["case"], []).append((key, line, place, quote))
     if not wanted:
@@ -3297,13 +3304,24 @@ def spans_reread(root: Path, workbook: Path, sheet: str, row: int, books: list[d
         whole = rec.get("hash") == snap_hash(rec)
         n = 0
         for key, line, place, held_quote in items:
+            # A copy may have its own pending edits. Only carry individual excerpts still verbatim.
+            changed = False
+            if corrections and line["row"] in corrections:
+                before, after = corrections[line["row"]]
+                for j, current in enumerate(line.get("quotes") or []):
+                    if j < len(before) and before[j] != after[j] and current == before[j]:
+                        line["quotes"][j] = after[j]
+                        changed = True
+                        if j == place:
+                            held_quote = after[j]
+                n += int(changed)
             got = fresh.get(line["row"])
             if got is None or place is None or place >= len(got["places"]):
                 continue
             # a line holding another quote at its place, a change not yet taken, is left as it is
             if themes.quote_words(held_quote) != themes.quote_words(str(got["places"][place] or "")):
                 continue
-            if span_set(rec, line, (got["spread"].get(key) or {}).get("span")):
+            if span_set(rec, line, (got["spread"].get(key) or {}).get("span")) and not changed:
                 n += 1
         if n:
             if whole:
@@ -3522,6 +3540,7 @@ def lpets_of(data: dict, board: dict | None, case: str, key: str) -> list[dict]:
     PET's card that holds it, each by id and title."""
     if board is None:
         return []
+    board = themes.active_only(board)
     rec = (data.get("cases") or {}).get(case) or {}
     groups = [g for g in board.get("groups") or [] if isinstance(g, dict)]
     by_id = {g["id"]: g for g in groups}
@@ -3576,6 +3595,7 @@ def drawn_on(data: dict, board: dict | None, case: str) -> dict:
 
 def drawn_in(data: dict, kept: dict, case: str) -> dict:
     """`drawn_on` over a board already normalised, `kept`, which `normal` itself asks of the board it makes."""
+    kept = themes.active_only(kept)
     out = {"pets": {}, "statements": {}}
     rec = (data.get("cases") or {}).get(case) or {}
     pets = {p["id"]: p for p in rec.get("pets") or [] if isinstance(p, dict) and p.get("id")}
@@ -4670,6 +4690,7 @@ def shown_twice(board: dict, data: dict) -> list[dict]:
     LPETs where an agent brought in statements their PETs' cards held already). Cards set aside are passed over,
     as the canvas shows neither. Each by its key: `card`, `case`, `also`, the cards that hold it too, and `label`,
     the label it stands in, or None for one in none. Keys alone, never a word."""
+    board = themes.active_only(board)
     held = data.get("cases") or {}
     cards = board.get("cards") or {}
     aside = set(board.get("discarded") or [])
@@ -4861,7 +4882,7 @@ def table(data: dict, board: dict, inside: list[str]) -> list[dict]:
     else the one it starts with, and on a participant's LPETs the one he ticked alone, none standing in until he
     ticks one (Adam's ruling of 17 November 2026, drawswordfix), and his note for the row. `counted` says whether anything of the
     case's counts there, a participant note never. Reads the file alone, and writes nothing."""
-    kept = normal(board, data)
+    kept = normal(themes.active_only(board), data)
     shown = named(kept, data)
     drawn = themes.layout_boxes(shown, card_height)
     by_id = {g["id"]: g for g in kept["groups"]}
@@ -4869,6 +4890,16 @@ def table(data: dict, board: dict, inside: list[str]) -> list[dict]:
     held = data.get("cases") or {}
     cases = sorted(inside, key=case_order)
     lpets_now = in_lpets()
+    # Keep a hand-picked quote in storage, but omit it from reports while only a set-aside
+    # card supplies it. Another copy of the same PET or statement can still supply it.
+    excluded = {}
+    for key in themes.aside_members(board)[1] | set(kept["discarded"]):
+        source = split_key(key)
+        case, ident = source["case"], source["ident"]
+        if source["kind"] == "es":
+            excluded.setdefault(case, set()).add(ident)
+        elif source["kind"] == "group":
+            excluded.setdefault(case, set()).update(pet_lines(held.get(case) or {}, ident))
     out = []
     for gid in themes.canvas_order([g["id"] for g in kept["groups"] if g["id"] not in parents], by_id):
         under = items_under(shown, gid, drawn)
@@ -4879,6 +4910,10 @@ def table(data: dict, board: dict, inside: list[str]) -> list[dict]:
                      for it in under if split_key(it["key"])["case"] == case]
             stored = (kept["rows"].get(gid) or {}).get(case) or {}
             chosen = quote_at(rec, stored.get("quote")) if stored.get("quote") else None
+            if chosen and (chosen["key"] in excluded.get(case, ()) or
+                           ((rec.get("lines") or {}).get(chosen["key"]) or {}).get("discarded")):
+                if not any(chosen["key"] == it.get("line") or chosen["key"] in it.get("lines", ()) for it in items):
+                    chosen = None
             rows.append({"case": case, "who": who(case), "items": items,
                          "counted": any(it["kind"] != "pn" for it in items),
                          "quote": chosen or (None if lpets_now else first_quote(items, rec)), "chosen": chosen is not None,
@@ -4952,7 +4987,7 @@ def ai_outline(data: dict, board: dict, inside: list[str], minimum: int) -> dict
     count, its cards in the order the canvas reads them, the participants with nothing under it, and
     its sub-themes under it. A participant note is never in it. Reads the file alone, and writes
     nothing."""
-    kept = normal(board, data)
+    kept = normal(themes.active_only(board), data)
     shown = named(kept, data)
     drawn = themes.layout_boxes(shown, card_height)
     by_id = {g["id"]: g for g in kept["groups"]}
@@ -5137,6 +5172,7 @@ def quote_bold(said, bold) -> list[tuple[str, bool]]:
     against the quote as the row keeps it, so each is moved past the marks it lost (`quote_cut`), as Trajectories
     shows it. A quote with no bold is one run."""
     text, cut = quote_cut(said)
+    text = themes.speech(text)
     marked = [False] * len(text)
     for a, b in spans_kept(bold):
         for i in range(max(0, a - cut), min(len(text), b - cut)):
@@ -5193,7 +5229,7 @@ def lpet_domains(data: dict, board: dict | None) -> list[str]:
     cheaply for the domains' colours (`trajectories.domain_colours`)."""
     if board is None:
         return []
-    kept = normal(board, data)
+    kept = normal(themes.active_only(board), data)
     by_id = {g["id"]: g for g in kept["groups"]}
     parents = themes.parents_of(kept["groups"])
     tops = themes.canvas_order([g["id"] for g in kept["groups"] if g["id"] not in parents], by_id)
@@ -5212,7 +5248,7 @@ def lpet_rows(data: dict, board: dict | None, inside: list[str], bare: bool = Tr
     them, for `row_op`. Reads alone."""
     if board is None:
         return []
-    kept = normal(board, data)
+    kept = normal(themes.active_only(board), data)
     by_id = {g["id"]: g for g in kept["groups"]}
     out = []
     for g in table(data, board, inside):

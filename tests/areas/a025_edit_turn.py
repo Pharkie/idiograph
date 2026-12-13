@@ -119,6 +119,40 @@ def test_edit_turn(scratch):
           and record["when"],
           f"row {record['row']} at {record['when']}")
 
+    # Synthetic excerpts only. Correct a comma inside two quotes, one containing an omission.
+    sample = scratch / "edit" / "quote.xlsx"
+    shutil.copy2(keep, sample)
+    row = target["row"]
+    old = "I remember the rain falling falling all afternoon."
+    new = old.replace("falling falling", "falling, falling")
+    wb_mod.edit_turn(sample, DEMO_SHEET, row, old)
+    pairs = [{"es": "Weather", "kq": "“rain falling falling”"},
+             {"es": "Quiet", "kq": ""},
+             {"es": "Time", "kq": "I remember … falling falling all afternoon"},
+             {"es": "Own gloss", "kq": "my own wording"}]
+    wb_mod.save_turn(sample, DEMO_SHEET, row, None, None, None, pairs=pairs)
+    before = sample.read_bytes()
+    preview = wb_mod.edit_turn(sample, DEMO_SHEET, row, new, dry=True)
+    check("25: dry run shows linked corrections without a write",
+          sample.read_bytes() == before and row in preview["annotations"])
+    result = wb_mod.edit_turn(sample, DEMO_SHEET, row, new)
+    wanted = [dict(pair, kq=pair["kq"].replace("falling falling", "falling, falling")) for pair in pairs]
+    actual = next(r for r in demo_sheet(sample)[0]["rows"] if r["row"] == row)
+    check("25: both quotes follow the comma immediately and on reload, preserving omissions and gaps",
+          actual["pairs"] == wanted and result["annotations"][row]["pairs"] == wanted
+          and actual["v"] == result["annotations"][row]["v"])
+    restored = wb_mod.edit_turn(sample, DEMO_SHEET, row, old)
+    check("25: undo restores both excerpts", restored["annotations"][row]["pairs"] == pairs)
+    check("25: redo corrects the quote again",
+          wb_mod.edit_turn(sample, DEMO_SHEET, row, new)["annotations"][row]["pairs"] == wanted)
+    check("25: a replacement passage is not silently substituted for a quote",
+          not wb_mod.edit_turn(sample, DEMO_SHEET, row, "Another story.")["annotations"])
+    repeated = "Rain falling and rain falling"
+    wb_mod.edit_turn(sample, DEMO_SHEET, row, repeated)
+    wb_mod.save_turn(sample, DEMO_SHEET, row, None, None, None, pairs=[{"es": "Echo", "kq": "rain falling"}])
+    check("25: a repeated phrase is left for review",
+          not wb_mod.edit_turn(sample, DEMO_SHEET, row, "Rain, falling and rain falling")["annotations"])
+
     static = server_mod.HERE / "static"
     js = support.text("family/static/shell.js", "apps/idiograph/static/distil.js")
 

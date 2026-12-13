@@ -37,6 +37,7 @@ thView = noop; thVmenu = noop; thTitleDone = noop; thNoteDone = noop; thViewEnd 
 thVsaid = noop; thDrawSel = noop; thPanelFollow = noop;
 globalThis.hide = noop;
 // the drawing: each card standing on the canvas drawn, each label's title where its label stands
+thPlace = noop; // rendering is stubbed, thPlaceIncoming still lays out actual coordinates
 thRender = () => {
   TH.els.cards = {};
   for (const key of Object.keys(TH.v.cards)) if (thOnCanvas(TH.v, key)) TH.els.cards[key] = {};
@@ -57,7 +58,8 @@ const B = {
   v1: board('v1', 'Board 1', () => {}),
   v2: board('v2', 'Board 2', shift),
   v3: board('v3', 'Board 2 copy', shift),
-  v4: board('v4', 'Board 4', (d) => { d.groups = []; d.stickies = []; d.discarded = []; d.stacks = {}; for (const c of d.cards) delete c.loose; }),
+  legacy: board('legacy', 'Legacy waiting', (d) => { d.groups = []; d.stickies = []; d.discarded = []; d.stacks = {}; for (const c of d.cards) delete c.loose; }),
+  v4: board('v4', 'Board 4', (d) => { d.cards = []; d.groups = []; d.stickies = []; d.discarded = []; d.stacks = {}; for (const c of d.cards) delete c.loose; }),
   v5: board('v5', 'Board 5', (d) => {
     d.groups = []; d.stickies = []; d.discarded = []; d.stacks = {};
     d.cards.forEach((c, i) => { c.loose = true; c.x = i * 420 - 2000; c.y = (i % 4) * 150 - 3000; });
@@ -106,7 +108,9 @@ const said = () => ({ board: TH.meta.id, inView: inView(), drawn: drawn(), view:
   // a board laid out as the one on the canvas is fitted, as since 2 October
   await thSwitch('v3');
   out.alike = said();
-  // a board with nothing on the canvas, every statement waiting in Unplaced
+  await thSwitch('legacy');
+  out.legacy = said();
+  // A board without any statements still opens at the origin.
   await thSwitch('v4');
   out.empty = said();
   out.middle = { x: Math.round(stage.clientWidth / 2), y: Math.round(stage.clientHeight / 2), z: 1 };
@@ -183,7 +187,9 @@ def test_board_view(scratch):
           and o["back2"]["board"] == "v2" and o["back2"]["view"] == o["mine"] and o["mineShows"] > 0, (o["back1"], o["back2"], o["mine"]))
     check("305: a switch to a board not opened before, laid out as the one left, is fitted, not on the view of the board left",
           o["alike"]["board"] == "v3" and o["alike"]["view"] != o["mine"] and o["alike"]["inView"] == o["alike"]["drawn"] > 0, o["alike"])
-    check("305: an empty board, every statement waiting in Unplaced, opens at the origin in the middle at 100%",
+    check("305: a legacy board with all cards waiting opens with all of them visible and loose",
+          o["legacy"]["inView"] == o["legacy"]["drawn"] == len(state["cards"]), o["legacy"])
+    check("305: an empty board opens at the origin in the middle at 100%",
           o["empty"]["board"] == "v4" and o["empty"]["drawn"] == 0 and o["empty"]["view"] == o["middle"], (o["empty"], o["middle"]))
     d = o["deleted"]
     check("305: Delete this board brings the next board on with its cards in view, and keeps no view for the one deleted",

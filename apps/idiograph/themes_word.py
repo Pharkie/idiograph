@@ -178,6 +178,11 @@ def blocks(case: str, board: dict, labels: str = th.LETTERS, unplaced: bool = Fa
             out.append({"style": 2, "runs": [run(th.counted(title, len(items)))]})
             for s in items:
                 out.extend(statement_blocks(s))
+    if binned and board.get("aside_groups"):
+        out.append({"style": 2, "runs": [run(i18n.t("exports.qdpx_set_aside"))]})
+        numbers = th.pet_numbers(board["aside_groups"], labels)
+        for group in board["aside_groups"]:
+            theme(group, 1)
     return out
 
 
@@ -401,7 +406,7 @@ def package(paras: list[dict], title: str, when: datetime | None = None, author:
 
 # ------------------------------------------------------------- the board and the file
 
-def board_of(workbook: Path, vid=None) -> tuple[dict, dict]:
+def board_of(workbook: Path, vid=None, *, binned: bool = False) -> tuple[dict, dict]:
     """The board named, the current one when none is, as `themes.outline` sets it out, and the board
     itself. A case with no themes file yet gives the board an open offers, everything not placed. A
     board the file does not hold is refused."""
@@ -414,7 +419,7 @@ def board_of(workbook: Path, vid=None) -> tuple[dict, dict]:
             raise WorkbookError(i18n.t("server.board_gone_themes_exported"))
         version = th.blank_version(read["cards"])
     version = th.follow(version, read["cards"], read["quotes"])
-    return th.outline(read, version), version
+    return th.outline(read, version, binned=binned), version
 
 
 def file_stem(case: str, name: str, sending: bool = False) -> str:
@@ -455,7 +460,7 @@ def write(workbook: Path, case: str, vid=None, now: datetime | None = None, dry_
     write."""
     workbook = Path(workbook)
     now = now or datetime.now().astimezone()
-    board, version = board_of(workbook, vid)
+    board, version = board_of(workbook, vid, binned=binned)
     paras = blocks(case, th.descriptions_shown(th.stacks_shown(board, stacked), descriptions), labels, unplaced, binned,
                    who)
     folder = workbook.parent

@@ -155,7 +155,7 @@ console.log(JSON.stringify(out));
             check("136: q runs in node", False, run.stderr.strip()[:300])
         else:
             out = json.loads(run.stdout)
-            bees, socks, hear, hum = ('"The bees woke me before the alarm"', '"I went out in my socks"', '"to hear them"',
+            bees, socks, hear, hum = ('The bees woke me before the alarm', 'I went out in my socks', 'to hear them',
                                       '"the hum was the whole morning"')
             added = "The quote is added word for word."
             check("136, 153: in node, q again from the new pair, which now holds a quote, adds another",
@@ -163,7 +163,7 @@ console.log(JSON.stringify(out));
                   str(out["again"]))
             check("136, 153: in node, a quote cleared by hand and then q is the new quote in its place, which is how a "
                   "quote is changed since 16 October",
-                  out["cleared"] == {"kqs": [hum, hum, socks, hear], "n": 4, "said": added, "what": "the quote"},
+                  out["cleared"] == {"kqs": [hum[1:-1], hum, socks, hear], "n": 4, "said": added, "what": "the quote"},
                   str(out["cleared"]))
             check("136, 153: in node, past the depth of the stack the oldest entries go, the quotes among them, nothing "
                   "held",

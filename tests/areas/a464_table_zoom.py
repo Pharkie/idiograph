@@ -74,7 +74,7 @@ def test_table_zoom(scratch: Path):
                                "corpus_exclude": [], "updates_url": "http://127.0.0.1:9/updates",
                                "feedback_url": "http://127.0.0.1:9/feedback"}), encoding="utf-8")
     port = free_port()
-    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), IDIOGRAPH_STAY_OPEN="1", IDIOGRAPH_CHROME=str(chrome))
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), IDIOGRAPH_STAY_OPEN="1")
     log = (base / "server.log").open("w", encoding="utf-8")
     server = subprocess.Popen([support.sys.executable, str(support.source("server.py")), "--port", str(port), "--no-browser",
                                "--root", str(root), "--config", str(cfg_browser)], env=env, stdout=log, stderr=log)
@@ -91,7 +91,7 @@ def test_table_zoom(scratch: Path):
         cmd = [node, str(driver), f"http://127.0.0.1:{port}/"]
         if os.environ.get("IDIOGRAPH_ZOOM_SHOTS"):
             cmd.append(os.environ["IDIOGRAPH_ZOOM_SHOTS"])
-        ran = support.run_browser(cmd, timeout=200)
+        ran = support.run_browser(cmd, timeout=200, chrome=exe)
         try:
             s = json.loads(ran.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):

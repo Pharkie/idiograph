@@ -66,6 +66,7 @@ const pets = {
   stacks: { s1: ['s2'], s4: ['s5'], s7: ['s8'], w2: ['w3'], x1: ['x2'] },
 };
 for (const k of ['w1', 'w2', 'w3']) pets.cards[k].wait = k !== 'w3';
+// Both x1 and its stacked x2 are set aside, along with x3.
 out.pets = drawn(pets, false);
 
 // a selection follows the PETs, "1 ES selected"
@@ -140,7 +141,7 @@ def test_status_counts_add_up(scratch):
           "loose and set aside, the bar says the statements' total first, its parts adding to it and to every "
           "statement the board holds, a missing one not among them, then the PETs at the top level",
           p is not None and p[1] == "ES" and p[0] == sum(p[2]) == o["pets"]["real"] == 16 and p[3] == "2 PETs"
-          and p[2] == [6, 5, 2, 2, 1] and o["pets"]["stats"][:1] == ["sum"],
+          and p[2] == [6, 4, 3, 2, 1] and o["pets"]["stats"][:1] == ["sum"],
           str(o["pets"]))
     q = _parts(o["picked"]["text"])
     check("264: a statement selected is said after the PETs, the total unchanged",

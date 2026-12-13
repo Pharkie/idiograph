@@ -707,8 +707,10 @@ idiograph turn trim-undo Wren 9c3f5e1a7b20 --note "Put the opening back"
 
 `turn edit` corrects a passage's words in place, `/api/edit-turn` as Edit does, `--text` the words whole
 as they should read, `--time` its timecode, MM:SS or H:MM:SS, or both. The cell keeps its style, a
-highlight is found again by its words or dropped and named, and its statements, notes and quotes are left
-as they are. The progress file keeps the old words and the new under `edits`. Its answer, dry or not, says
+manual highlight is found again by its words or dropped and named, and statements and notes stay as written.
+A correction inside an unambiguous key quote updates the linked excerpt and its highlight, even when the
+statement belongs to an adjacent turn. Check repeated phrases, deletions and major rewrites by hand. The app
+leaves the quote alone when less than half of either excerpt matches. The progress file keeps the old words and the new under `edits`. Its answer, dry or not, says
 only what changes: the words, the timecode or both. A timecode corrected reaches the GETs', the LPETs' and the
 LGETs' copies as a shift of that one row does, the row's lines and each end of a quote's span on it, and the answer
 counts their lines, so the participant still reads in. A copy that cannot follow (a file that is malformed or not yet
@@ -833,6 +835,17 @@ since the copy came in is there once `gets take` brings the changes in. The dry 
 first in its History. Refused whole, with nothing written: a statement on the board already, said where (a
 `move` changes that), another participant's on LPETs, one the copy has not got, a timepoint or a label the
 board has not got, and one brought in twice. MCP's `gets_apply` takes the same operation, with `lpets`.
+
+**Unplaced and Set aside on the canvas.** Unplaced statements are loose on the board. New board
+starts with all statements loose. Statements added later appear in free space. A loose statement is
+still available for analysis. Set aside means the researcher has chosen to leave material out.
+The grey group folds without moving the surrounding cards. Drag a card or group into it or press
+`X` with the item selected. Put back restores a group with its membership intact. On GETs, Sources
+keeps the participants and their supporting material available.
+
+`board show` and `gets show` report grouped exclusions in `aside_groups` when present. Individual
+cards remain in `discarded`. Counts for the analysis exclude the contents of Set aside. Choose
+Set aside when exporting a table to include them separately in an appendix.
 
 **Set aside and put back on GETs, LPETs and LGETs** (17 November 2026). What `X` and the Set aside list's Put back
 do on those boards, `gets apply` does with `set_aside` and `put_back`, each card by its key as `gets show` gives it,

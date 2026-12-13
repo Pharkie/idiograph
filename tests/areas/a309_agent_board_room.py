@@ -62,7 +62,9 @@ LONG_QUOTE = '"Nobody at the club was my age. They were all teenagers who had sa
 STUBS = """
 const SAVED = [];
 let AFTER = null;
-globalThis.$ = () => null;
+// Loading a board now places previously waiting statements around the viewport centre.
+const stage = { getBoundingClientRect: () => ({left:0, top:0, width:1280, height:800}) };
+globalThis.$ = id => id === 'th-stage' ? stage : null;
 globalThis.esc = (s) => String(s);
 globalThis.escAttr = (s) => String(s);
 globalThis.say = () => {};
@@ -109,7 +111,14 @@ const spots = (v) => Object.fromEntries(Object.entries(v.cards).filter(([k]) => 
 const moved = (a, b) => Object.keys(b).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).sort();
 const said = (agent) => {
   const f = file();
-  return { view: pairs(TH.v, thSize), file: pairs(f, thBaseSize), moved: moved(spots(agent), spots(f)),
+  // The old sidebar supplied no positions. Its cards must join the canvas
+  // without displacing anything already placed by the agent.
+  agent.waits = true;
+  thWaitsRead(agent);
+  const placed = spots(agent), visible = spots(f);
+  const changed = moved(visible, placed);
+  for (const k of thWaitingKeys(agent)) if (!visible[k]) changed.push(k);
+  return { view: pairs(TH.v, thSize), file: pairs(f, thBaseSize), moved: changed,
            saved: SAVED.length, dirty: !!TH.dirty, at: spots(f) };
 };
 const asBoard = (d) => ({ cards: Object.fromEntries(d.cards.map((c) => [c.key, c])), groups: d.groups,
@@ -333,7 +342,7 @@ def test_agent_board_room(scratch: Path):
     except (ValueError, IndexError):
         o = {}
     if not o or o.get("error"):
-        check("309: the page's own code runs in node over the agent's boards", False, (ran.stdout + ran.stderr)[-900:])
+        check("309: the page's own code runs in node over the agent's boards", False, o.get("error") or (ran.stdout + ran.stderr)[-900:])
         return
     for name in changes:
         for way in ("off", "short", "full"):

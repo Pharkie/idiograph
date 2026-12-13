@@ -300,12 +300,12 @@ console.log(JSON.stringify(out));
     check("91: the empty space inside a frame is the theme's, and outside it nothing's",
           out["frameAt"] == ["g1", None], str(out["frameAt"]))
     check("92, 183, 156, 208: the right-click menu offers what applies, in the brief's order, Inspect first, Go to the passage "
-          "after it on a card since 16 October, Copy to board on a label, and New group inside after Inspect on a label since 20 October",
+          "after it on a card since 16 October, Copy to board and Set aside on a label, and New group inside after Inspect on a label since 20 October",
           out["menu"] == [["Inspect", "Go to the passage", "Group", "Take out of PET", "Set aside"], ["Inspect", "Go to the passage", "Group", "Set aside"],
                           ["Inspect", "New group inside", "Auto-arrange", "Rename", "Add description", "Note", "Copy to board\u2026",
-                           "Delete this label"],
+                           "Set aside", "Delete this label"],
                           ["Inspect", "New group inside", "Take out of PET", "Auto-arrange", "Rename", "Add description", "Note",
-                           "Copy to board\u2026", "Delete this label"]],
+                           "Copy to board\u2026", "Set aside", "Delete this label"]],
           str(out["menu"]))
     check("88: the page sends the reasons back as they came and reads one by its card",
           out["why"] == ["off the question", "", {"discarded": {"l:1:0": "off the question"}}, False], str(out["why"]))

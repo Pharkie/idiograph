@@ -207,3 +207,16 @@
   set page(paper: "a4", flipped: true, margin: 14mm, footer: foot(d.foot), footer-descent: 4.5mm)
   body
 }
+
+// A separate appendix keeps the table and audit trail counts unchanged.
+#let aside-appendix(d) = {
+  if "aside" in d {
+    pagebreak(weak: true)
+    part-head(d.aside.heading)
+    for item in d.aside.rows {
+      block(above: if item.group { 8pt } else { 3pt }, below: 0pt, sticky: item.group,
+        inset: (left: calc.min(8, item.depth) * 10pt),
+        text(weight: if item.group { "bold" } else { "regular" }, item.text))
+    }
+  }
+}

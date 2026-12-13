@@ -264,7 +264,7 @@ def test_last_card_out(scratch: Path):
                   all(o["via_" + w]["gone"] == ["g1"] and "g1" not in o["via_" + w]["groups"] for w in ("leave", "wait", "aside"))
                   and o["leaveNote"]["gone"] == [] and "g1" in o["leaveNote"]["groups"], [o["via_leave"], o["via_wait"], o["via_aside"], o["leaveNote"]])
             js = support.text("apps/idiograph/static/themes.js")
-            fns = ["thDragEnd", "thLeaveThemes", "thWaitDo", "thDiscardKey", "thDiscardOne", "thStackDo"]
+            fns = ["thDragEnd", "thLeaveThemes", "thWaitDo", "thAsidePut", "thStackDo"]
             body = lambda name: js[js.index(f"function {name}("):].split("\n}\n", 1)[0]
             check("461: every place a card leaves a group, the drop, Take out of PET, Backspace, Set aside and a stack, runs "
                   "the one rule", all("thEmptied(" in body(n) for n in fns), [n for n in fns if "thEmptied(" not in body(n)])

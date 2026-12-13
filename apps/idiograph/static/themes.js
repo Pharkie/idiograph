@@ -57,7 +57,17 @@ const TH_STICKY = { w: 160, h: 47 };
 
 function thGroup(v, id) { const m = globalThis.thMemo; return m && m.v === v ? m.groups.get(id) || null : v.groups.find((g) => g.id === id) || null; }
 const thIsGroup = (v, item) => { const m = globalThis.thMemo; return m && m.v === v ? m.groups.has(item) : v.groups.some((g) => g.id === item); };
-const thOnCanvas = (v, key) => { const m = globalThis.thMemo; return m && m.v === v ? thOnCanvasKept(m, v, key) : !!v.cards[key] && !v.discarded.includes(key) && !thTopOf(v, key) && !thWaiting(v, key); };
+// A nested group keeps its original parent while set aside. Its descendants leave the active layout.
+function thInAside(v, key) {
+  if (!v.groups.some((g) => g.aside)) return false;
+  const memo = globalThis.thMemo;
+  if (memo && memo.v === v) {
+    if (!memo.aside) memo.aside = thAsideMembers(v);
+    return memo.aside.cards.has(key);
+  }
+  return thAsideMembers(v).cards.has(key);
+}
+const thOnCanvas = (v, key) => { const m = globalThis.thMemo; return m && m.v === v ? thOnCanvasKept(m, v, key) : !!v.cards[key] && !v.discarded.includes(key) && !thTopOf(v, key) && !thWaiting(v, key) && !thInAside(v, key); };
 
 /* While the room is made (see thStacksRoom) only places and sizes change, never what holds what, so who is
    a group, who stands on the canvas and who stands beside whom are read once for it and kept here, `v` the
@@ -75,7 +85,7 @@ function thMemoRun(v, fn) {
 function thOnCanvasKept(m, v, key) {
   let on = m.canvas.get(key);
   if (on === undefined) {
-    on = !!v.cards[key] && !v.discarded.includes(key) && !thTopOf(v, key) && !thWaiting(v, key);
+    on = !!v.cards[key] && !v.discarded.includes(key) && !thTopOf(v, key) && !thWaiting(v, key) && !thInAside(v, key);
     m.canvas.set(key, on);
   }
   return on;
@@ -494,8 +504,38 @@ function thStickiesJoin(v, ids, gid) {
   return joined;
 }
 
-/* A card set aside leaves the canvas and every group, into the sidebar's Set aside (until 20 October the
-   bin). Put back, it waits in Not placed, or on the GETs board stands in no GET. */
+/* A grouped item is only hidden from the active layout. Its parent link, position,
+   picks, nested groups and sticky notes remain in the saved board. Independently
+   marked children reappear as separate roots when their parent is put back. */
+function thAsideMembers(v) {
+  const groups = new Set();
+  const cards = new Set(v.discarded || []);
+  const marked = (v.groups || []).filter((g) => g.aside);
+  const roots = [];
+  if (marked.length) {
+    const parents = thParents(v);
+    const ids = new Set(marked.map((g) => g.id));
+    const byId = new Map(v.groups.map((g) => [g.id, g]));
+    for (const g of marked) {
+      if (thAncestors(v, g.id, parents).some((id) => ids.has(id))) continue;
+      roots.push(g.id);
+      const todo = [g.id];
+      while (todo.length) {
+        const id = todo.pop();
+        if (groups.has(id)) continue;
+        groups.add(id);
+        for (const m of byId.get(id).members) {
+          if (byId.has(m)) todo.push(m);
+          else if (v.cards[m]) cards.add(m);
+        }
+      }
+    }
+  }
+  for (const key of cards) for (const child of thStackOf(v, key)) cards.add(child);
+  return { groups, cards, roots };
+}
+
+/* Only a separately set-aside card leaves its group. */
 function thDiscard(v, keys) {
   if (thLocked(v)) return [];
   const out = [];
@@ -527,7 +567,7 @@ function thCounts(v) {
   for (const [key, card] of Object.entries(v.cards)) {
     if (card.missing) out.missing += 1;
     else if (thTopOf(v, key)) continue; // a stacked statement, which its top stands for
-    else if (v.discarded.includes(key)) out.discarded += 1;
+    else if (v.discarded.includes(key) || thInAside(v, key)) out.discarded += 1;
     else if (parents[key] !== undefined) out.placed += 1;
     else out.unplaced += 1;
   }
@@ -588,7 +628,8 @@ function thPrunePicks(v) {
   const out = {};
   for (const [gid, keys] of Object.entries(v.picks || {})) {
     if (!thIsGroup(v, gid)) continue;
-    const rows = new Set(thRowsUnder(v, gid));
+    const rows = new Set(v.groups.some((g) => g.aside)
+      ? thDescendants(v, gid).filter((k) => v.cards[k]).map(thRowOf) : thRowsUnder(v, gid));
     const kept = [...new Set(keys)].filter((k) => rows.has(thRowOf(k)));
     if (kept.length) out[gid] = kept;
   }
@@ -712,7 +753,9 @@ const thCentreIn = (box, rect) => {
 function thLayout(v, size, apart, strict = false, pins = null, only = null) {
   const out = {};
   const busy = new Set();
+  const hidden = v.groups.some((g) => g.aside) ? thAsideMembers(v).groups : null;
   const visit = (id) => {
+    if (hidden && hidden.has(id)) return null;
     if (out[id]) return out[id];
     if (busy.has(id)) return null;
     busy.add(id);
@@ -754,20 +797,21 @@ function thLayout(v, size, apart, strict = false, pins = null, only = null) {
    with them. A group that moves takes its sticky notes with it. With `carry` false only what is selected and what
    it holds moves, which tells the groups that go along for having every member dragged (`thImplied`). */
 function thMoving(v, cards, groups, stickies = [], carry = true) {
+  const hidden = thAsideMembers(v).groups;
   const set = new Set();
   for (const key of cards) if (thOnCanvas(v, key)) set.add(key);
-  for (const id of stickies) if (thIsSticky(v, id)) set.add(id);
+  for (const id of stickies) if (thIsSticky(v, id) && !hidden.has(thSticky(v, id).in)) set.add(id);
   for (const id of groups) {
-    if (!thIsGroup(v, id)) continue;
+    if (!thIsGroup(v, id) || hidden.has(id)) continue;
     set.add(id);
-    for (const d of thDescendants(v, id)) if (thExists(v, d)) set.add(d);
+    for (const d of thDescendants(v, id)) if (!hidden.has(d) && thExists(v, d)) set.add(d);
   }
   let grew = carry;
   while (grew) {
     grew = false;
     for (const g of v.groups) {
-      if (set.has(g.id)) continue;
-      const present = g.members.filter((m) => thExists(v, m));
+      if (set.has(g.id) || hidden.has(g.id)) continue;
+      const present = g.members.filter((m) => !hidden.has(m) && thExists(v, m));
       if (present.length && present.every((m) => set.has(m))) { set.add(g.id); grew = true; }
     }
   }
@@ -932,10 +976,11 @@ function thNeighbours(v, parents = thParents(v)) {
     const at = parents[id] === undefined || !out.has(parents[id]) ? '' : parents[id];
     out.get(at).push(id);
   };
-  for (const g of v.groups) add(g.id);
+  const hidden = thAsideMembers(v).groups;
+  for (const g of v.groups) if (!hidden.has(g.id)) add(g.id);
   for (const key of Object.keys(v.cards)) if (thOnCanvas(v, key)) add(key);
   // a sticky note keeps the margin like a card, on the canvas or inside the theme it sits in
-  for (const n of thStickies(v)) add(n.id);
+  for (const n of thStickies(v)) if (!hidden.has(n.in)) add(n.id);
   return out;
 }
 
@@ -1025,11 +1070,12 @@ function thFreeOffset(block, others, gap, apart = () => false, limit = 3000) {
 /* what moves as one: the items named and everything a label among them holds, its sticky notes
    included */
 function thBlock(v, ids) {
+  const hidden = thAsideMembers(v).groups;
   const out = new Set();
   for (const id of ids) {
-    if (!thHere(v, id)) continue;
+    if (!thHere(v, id) || hidden.has(id)) continue;
     out.add(id);
-    if (thIsGroup(v, id)) for (const d of thDescendants(v, id)) if (thExists(v, d)) out.add(d);
+    if (thIsGroup(v, id)) for (const d of thDescendants(v, id)) if (!hidden.has(d) && thExists(v, d)) out.add(d);
   }
   for (const n of thStickies(v)) if (n.in && out.has(n.in)) out.add(n.id);
   return out;
@@ -1136,7 +1182,7 @@ function thRowWidth(sizes, gap, aim = TH_ARRANGE_ASPECT) {
 function thArranger(v, size, way, layout) {
   const block = (id, seen) => {
     const notes = thReadOrder(thStickies(v).filter((n) => n.in === id).map((n) => ({ id: n.id, x: n.x, y: n.y })));
-    const units = thThemeOrder(v, id, layout).concat(notes).filter((m) => !seen.has(m)).map((m) => {
+    const units = thThemeOrder(v, id, layout).concat(notes).filter((m) => !seen.has(m) && !thGroup(v, m)?.aside).map((m) => {
       if (!thIsGroup(v, m)) return { id: m, w: size(m).w, h: size(m).h, card: true, note: thIsSticky(v, m) };
       const inner = block(m, new Set([...seen, m]));
       const label = size(m, inner.w);
@@ -1211,7 +1257,7 @@ function thArrangeBoard(v, size, way = 'grid') {
   if (thLocked(v)) return false;
   const layout = thLayout(v, size, null);
   const parents = thParents(v);
-  const tops = gtCanvasOrder(v.groups.filter((g) => parents[g.id] === undefined));
+  const tops = gtCanvasOrder(v.groups.filter((g) => !g.aside && parents[g.id] === undefined));
   if (!tops.length) return false;
   const { block, put } = thArranger(v, size, way, layout);
   const shapes = tops.map((id) => {
@@ -1538,7 +1584,7 @@ function thRoomPairs(v, size, inOrder) {
 function thOrders(v, size) {
   const layout = thLayout(v, size, null);
   const parents = thParents(v);
-  const out = [gtCanvasOrder(v.groups.filter((g) => parents[g.id] === undefined)).join(' ')];
+  const out = [gtCanvasOrder(v.groups.filter((g) => !g.aside && parents[g.id] === undefined)).join(' ')];
   for (const g of v.groups) out.push(`${g.id}: ${thThemeOrder(v, g.id, layout).join(' ')}`);
   return out.join('\n');
 }
@@ -1852,7 +1898,7 @@ function thBody(v, meta) {
     const card = { x: Math.round(c.x), y: Math.round(c.y), text: c.changed ? c.stored : c.text };
     if (c.changed) card.live = c.text;
     // a card he put on the canvas in no PET yet, which the file keeps as `loose` (20 October)
-    if (thWaits(v) && !c.wait) card.loose = true;
+    if ((thWaits(v) || v.canvasAll) && !c.wait) card.loose = true;
     cards[key] = card;
   }
   const out = {
@@ -2323,7 +2369,7 @@ async function themesOpen(path, opts = {}) {
   // the sidebar as it was left on this screen, open or closed on its tab, kept in the browser
   thSideRestore();
   // the Cases panel, open unless he closed it
-  if (gtCasesStored()) gtCasesOpen(false); else gtDoorDraw();
+  if (gtCasesStored()) gtCasesOpen(false); else gtCasesShut(false);
   thFit();
   // a case's PETs changed since they came in: a window of this app's change comes in by itself, and one
   // from outside it raises Changes made elsewhere (see thStampTick)
@@ -2385,6 +2431,7 @@ function thLoad(data, opts = {}) {
     waits: TH.mode !== 'gets',
   };
   thWaitsRead(TH.v);
+  const incoming = thMigrateLoose(TH.v, data.sheets || []);
   TH.stickable = Array.isArray(data.stickies);
   // a server from before the close pairs keeps no Not the same, and the page marks none on it
   TH.pairable = Array.isArray(data.not_same);
@@ -2443,12 +2490,28 @@ function thLoad(data, opts = {}) {
     TH.lpetWhy = Object.assign({}, data.why || {});
     TH.lpetsWho = data.participant || '';
     gtLoad(data);
+    // Already represented PETs, including their copies and deliberate exclusions, stay where they are.
+    if (!thTa() && !TH.lpets && !TH.lgets) {
+      const represented = new Set(Object.keys(cards).map(gtBase));
+      for (const entry of TH.gets?.cases || []) {
+        if (!entry.in) continue;
+        for (const {p} of gtTree(entry).tops) {
+          const key = entry.case + '/' + p.id;
+          if (represented.has(key)) continue;
+          cards[key] = {...gtCardFrom(entry, 'pet', p.id), x:0, y:0};
+          incoming.push(key);
+          represented.add(key);
+        }
+      }
+      TH.z.push(...incoming);
+    }
     // a thematic analysis project's code list, which the status bar and the Codes panel count from (themesbuild)
     if (thTa()) gtCodeListRead(); else TH.codeList = null;
     thNote(Object.keys(cards).length ? '' : (TH.lpets ? t('themes.empty.pets_participant')
       : TH.lgets ? t('themes.empty.lpets_project') : t('themes.empty.pets_project')));
   }
   thRender();
+  thPlaceIncoming(incoming);
   // anything resting nearer than the margin, a card on a theme's title among it, makes room once measured, as
   // it would with the quotes off (see thInFile)
   if (thInFile(() => thMakeRoom(TH.v, thSize))) thPlace();
@@ -2579,6 +2642,8 @@ function thRender() {
   // the statements' way set on the stage before a card is drawn, since each is measured as it shows
   thTextClass();
   const world = $('th-world');
+  const aside = thAsideMembers(v);
+  if (TH.asidePull) thAsidePullEnd();
   // what a drag carried, were it still out, is drawn afresh in the world with the rest
   thCarryDrop();
   world.innerHTML = '<div class="th-frames"></div><div class="th-cards"></div><div class="th-labels"></div>';
@@ -2610,7 +2675,7 @@ function thRender() {
   TH.z = order;
   for (const key of order) {
     const c = v.cards[key];
-    if (!thOnCanvas(v, key)) continue;
+    if (aside.cards.has(key) || !thOnCanvas(v, key)) continue;
     const el = document.createElement('div');
     const owner = parents[key];
     // a top carries paper edges under it, one for each statement stacked under it up to four and a
@@ -2639,6 +2704,7 @@ function thRender() {
   // a sticky note: his words in the handwriting face on its own paper, and a small cross that a
   // selected one carries
   for (const n of thStickies(v)) {
+    if (aside.groups.has(n.in)) continue;
     const el = document.createElement('div');
     el.className = `th-sticky sticky-${TH_STICKY_COLOURS.includes(n.colour) ? n.colour : TH_STICKY_COLOURS[0]}`;
     el.dataset.sticky = n.id;
@@ -2650,6 +2716,7 @@ function thRender() {
     TH.els.stickies[n.id] = el;
   }
   for (const g of v.groups) {
+    if (aside.groups.has(g.id)) continue;
     const el = document.createElement('div');
     const upper = g.members.some((m) => thIsGroup(v, m));
     const tint = thTintClass(tints[g.id]);
@@ -2703,6 +2770,7 @@ function thRender() {
   TH.hoverAt = null;
   TH.stackAt = null;
   if (TH.mode === 'gets') gtDress(v);
+  thAsideFrame(world, v, aside);
   // measured, the room for the quotes and the open stacks made with it (see thMeasure)
   thMeasure();
   thDrawSel();
@@ -2877,7 +2945,11 @@ function thCardQuote(v, key) {
   return text ? { text, time: q.time || (held && held.time) || c.time || '', sheet: c.sheet, seconds: held ? held.seconds : c.seconds, key } : null;
 }
 
-const thQuoted = (text) => `‘${text}’`;
+// Only the presentation changes. One glyph per mark keeps bold spans in place.
+const thSpeech = (text) => text
+  .replace(/(^|[\s(\[—:])["“”](?=\S)/gu, '$1‘')
+  .replace(/([^\s\d])["“”](?=$|[\s.,;:!?…)\]—])/gu, '$1’');
+const thQuoted = (text) => `“${thSpeech(text)}”`;
 
 /* The quote under a card's statement while the quotes show. Short, three lines at most, its whole in its
    tooltip and a click away (see thKqOpen). Full, the whole of it, every piece, with no tooltip and nothing to
@@ -3815,6 +3887,7 @@ function thPlace(drag) {
     }
   }
   thUnderPlace();
+  if (!drag) thAsidePlace();
   // the close pairs' lines where the cards now stand, and none while a drag is under way
   thLinksDraw(drag);
   // and the minimap draws the board again on its next frame, as it now stands
@@ -4332,11 +4405,13 @@ function thStatusNumbers(v, gets) {
   const coded = gets && thTa() ? gtCodeNumbers(v) : null;
   if (coded) return coded;
   const parents = thParents(v);
+  const aside = v.discarded.length || v.groups.some((g) => g.aside) ? thAsideMembers(v) : null;
   const out = { pets: 0, placed: 0, unplaced: 0, loose: 0, binned: 0, stacked: 0 };
-  for (const g of v.groups) if (parents[g.id] === undefined) out.pets += 1;
+  for (const g of v.groups) if (parents[g.id] === undefined && !g.aside) out.pets += 1;
   for (const [key, card] of Object.entries(v.cards)) {
     if (card.missing || (gets && card.kind === 'pn')) continue;
-    if (!gets && thTopOf(v, key)) out.stacked += 1;
+    if (aside && aside.cards.has(key)) out.binned += 1;
+    else if (!gets && thTopOf(v, key)) out.stacked += 1;
     else if (v.discarded.includes(key)) out.binned += 1;
     else if (parents[key] !== undefined) out.placed += 1;
     // on PETs Not placed is what waits in the sidebar, and a card loose on the canvas is in no PET yet
@@ -5160,15 +5235,145 @@ const thFitView = () => (TH.face === 'table' ? thTableFit() : thFit());
 
 /* What the board holds on the canvas, each as a box on the board: its cards drawn there, its labels'
    titles and its notes. Fit all fits them, and a board coming on is weighed by them (see thLand). */
-function thUsedBoxes() {
+/* Set aside lives in world coordinates, outside the saved membership tree.
+   Folding only clips the view. Keep the full rectangle for fitting and for
+   finding free space, and leave the drop target still throughout a drag. */
+function thAsideBounds() {
+  return TH.asideFrame?.v === TH.v ? TH.asideFrame.box : null;
+}
+
+function thAsidePlace() {
+  const frame = TH.asideFrame;
+  if (!frame || frame.v !== TH.v) return;
+  const { el, head, body } = frame;
+  const w = el.offsetWidth;
+  const h = head.offsetHeight + body.offsetHeight + 4;
+  const boxes = thUsedBoxes(false);
+  let next = frame.box && { ...frame.box, w, h };
+  if (!next || boxes.some((b) => thMeets(next, b, TH_MARGIN))) {
+    const all = boxes.length ? thUnion(boxes) : null;
+    next = { x: all ? all.x + all.w + TH_BOARD_GAP : 0, y: all ? all.y : 0, w, h };
+  }
+  frame.box = next;
+  el.style.left = next.x + 'px';
+  el.style.top = next.y + 'px';
+}
+
+function thAsideFrame(world, v, aside) {
+  const prev = TH.asideFrame?.v === v ? TH.asideFrame : null;
+  const el = document.createElement('section');
+  el.className = 'th-aside-frame';
+  const title = t('themes.status.name_binned');
+  el.setAttribute('aria-label', title);
+  const count = [...aside.cards].filter((key) => v.cards[key] && !v.cards[key].missing && v.cards[key].kind !== 'pn').length;
+  const item = (text, tag, cls) => '<div class="' + cls + '" title="' + escAttr(text) + '">'
+    + '<span class="th-text">' + esc(text) + '</span>'
+    + (tag ? '<span class="th-time">' + esc(tag) + '</span>' : '') + '</div>';
+  const back = (id, name, html) => {
+    const label = t('themes.pile.put_back');
+    const btn = thLocked(v) ? '' : '<button type="button" class="ghost" title="' + escAttr(label)
+      + '" aria-label="' + escAttr(label + ' · ' + name) + '">↶</button>';
+    return '<div class="th-aside-unit" data-aside-id="' + escAttr(id) + '">' + html + btn + '</div>';
+  };
+  const card = (key) => {
+    const c = v.cards[key];
+    const held = thStackOf(v, key).length;
+    const tag = TH.mode === 'gets' ? gtKicker(c) : c.time;
+    const detail = [tag, held ? t('themes.stack.count', { n: held }) : '', c.missing ? t('themes.card.missing') : ''].filter(Boolean);
+    return item(c.text || '', detail.join(' · '), 'th-aside-card');
+  };
+  const groups = new Map(v.groups.map((g) => [g.id, g]));
+  const subtree = (g) => {
+    const members = g.members.map((m) => groups.has(m) ? subtree(groups.get(m)) : v.cards[m] ? card(m) : '').join('');
+    const notes = thStickies(v).filter((n) => n.in === g.id).map((n) => item(n.text, '', 'th-aside-paper')).join('');
+    return '<div class="th-aside-group"><div class="th-aside-label">' + esc(thLabelShown(g.label))
+      + '</div><div class="th-aside-grid">' + members + notes + '</div></div>';
+  };
+  const roots = aside.roots.map((id) => {
+    const g = groups.get(id);
+    return back(id, thLabelShown(g.label), subtree(g));
+  });
+  const singles = v.discarded.filter((k) => v.cards[k] && !thTopOf(v, k));
+  const n = singles.length + aside.groups.size;
+  const columns = Math.min(6, Math.max(1, Math.ceil(Math.sqrt(Math.max(n, count)))));
+  el.style.width = (columns * 210 + 32) + 'px';
+  el.innerHTML = '<button type="button" class="th-aside-head ghost"><span>' + esc(title) + ' · ' + count
+    + '</span><small>' + esc(t('themes.aside.excluded')) + '</small></button>'
+    + '<div class="th-aside-body">' + roots.join('')
+    + '<div class="th-aside-grid">' + singles.map((k) => back(k, v.cards[k].text, card(k))).join('') + '</div></div>';
+  const [head, body] = el.children;
+  const frame = { v, el, head, body, box: prev?.box || null, folded: !!prev?.folded };
+  TH.asideFrame = frame;
+  const fold = () => {
+    el.classList.toggle('folded', frame.folded);
+    head.setAttribute('aria-expanded', String(!frame.folded));
+    body.inert = frame.folded;
+  };
+  head.onclick = () => { frame.folded = !frame.folded; fold(); };
+  fold();
+  body.onclick = (e) => {
+    const button = e.target.closest('button');
+    if (!button || v !== TH.v) return;
+    const id = button.closest('[data-aside-id]').dataset.asideId;
+    thAsideReturn(groups.has(id) ? [] : [id], groups.has(id) ? [id] : []);
+    TH.asideFrame?.head.focus({ preventScroll: true });
+  };
+  world.appendChild(el);
+}
+
+/* Leave the board untouched until a real drop. The clone has no pointer
+   events so the label or frame underneath remains the target at any zoom. */
+function thAsidePullMove(e, panning = false) {
+  const pull = TH.asidePull;
+  if (e.pointerId !== pull.pointer) return;
+  if (!pull.ghost) {
+    if (Math.hypot(e.clientX - pull.x, e.clientY - pull.y) < 4) return;
+    pull.ghost = pull.unit.cloneNode(true);
+    pull.ghost.classList.add('th-aside-ghost');
+    pull.ghost.inert = true;
+    pull.ghost.style.width = pull.unit.offsetWidth + 'px';
+    pull.unit.classList.add('lifting');
+    $('th-world').appendChild(pull.ghost);
+    thEdgeArm(pull, (event) => thAsidePullMove(event, true), () => false);
+  }
+  const pt = thToWorld(e.clientX, e.clientY);
+  pull.ghost.style.left = pt.x - pull.dx + 'px';
+  pull.ghost.style.top = pt.y - pull.dy + 'px';
+  if (!panning) thEdgeNote(pull, e);
+  const hit = thTargetAt(e.clientX, e.clientY);
+  for (const [id, el] of Object.entries(TH.els.frames)) el.classList.toggle('target', id === hit?.group);
+}
+
+function thAsidePullEnd(e) {
+  const pull = TH.asidePull;
+  if (!pull || (e && e.pointerId !== pull.pointer)) return;
+  TH.asidePull = null;
+  thEdgeStop(pull);
+  if (!pull.ghost) return;
+  pull.ghost.remove();
+  pull.unit.classList.remove('lifting');
+  for (const el of Object.values(TH.els.frames)) el.classList.remove('target');
+  if (!e || e.type !== 'pointerup' || pull.v !== TH.v || TH.face === 'table') return;
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  if (!el || !thStage().contains(el) || el.closest('.th-ui, .th-aside-frame')) return;
+  const pt = thToWorld(e.clientX, e.clientY);
+  const hit = thTargetAt(e.clientX, e.clientY);
+  const id = pull.unit.dataset.asideId;
+  const group = thIsGroup(TH.v, id);
+  thAsideReturn(group ? [] : [id], group ? [id] : [], { x: pt.x - pull.dx, y: pt.y - pull.dy }, hit?.group);
+}
+
+function thUsedBoxes(withAside = true) {
   const boxes = [];
   if (!TH.v) return boxes;
   for (const key of Object.keys(TH.els.cards)) {
     const c = TH.v.cards[key];
     if (c) boxes.push({ x: c.x, y: c.y, w: thSize(key).w, h: thSize(key).h });
   }
-  for (const g of TH.v.groups) boxes.push(TH.layout[g.id] ? TH.layout[g.id].label : { x: g.x, y: g.y, w: 1, h: 1 });
-  for (const n of thStickies(TH.v)) boxes.push({ x: n.x, y: n.y, w: thSize(n.id).w, h: thSize(n.id).h });
+  for (const g of TH.v.groups) if (TH.layout[g.id]) boxes.push(TH.layout[g.id].frame || TH.layout[g.id].label);
+  for (const n of thStickies(TH.v)) if (TH.els.stickies?.[n.id]) boxes.push({ x: n.x, y: n.y, w: thSize(n.id).w, h: thSize(n.id).h });
+  const aside = withAside && thAsideBounds();
+  if (aside) boxes.push(aside);
   return boxes;
 }
 
@@ -5302,7 +5507,8 @@ function thMapItems(v, layout, size, look) {
     const box = layout[g.id] && layout[g.id].body && layout[g.id].frame;
     if (box) frames.push({ id: `frame:${g.id}`, x: box.x, y: box.y, w: box.w, h: box.h, cls: `tm-frame ${thTintClass(tints[g.id])}` });
   }
-  const stickies = thStickies(v).map((n) => {
+  const hidden = thAsideMembers(v).groups;
+  const stickies = thStickies(v).filter((n) => !hidden.has(n.in)).map((n) => {
     const s = size(n.id);
     const paper = TH_STICKY_COLOURS.includes(n.colour) ? n.colour : TH_STICKY_COLOURS[0];
     return { id: n.id, x: n.x, y: n.y, w: s.w, h: s.h, cls: `tm-sticky sticky-${paper}` };
@@ -5487,6 +5693,12 @@ function thMapDraw() {
     if (TH.mapStale || !TH.mapBoard || TH.mapBoard.w !== w || TH.mapBoard.h !== h) {
       const v = (TH.drag && TH.drag.seen) || TH.v;
       const items = thMapItems(v, TH.layout, thSize, TH.mode === 'gets' ? (c) => gtLook(c.case).colour : null);
+      const aside = thAsideBounds();
+      if (aside) {
+        const mark = { ...aside, id: 'aside', cls: 'tm-frame tm-aside' };
+        items.frames.push(mark);
+        items.all.push(mark);
+      }
       TH.mapItems = items;
       if (!(held && thMapPatch(items))) {
         TH.mapBoard = thMapFit(items.all, w, h);
@@ -6368,17 +6580,62 @@ function thNewEmpty(inside) {
   return id;
 }
 
+function thAsidePut(cardKeys, groupIds, before = null) {
+  const v = TH.v;
+  if (!v || !TH.live || TH.busy || thRefuse('discard')) return false;
+  const hidden = thAsideMembers(v).groups;
+  const parents = thParents(v);
+  const selected = new Set([...groupIds].filter((id) => thIsGroup(v, id) && !hidden.has(id)));
+  const covered = (id) => thAncestors(v, id, parents).some((p) => selected.has(p));
+  const roots = [...selected].filter((id) => !covered(id));
+  const keys = [...cardKeys].filter((key) => !covered(key) && thOnCanvas(v, key));
+  if (!keys.length && !roots.length) return false;
+  const snap = before || thSnap(v, TH.removed);
+  const homes = thHomes(v, keys);
+  thAck(keys);
+  thDiscard(v, keys);
+  for (const id of roots) thGroup(v, id).aside = true;
+  thEmptied(v, homes);
+  TH.sel.cards.clear();
+  TH.sel.groups.clear();
+  TH.sel.stickies.clear();
+  TH.lastPick = null;
+  thDone(snap, roots.length ? t('themes.aside.sent') : t('themes.step.set_aside', { n: keys.length }));
+  thPanelFollow();
+  return true;
+}
+
 function thDiscardKey() {
   if (thRefuse('discard')) return;
-  const keys = [...TH.sel.cards].filter((key) => thOnCanvas(TH.v, key));
-  if (!keys.length) { say(t('themes.aside.select_first')); return; }
-  const before = thSnap(TH.v, TH.removed);
+  if (!thAsidePut(TH.sel.cards, TH.sel.groups)) say(t('themes.aside.select_first'));
+}
+
+function thAsideReturn(cardKeys, groupIds, point = null, target = null) {
+  const v = TH.v;
+  if (!v || !TH.live || TH.busy || thRefuse('restore')) return;
+  const aside = thAsideMembers(v);
+  const roots = [...groupIds].filter((id) => aside.roots.includes(id));
+  const keys = [...cardKeys].filter((key) => v.cards[key] && v.discarded.includes(key) && !thTopOf(v, key));
+  if (!keys.length && !roots.length) return;
+  const before = thSnap(v, TH.removed);
+  for (const key of keys) {
+    const c = v.cards[key];
+    thPutOn(v, key, point ? point.x : c.x, point ? point.y : c.y);
+  }
+  for (const id of roots) {
+    const g = thGroup(v, id);
+    delete g.aside;
+    if (point) thShift(v, thBlock(v, [id]), point.x - g.x, point.y - g.y);
+  }
+  const ids = keys.concat(roots);
+  if (target && !aside.groups.has(target)) thJoin(v, ids, target);
   thAck(keys);
-  const homes = thHomes(TH.v, keys);
-  thDiscard(TH.v, keys);
-  thEmptied(TH.v, homes);
-  thDone(before, t('themes.step.set_aside', { n: keys.length }));
-  thSideFlash(keys, 'aside');
+  TH.sel.cards = new Set(keys);
+  TH.sel.groups = new Set(roots);
+  TH.sel.stickies.clear();
+  TH.lastPick = roots.length ? { kind: 'group', id: roots[0] } : { kind: 'card', id: keys[0] };
+  thDone(before, t('themes.aside.returned'), { settle: ids });
+  thPanelFollow();
 }
 
 function thDeleteLabels(ids, opts = {}) {
@@ -6444,15 +6701,7 @@ function thArrangeGroup(gid, way = thArrangeWay()) {
 
 /* A card thrown away from its menu, as x does for the selection. */
 function thDiscardOne(key) {
-  if (!TH.live || TH.busy || !thOnCanvas(TH.v, key) || thRefuse('discard')) return;
-  const before = thSnap(TH.v, TH.removed);
-  thAck([key]);
-  const homes = thHomes(TH.v, [key]);
-  thDiscard(TH.v, [key]);
-  thEmptied(TH.v, homes);
-  TH.sel.cards.delete(key);
-  thDone(before, t('themes.step.set_aside', { n: 1 }));
-  thSideFlash([key], 'aside');
+  thAsidePut([key], []);
 }
 
 /* Taking cards out of their theme, and a sub-theme out of the theme it sits in, is an act of its own:
@@ -7798,7 +8047,7 @@ function thPanelDraw() {
         const tick = picks
           ? `<button type="button" class="th-tick${on ? ' on' : ''}" tabindex="-1" data-pick="${escAttr(q.key)}" aria-pressed="${on}"${thLocked(v) ? ' disabled' : ''} title="${escAttr(t(on ? 'themes.pick.picked_tip' : 'themes.pick.pick_tip', { unit: thUnit(v, item.id) }))}">${TH_TICK_ICON}</button>`
           : '';
-        return `<li class="th-q${on ? ' on' : ''}">${play}<div class="th-qbody"><p class="th-qtext">${esc(q.text)}</p>`
+        return `<li class="th-q${on ? ' on' : ''}">${play}<div class="th-qbody"><p class="th-qtext">${esc(thQuoted(thBareQuote(q.text)))}</p>`
           + `<span class="th-time">${esc(q.time || r.time || '')}</span>${thSheetTag(r.sheet)}</div>${tick}</li>`;
       }).join('')}</ul></section>`;
     }
@@ -7839,7 +8088,7 @@ function thPickedHtml(v, item, picks) {
   }
   const items = [...picks].filter((k) => found.has(k)).map((k) => {
     const { q, r } = found.get(k);
-    return `<li class="th-q on"><div class="th-qbody"><p class="th-qtext">${esc(q.text)}</p>`
+    return `<li class="th-q on"><div class="th-qbody"><p class="th-qtext">${esc(thQuoted(thBareQuote(q.text)))}</p>`
       + `<span class="th-time">${esc(r.time || '')}</span>${thSheetTag(r.sheet)}</div></li>`;
   });
   return items.length ? `<h3 class="section-label">${esc(t('themes.inspector.picked_quotes'))}</h3><ul class="th-qlist th-picked">${items.join('')}</ul>` : '';
@@ -8187,13 +8436,7 @@ function thVmenuDraw(said = '') {
     // and every case's PETs in no GET set out in a row for each participant (19 October, way 2)
     + (TH.mode === 'gets' && !thTa() ? `<button type="button" class="ghost" tabindex="-1" data-vop="bypart" title="${escAttr(GT_BY_TIP)}">${esc(t('themes.board.by_participant'))}</button>` : '')
     + '<div class="row-menu-rule"></div>'
-    + `<p class="section-label th-vhead">${esc(t('themes.board.new_head'))}</p>`
-    // on PETs a new board offers both starts (Adam, 20 October): every statement waiting in the sidebar, or
-    // every statement on the canvas as a pile in the middle
-    + (TH.mode === 'gets'
-      ? `<button type="button" class="ghost" tabindex="-1" data-vop="new" title="${escAttr(t('themes.board.new_tip'))}">${esc(t('themes.board.new'))}</button>`
-      : `<button type="button" class="ghost" tabindex="-1" data-vop="new" title="${escAttr(t('themes.board.new_empty_tip'))}">${esc(t('themes.board.new_empty'))}</button>`
-        + `<button type="button" class="ghost" tabindex="-1" data-vop="new-canvas" title="${escAttr(t('themes.board.new_canvas_tip'))}">${esc(t('themes.board.new_canvas'))}</button>`);
+    + `<button type="button" class="ghost" tabindex="-1" data-vop="new" title="${escAttr(t(TH.mode === 'gets' ? 'themes.board.new_tip' : 'themes.board.new_canvas_tip'))}">${esc(t('themes.board.new'))}</button>`;
   if (said) html += `<p class="th-vsaid">${esc(said)}${means ? ` ${meansLink(means)}` : ''}</p>`;
   // on GETs the mark of a board marked complete names the GETs, where it is drawn above
   $('th-vmenu').innerHTML = html;
@@ -8347,7 +8590,7 @@ async function thSwitch(id) {
 /* New is every card back in the pile, Duplicate a copy of this one to try another grouping. Both
    go on the canvas at once, with the name open in the menu to be typed over. */
 async function thMakeBoard(op, id = TH.meta.id) {
-  const canvas = op === 'new-canvas';
+  const canvas = op === 'new-canvas' || (op === 'new' && TH.mode !== 'gets');
   if (canvas) op = 'new';
   const data = await thBoardOp(op, op === 'duplicate' ? { id } : canvas ? { start: 'canvas' } : {});
   if (!data) return;
@@ -8366,6 +8609,42 @@ async function thMakeBoard(op, id = TH.meta.id) {
    pile's own middle, as Put all on the board lays them (nooverlap, 12 December 2026, Adam: New board's cards
    "overlap too, each card's foot running under the next card's head"). It is the board as it opens, so no step
    of undo, and the page saves it. */
+// Read legacy waiting flags once. Existing board coordinates and memberships are preserved.
+// Opening a board, including an old revision, must never itself write a new revision.
+function thMigrateLoose(v, sheets) {
+  if (!v.waits) return [];
+  const keys = thWaitingKeys(v, sheets);
+  v.waits = false;
+  v.canvasAll = true;
+  for (const k of keys) v.cards[k].wait = false;
+  return keys;
+}
+
+function thPlaceIncoming(keys) {
+  if (!keys.length) return;
+  const v = TH.v;
+  const fresh = new Set(keys);
+  const occupied = [];
+  const parents = thParents(v);
+  for (const [k, c] of Object.entries(v.cards)) {
+    if (!fresh.has(k) && parents[k] === undefined && thOnCanvas(v, k)) occupied.push({box: {x:c.x, y:c.y, ...thSize(k)}});
+  }
+  for (const g of v.groups) {
+    const layout = TH.layout[g.id];
+    if (!parents[g.id] && layout) occupied.push({box: layout.frame || layout.label});
+  }
+  for (const n of thStickies(v)) if (!n.in) occupied.push({box: {x:n.x, y:n.y, ...thSize(n.id)}});
+  const aside = thAsideBounds();
+  if (aside) occupied.push({box: aside});
+  const r = thStage().getBoundingClientRect();
+  const centre = thToWorld(r.left + r.width / 2, r.top + r.height / 2);
+  const lay = thLooseLayout(keys, thSize);
+  const box = {x: Math.round(centre.x - lay.w/2), y: Math.round(centre.y - lay.h/2), w:lay.w, h:lay.h};
+  const {dx, dy} = thFreeOffset([{box}], occupied, TH_MARGIN);
+  thLooseSet(v, keys, thSize, {x:box.x + dx, y:box.y + dy});
+  thPlace();
+}
+
 function thNewBoardLay() {
   const v = TH.v;
   // every statement on the canvas, one missing from the workbook last, as Auto-arrange of loose cards lays them
@@ -8573,6 +8852,7 @@ async function thViewRevision(rid) {
   // a GETs revision's own table, its ticks and notes (getshistory, 21 November 2026); one from before holds none
   if (data.rows && typeof data.rows === 'object') TH.v.rows = JSON.parse(JSON.stringify(data.rows));
   thWaitsRead(TH.v);
+  const incoming = thMigrateLoose(TH.v, data.sheets || []);
   TH.viewing = Object.assign(kept, { rev: data.revision });
   TH.z = Object.keys(cards);
   TH.removed = new Set();
@@ -8580,6 +8860,7 @@ async function thViewRevision(rid) {
   thClearSel();
   thPanelDrop();
   thRender();
+  thPlaceIncoming(incoming);
   thViewDraw();
 }
 
@@ -9060,7 +9341,7 @@ const thTableHead = (code) => (code.includes('.') ? code : `${code}.`);
    canvas's, for where a sub-theme's frame sits among the cards. */
 function thTableTree(v, layout, letters = true, sheets = []) {
   const parents = thParents(v);
-  const tops = gtCanvasOrder(v.groups.filter((g) => parents[g.id] === undefined));
+  const tops = gtCanvasOrder(v.groups.filter((g) => !g.aside && parents[g.id] === undefined));
   const walk = (gid, depth, i, stem, seen) => {
     const code = thTableCode(depth, i, stem, letters);
     const g = thGroup(v, gid);
@@ -9068,7 +9349,7 @@ function thTableTree(v, layout, letters = true, sheets = []) {
     let n = 0;
     for (const m of thThemeOrder(v, gid, layout)) {
       if (thIsGroup(v, m)) {
-        if (seen.has(m)) continue;
+        if (seen.has(m) || thGroup(v, m).aside) continue;
         n += 1;
         items.push({ kind: 'label', node: walk(m, depth + 1, n, code.inner, new Set([...seen, m])) });
       } else if (thOnCanvas(v, m)) items.push({ kind: 'statement', key: m });
@@ -9087,7 +9368,7 @@ function thTableTree(v, layout, letters = true, sheets = []) {
 function thTableSiblings(v, layout, under) {
   if (!under) {
     const parents = thParents(v);
-    return gtCanvasOrder(v.groups.filter((g) => parents[g.id] === undefined));
+    return gtCanvasOrder(v.groups.filter((g) => !g.aside && parents[g.id] === undefined));
   }
   return thThemeOrder(v, under, layout).filter((m) => thIsGroup(v, m) || thOnCanvas(v, m));
 }
@@ -9222,7 +9503,7 @@ function thTableStatement(v, key, parent, under = false, num = 0) {
     + `<div class="tb-cols"><p class="tb-text">${esc(c.text)}${where ? ` <span class="tb-ref">(${esc(where)})</span>` : ''}`
     + `${stacked.length ? ` <button type="button" class="tb-stacked" data-tstack="${escAttr(key)}" aria-expanded="${open ? 'true' : 'false'}" title="${escAttr(open ? t('themes.stack.again') : t('themes.stack.show'))}">${esc(t('themes.stack.count', { n: stacked.length }))}</button>` : ''}`
     + `${c.missing ? ` <span class="tb-gone">${esc(t('themes.table.gone'))}</span>` : ''}${under ? '' : thTablePairHtml(v, key)}</p>`
-    + `<p class="tb-quote">${quote ? esc(`‘${quote}’`) : ''}</p></div>${thTableMore()}</div>`;
+    + `<p class="tb-quote">${quote ? esc(thQuoted(quote)) : ''}</p></div>${thTableMore()}</div>`;
   if (open) html += stacked.filter((k) => v.cards[k]).map((k) => thTableStatement(v, k, parent, true)).join('');
   return html;
 }
@@ -9343,7 +9624,9 @@ const TH_TABLE_LOOSE = '~loose';
 function thTableBin(v) {
   const thrown = v.discarded.filter((key) => v.cards[key] && !v.cards[key].missing);
   const gone = Object.keys(v.cards).filter((key) => v.cards[key].missing);
-  if (!thrown.length && !gone.length) return '';
+  const aside = v.discarded.length || v.groups.some((g) => g.aside) ? thAsideMembers(v) : null;
+  const roots = aside ? aside.roots : [];
+  if (!thrown.length && !gone.length && !roots.length) return '';
   const locked = thLocked(v);
   const row = (key, act, label) => {
     const c = v.cards[key];
@@ -9352,12 +9635,23 @@ function thTableBin(v) {
     const where = it ? (c.who || it.kase || '') : [c.sheet, c.time].filter(Boolean).join(', ');
     return `<div class="tb-st tb-binned" data-tbin="${escAttr(key)}"><span class="tb-grip tb-nogrip" aria-hidden="true"></span>`
       + `<p class="tb-text">${esc(words || '')}${where ? ` <span class="tb-ref">(${esc(where)})</span>` : ''}</p>`
-      + (locked ? '' : `<button type="button" class="ghost small${act === 'remove' ? ' btn-remove' : ''}" data-t${act}="${escAttr(key)}">${esc(label)}</button>`)
+      + (!act || locked ? '' : `<button type="button" class="ghost small${act === 'remove' ? ' btn-remove' : ''}" data-t${act}="${escAttr(key)}">${esc(label)}</button>`)
       + '</div>';
   };
   let html = '';
-  if (thrown.length) {
-    html += `<div class="tb-rest tb-bin"><p class="tb-rest-head">${esc(t('themes.table.set_aside', { n: thrown.length }))}</p>`
+  if (thrown.length || roots.length) {
+    const tree = (id, seen) => {
+      const group = thGroup(v, id);
+      if (!group || seen.has(id)) return '';
+      seen.add(id);
+      const restore = roots.includes(id) && !locked
+        ? `<button type="button" class="ghost small" data-return-group="${escAttr(id)}">${esc(t('themes.pile.put_back'))}</button>` : '';
+      return `<div class="tb-aside-group"><strong>${esc(group.label)}</strong>${restore}`
+        + group.members.map((key) => v.cards[key] ? row(key, '', '') : tree(key, seen)).join('') + '</div>';
+    };
+    const count = aside ? [...aside.cards].filter((k) => v.cards[k] && !v.cards[k].missing && v.cards[k].kind !== 'pn').length : thrown.length;
+    html += `<div class="tb-rest tb-bin"><p class="tb-rest-head">${esc(t('themes.table.set_aside', { n: count }))}</p>`
+      + roots.map((id) => tree(id, new Set())).join('')
       + thrown.map((k) => row(k, 'restore', t('themes.pile.put_back'))).join('') + '</div>';
   }
   if (gone.length) {
@@ -9400,7 +9694,7 @@ function gtTableFace(v) {
       const marks = gtCaseMarks(row).filter((m) => !(bare && m === gtNoPets()))
         .map((m) => `<span class="gt-mark">${esc(m)}</span>`).join('');
       const kq = (row.counted || row.passage) && row.quote
-        ? `<p class="gt-tkey"><span class="gt-tlabel">${esc(t('themes.quote'))}</span><span class="gt-tq">${gtBoldHtml(row.quote.text, row.bold)}</span>`
+        ? `<p class="gt-tkey"><span class="gt-tlabel">${esc(t('themes.quote'))}</span><span class="gt-tq">“${gtBoldHtml(row.quote.text, row.bold)}”</span>`
           + `<span class="th-time">${esc(row.quote.time)}</span>${row.quote.sheet ? `<span class="th-sheet">${esc(row.quote.sheet)}</span>` : ''}</p>` : '';
       html += `<div class="tb-case"><p class="tb-who" data-tcase="${escAttr(row.kase)}" data-tget="${escAttr(g.id)}">${gtBadgeHtml(row.kase)}${esc(row.who)}${marks}</p><div class="tb-said-of">`
         + (row.items.length ? `<ul class="tb-items">${row.items.map((it) => item(it, g.id)).join('')}</ul>`
@@ -9457,7 +9751,7 @@ function gtLpetTableFace(v) {
       html += `<div class="lp-col"><p class="lp-tp" data-tcase="${escAttr(row.kase)}" data-tget="${escAttr(g.id)}">${gtBadgeHtml(row.kase)}${head}</p>`
         + `<p class="lp-k">${esc(t('themes.lpets.state'))}</p>${gtRowNoteHtml(g.id, row)}`
         + `<p class="lp-k">${esc(t('themes.lpets.key_quote'))}</p>`
-        + (q ? `<p class="lp-q">${gtBoldHtml(q.text, row.bold)}</p><p class="lp-cite">${esc([whose, q.time].filter(Boolean).join(', '))}</p>`
+        + (q ? `<p class="lp-q">“${gtBoldHtml(q.text, row.bold)}”</p><p class="lp-cite">${esc([whose, q.time].filter(Boolean).join(', '))}</p>`
           : `<p class="tb-nothing">${esc(t('themes.lpets.no_key_quote'))}</p>`)
         + `<p class="lp-k">${esc(t('themes.drawn.head'))}</p>`
         + (items.length ? `<ul class="tb-items">${items.map((it) => item(it, g.id)).join('')}</ul>`
@@ -9970,8 +10264,10 @@ function thTableBoot() {
       if (p && at) thPairMenuOpen(p, r.left, r.bottom, at.dataset.trow);
       return;
     }
+    const group = e.target.closest('[data-return-group]');
+    if (group) { thAsideReturn([], [group.dataset.returnGroup]); return; }
     const back = e.target.closest('[data-trestore]');
-    if (back) { thPutBack(back.dataset.trestore); return; }
+    if (back) { thAsideReturn([back.dataset.trestore], []); return; }
     const gone = e.target.closest('[data-tremove]');
     if (gone) { thRemove(gone.dataset.tremove); return; }
     const more = e.target.closest('[data-tmore]');
@@ -10105,6 +10401,7 @@ function thCanvasCopy(notes) {
     try { thRender(); return thCanvasCopy(notes); } finally { TH.unfolded = held; thRender(); }
   }
   const copy = $('th-world').cloneNode(true);
+  copy.querySelectorAll('.th-aside-frame').forEach((node) => node.remove());
   copy.removeAttribute('id');
   // a PET's count prints as its words, without the chevron that unfolds it on screen
   copy.querySelectorAll('.gt-unfold').forEach((el) => {
@@ -10865,6 +11162,7 @@ function thOutsideBoot() {
    it held nothing on the canvas takes the drop, a title, a body or a card's middle. */
 function thTargetAt(clientX, clientY) {
   const el = document.elementFromPoint(clientX, clientY);
+  if (el && el.closest('.th-aside-frame')) return TH.drag ? { discard: true } : null;
   // the sidebar in place of the bin (20 October): a card let go on Set aside is set aside, and on the PETs
   // board one let go anywhere else on the sidebar goes back to Not placed
   if (el && TH.drag && el.closest('#th-aside')) return { discard: true };
@@ -10919,6 +11217,7 @@ function thMergeInto(v, moving, target) {
    the pointer outlined in its tint and its title tinted. Only the strip it was lit on and the one it lights
    now are touched, so a drag that stays over one place changes nothing a frame. */
 function thHover(hit) {
+  TH.asideFrame?.el.classList.toggle('over', !!hit?.discard);
   thSideArm(!!TH.drag, hit);
   // the card a drop would stack under shows an outline
   const on = hit && hit.stack ? hit.stack : null;
@@ -11545,7 +11844,18 @@ function thDragEnd(e) {
   // what he picked up himself, rather than what came along with a label he picked up
   const handled = [...TH.sel.cards].filter((key) => d.moving.has(key));
   const lifted = d.moving;
-  if (hit && (hit.discard || hit.wait)) {
+  if (hit && hit.discard) {
+    // Restore the pickup positions before recording the marker. A sub-group
+    // returns to the same place inside its parent without rewriting its order.
+    for (const it of d.moving) {
+      const at = thIsGroup(v, it) ? thGroup(v, it) : (v.cards[it] || thSticky(v, it));
+      Object.assign(at, d.starts[it]);
+    }
+    const groups = [...TH.sel.groups].filter((id) => d.moving.has(id));
+    if (!thAsidePut(handled, groups, d.before)) { thRender(); thEase(shown, lifted); }
+    return;
+  }
+  if (hit && hit.wait) {
     // the selected cards go into the sidebar, Set aside or Not placed, and whatever came with a label goes back where it was, a
     // sticky note too, since the sidebar is for statements alone, and nothing made way
     const from = shown;
@@ -11557,12 +11867,11 @@ function thDragEnd(e) {
     if (!keys.length) { thRender(); thEase(from, lifted); return; }
     thAck(keys);
     const homes = thHomes(v, keys);
-    if (hit.discard) thDiscard(v, keys); else thSendWaiting(v, keys);
+    thSendWaiting(v, keys);
     thEmptied(v, homes);
     TH.sel.cards.clear();
-    thDone(d.before, hit.discard ? t('themes.step.set_aside', { n: keys.length })
-      : t('themes.step.back_to_unplaced', { n: keys.length }), { from, lifted });
-    thSideFlash(keys, hit.discard ? 'aside' : 'wait');
+    thDone(d.before, t('themes.step.back_to_unplaced', { n: keys.length }), { from, lifted });
+    thSideFlash(keys, 'wait');
     return;
   }
   if (hit && hit.stack) {
@@ -11675,6 +11984,16 @@ function thPointerDown(e) {
     return;
   }
   if (e.button !== 0) return;
+  if (e.target.closest('.th-aside-frame')) {
+    const unit = e.target.closest('[data-aside-id]');
+    if (!unit || e.target.closest('button') || thLocked(TH.v) || TH.asidePull) return;
+    e.preventDefault();
+    const rect = unit.getBoundingClientRect();
+    TH.asidePull = { unit, v: TH.v, pointer: e.pointerId, x: e.clientX, y: e.clientY,
+      dx: (e.clientX - rect.left) / TH.view.z, dy: (e.clientY - rect.top) / TH.view.z };
+    stage.setPointerCapture(e.pointerId);
+    return;
+  }
   if (e.target.closest('.th-del, .th-arr, .th-more, .th-sticky-del, .th-strip, .th-stackn, .th-restack, .gt-unfold')) return;
   // a click on a close pair's line opens what to do with the pair
   const link = e.target.closest('.th-pair');
@@ -11704,6 +12023,7 @@ function thPointerDown(e) {
 }
 
 function thPointerMove(e) {
+  if (TH.asidePull) { thAsidePullMove(e); return; }
   if (TH.pan) {
     TH.view.x = TH.pan.x + (e.clientX - TH.pan.x0);
     TH.view.y = TH.pan.y + (e.clientY - TH.pan.y0);
@@ -11722,6 +12042,7 @@ function thPointerMove(e) {
 }
 
 function thPointerUp(e) {
+  if (TH.asidePull) { thAsidePullEnd(e); return; }
   const stage = thStage();
   try { stage.releasePointerCapture(e.pointerId); } catch { /* already gone */ }
   if (TH.pan) { TH.pan = null; stage.classList.remove('th-panning'); return; }
@@ -11850,8 +12171,8 @@ function thMenuItems(v, item, copyable = true) {
     { label: t('themes.board.note_label'), act: 'note' }, copy);
   // Working together: a reviewer's Comment on a PET or a GET (review.js)
   if (typeof rvwLabelItems === 'function') items.push(...rvwLabelItems(v, item));
-  items.push(item.kind === 'card' ? { label: t('themes.status.name_binned'), act: 'discard', rule: true, key: 'X' }
-    : { label: t('themes.menu.delete_label'), act: 'delete', rule: true });
+  items.push({ label: t('themes.status.name_binned'), act: 'discard', rule: true, key: 'X' });
+  if (item.kind !== 'card') items.push({ label: t('themes.menu.delete_label'), act: 'delete', rule: true });
   return items;
 }
 
@@ -12013,7 +12334,7 @@ function thMenuDo(choice, row) {
   else if (choice.act === 'desc') thDescOpen(item.id);
   else if (choice.act === 'domain') gtDomainOpen(item.id);
   else if (choice.act === 'undesc') thDescRemove(item.id);
-  else if (choice.act === 'discard') thDiscardOne(item.id);
+  else if (choice.act === 'discard') { if (item.kind === 'card') thDiscardOne(item.id); else thAsidePut([], [item.id]); }
   else if (choice.act === 'delete') thDeleteLabels([item.id]);
   else if (choice.act === 'sticky') thStickyNew(item.x, item.y);
   else if (choice.act === 'bypart') gtArrangeByParticipant();
@@ -12027,6 +12348,7 @@ function thMenuDo(choice, row) {
 }
 
 function thContextMenu(e) {
+  if (e.target.closest('.th-aside-frame')) { e.preventDefault(); return; }
   if (!TH.live || TH.busy || e.target.closest('.th-ui, .th-title-edit')) return;
   const hit = e.target.closest('.th-card, .th-label, .th-sticky');
   const frame = hit ? null : thFrameAt(TH.v, TH.layout, thToWorld(e.clientX, e.clientY), null);
@@ -12114,7 +12436,11 @@ function thMenuKeys(e) {
 
 function thKeyDown(e) {
   if ($('themes').hidden) { if (TH.kqpop) thKqClose(); return; }
-  if (e.target?.closest?.('#th-phase')) return;
+  if (TH.asidePull) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); thAsidePullEnd(); }
+    return;
+  }
+  if (e.target?.closest?.('#th-phase, .th-aside-frame button')) return;
   if (thMenuKeys(e)) return;
   // a quote shown whole goes on Esc, and the canvas hears nothing more of it
   if (TH.kqpop && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); thKqClose(); return; }
@@ -12377,7 +12703,7 @@ function gtScreen(on) {
   // a participant's LPETs keep the participant picker in their tab, the GETs none (21 October)
   $('themes').classList.toggle('lpets-mode', on && !!TH.lpets);
   // the left panel's button on both screens since 20 October: Cases on GETs, Statements on PETs
-  $('th-open-cases').hidden = false;
+  $('th-open-cases').hidden = !on;
   // Settings over both boards, the app's own alone since viewbuild, GETs' rules being Project settings'
   $('th-settings').onclick = () => openSettings();
   thGuideButton();
@@ -13132,7 +13458,7 @@ function gtTableTa(v) {
       + (subs.length ? `<div class="tb-subs">${subs.map((s) => theme(s, gid, depth + 1)).join('')}</div>` : '')
       + '</div></section>';
   };
-  const tops = gtCanvasOrder(v.groups.filter((g) => parents[g.id] === undefined));
+  const tops = gtCanvasOrder(v.groups.filter((g) => !g.aside && parents[g.id] === undefined));
   let html = '<div class="tb-pets" data-tbody="">';
   if (!tops.length) html += `<p class="tb-none">${esc(t('themes.table.no_gets'))}</p>`;
   html += tops.map((gid) => theme(gid, '', 0)).join('') + '</div>';
@@ -13163,7 +13489,7 @@ function gtTableTaFlat(v) {
     for (const m of order) if (!thIsGroup(v, m) && thOnCanvas(v, m) && v.cards[m]) out.push({ id: m, kind: 'statement' });
     if (depth < 8) for (const m of order) if (thIsGroup(v, m) && m !== gid) walk(m, depth + 1);
   };
-  for (const gid of gtCanvasOrder(v.groups.filter((g) => parents[g.id] === undefined))) walk(gid, 0);
+  for (const gid of gtCanvasOrder(v.groups.filter((g) => !g.aside && parents[g.id] === undefined))) walk(gid, 0);
   for (const k of Object.keys(v.cards)) if (thOnCanvas(v, k) && parents[k] === undefined) out.push({ id: k, kind: 'statement' });
   return out;
 }
@@ -13804,7 +14130,7 @@ function gtPanelDraw(v, item, owner) {
         + `<dl class="gt-facts"><dt>${esc(t('themes.unit.pet'))}</dt><dd>${esc(pet ? pet.title : line.discarded ? t('themes.gets.binned') : t('themes.status.name_unplaced'))}</dd>`
         + `<dt>${esc(thGetWord())}</dt><dd>${esc(get ? thLabelShown(get.label) : t('themes.status.name_unplaced'))}</dd></dl>`
         + (ticks || (`<h3 class="section-label">${esc(t('themes.quote'))}</h3>`
-          + gtList(gtLineQuotes(line, gtSplit(item.id).ident).map((q) => `<li class="gt-quote">${esc(q.text)}</li>`), t('themes.inspector.no_quote'))))
+          + gtList(gtLineQuotes(line, gtSplit(item.id).ident).map((q) => `<li class="gt-quote">${esc(thQuoted(thBareQuote(q.text)))}</li>`), t('themes.inspector.no_quote'))))
         + `<h3 class="section-label">${esc(t('themes.gets.notes'))}</h3>`
         + gtList((line.notes || []).map((q) => `<li>${esc(q)}</li>`), t('themes.gets.no_notes'));
     } else {
@@ -13832,7 +14158,7 @@ function gtPanelDraw(v, item, owner) {
             + ((stacks[k] || []).length ? `<li class="gt-stacked"><span class="gt-said">${esc(t('themes.gets.stacked_under'))}</span><ul class="gt-list">`
               + `${stacks[k].map((x) => gtLineHtml(entry.lines[x])).join('')}</ul></li>` : '')), t('themes.gets.no_statements'));
         const picks = (pet.picks || []).map((k) => gtPickText(entry, k)).filter(Boolean);
-        if (picks.length && !ticks) html += `<h3 class="section-label">${esc(t('themes.gets.picks'))}</h3>` + gtList(picks.map((q) => `<li class="gt-quote">${esc(q)}</li>`), '');
+        if (picks.length && !ticks) html += `<h3 class="section-label">${esc(t('themes.gets.picks'))}</h3>` + gtList(picks.map((q) => `<li class="gt-quote">${esc(thQuoted(thBareQuote(q)))}</li>`), '');
       }
     }
   } else if (thTa()) {
@@ -13993,7 +14319,7 @@ function gtAlsoTargets(v, key) {
   const kin = Object.keys(v.cards).filter((k) => gtBase(k) === base && !v.discarded.includes(k));
   if (TH.lpets) {
     const held = new Set(kin.map((k) => gtLpetOf(parents, k)).filter(Boolean));
-    return gtCanvasOrder(v.groups.filter((g) => parents[g.id] === undefined)).map((gid) => thGroup(v, gid))
+    return gtCanvasOrder(v.groups.filter((g) => !g.aside && parents[g.id] === undefined)).map((gid) => thGroup(v, gid))
       .filter((g) => g && !held.has(g.id));
   }
   const held = new Set(kin.map((k) => parents[k]).filter(Boolean));
@@ -14196,17 +14522,7 @@ function thListDraw() {
 
 function thAsideDraw() {
   const box = $('th-aside');
-  const v = TH.v;
-  if (!box || !v) return;
-  const folds = thSideFoldsRead();
-  const all = thAsideKeys(v);
-  const keys = thSideKeys('aside');
-  let html = thSideHead('aside', t('themes.status.name_binned'), all.length, folds.aside);
-  if (folds.aside && keys.length) html += `<ul class="ts-list" data-tslist="aside">${keys.map((k) => thSideRow(v, k, 'aside')).join('')}</ul>`;
-  box.classList.toggle('open', !!folds.aside);
-  const top = box.scrollTop;
-  box.innerHTML = html;
-  box.scrollTop = top;
+  if (box) box.hidden = true;
 }
 
 /* The left edge tab (toolbar10, 16 November 2026, Adam): one name on every board, Not placed, what is not on the
@@ -14241,12 +14557,12 @@ function thDoorCount() {
   const b = $('th-open-cases');
   if (!b) return;
   const pets = !thGets();
-  const name = t('themes.left.name');
+  const name = pets ? t('themes.left.name') : t('themes.left.sources');
   const word = b.querySelector('.th-edge-word');
   if (word) word.textContent = name;
   b.title = TH.casesOpen ? t('themes.side.hide', { name }) : t('themes.side.show', { name });
   const n = TH.v ? thLeftCount() : 0;
-  b.setAttribute('aria-label', t('themes.side.door_label', { name, n }));
+  b.setAttribute('aria-label', pets ? t('themes.side.door_label', { name, n }) : name);
   let badge = b.querySelector('.th-door-n');
   if (!badge && typeof document.createElement === 'function') {
     badge = document.createElement('span');
@@ -14256,7 +14572,7 @@ function thDoorCount() {
   }
   if (badge) {
     badge.textContent = String(n);
-    badge.hidden = !TH.v;
+    badge.hidden = !TH.v || !pets;
   }
   const head = $('th-cpanel') && $('th-cpanel').querySelector('.th-pname');
   if (head) head.textContent = name;
@@ -14512,8 +14828,16 @@ function thSideBoot() {
   $('th-status-counts').addEventListener('click', (e) => {
     const stat = e.target.closest('[data-stat]');
     if (!stat) return;
-    if (stat.dataset.stat === 'unplaced' && TH.mode !== 'gets') thListOpenAt('wait');
-    else if (stat.dataset.stat === 'binned') thListOpenAt('aside');
+    const aside = stat.dataset.stat === 'binned';
+    if (!aside && stat.dataset.stat !== 'unplaced') return;
+    if (TH.face === 'table') {
+      const foot = document.querySelector(aside ? '#th-table .tb-bin' : '#th-table .tb-loose');
+      if (foot) foot.scrollIntoView({block: 'center'});
+      return;
+    }
+    const loose = aside ? [] : thLooseCards(TH.v);
+    const box = aside ? thAsideBounds() : loose.length && TH.v.cards[loose[0]];
+    if (box) thMapGlide(box.x - 60, box.y - 90);
   });
 }
 
@@ -14532,7 +14856,8 @@ function thSelectAll() {
 }
 
 function gtCasesStored() {
-  try { return localStorage.getItem(TH.mode === 'gets' ? GT_CASES_KEY : TH_SIDE_KEY) !== 'closed'; } catch { return true; }
+  if (!thGets()) return false;
+  try { return localStorage.getItem(GT_CASES_KEY) === 'open'; } catch { return false; }
 }
 
 function gtCasesKeep() {
@@ -14541,7 +14866,7 @@ function gtCasesKeep() {
 
 /* the panel at the left of the canvas: the Cases panel on GETs, and on PETs the statements' sidebar (20 October) */
 function gtCasesOpen(keep = true) {
-  if (!TH.live) return;
+  if (!TH.live || !thGets()) return;
   TH.casesOpen = true;
   $('th-cpanel').hidden = false;
   gtDoorDraw();
@@ -15365,7 +15690,7 @@ function gtTable(v) {
   const parents = thParents(v);
   const inside = gtInside();
   const cases = ((TH.gets && TH.gets.cases) || []).filter((c) => inside.has(c.case));
-  return gtCanvasOrder(v.groups.filter((g) => parents[g.id] === undefined)).map((gid) => {
+  return gtCanvasOrder(v.groups.filter((g) => !g.aside && parents[g.id] === undefined)).map((gid) => {
     const g = thGroup(v, gid);
     const under = gtItems(v, gid);
     const rows = cases.map((c) => {
@@ -15389,7 +15714,11 @@ const gtCaseMarks = (row) => [thTa() ? '' : row.none ? gtNoPets() : row.open ? g
 /* A key quote's words with his bold in it (lpetmarks, 12 November 2026), each of his spans a <b>: made on
    Trajectories and kept on the LPET table's row against the quote as the row keeps it, the words this table shows */
 function gtBoldHtml(text, bold) {
-  const s = String(text || '');
+  const raw = String(text || '');
+  const body = thBareQuote(raw);
+  const cut = raw.indexOf(body);
+  const s = thSpeech(body);
+  bold = (bold || []).filter(Array.isArray).map(([a,b]) => [Math.max(0,a-cut),Math.min(s.length,b-cut)]);
   let out = '';
   let at = 0;
   for (const [a, b] of (bold || []).filter((x) => Array.isArray(x) && x[0] < x[1]).sort((x, y) => x[0] - y[0])) {
@@ -15771,7 +16100,7 @@ function gtTickHtml(v, key, parents) {
         + ` data-gtick="${escAttr(q.key)}" data-gget="${escAttr(get.id)}" data-gcase="${escAttr(kase)}"${locked ? ' disabled' : ''}`
         + ` aria-pressed="${on ? 'true' : 'false'}" title="${escAttr(on ? (kq.chosen ? t('themes.gets.tick_chosen') : t('themes.gets.tick_auto'))
           : t('themes.gets.tick_other', { who: (gtCase(kase) || { who: kase }).who, label: thLabelShown(get.label) }))}">${TH_TICK_ICON}</button>`
-        + `<span class="gt-tickq"><span class="gt-quote">${esc(q.text)}</span><span class="th-time">${esc(q.time)}</span>`
+        + `<span class="gt-tickq"><span class="gt-quote">${esc(thQuoted(thBareQuote(q.text)))}</span><span class="th-time">${esc(q.time)}</span>`
         + `${picked.has(q.key) ? `<span class="gt-pickmark">${esc(t('themes.gets.pick'))}</span>` : ''}</span></li>`;
     }).join('') + '</ul>';
 }
@@ -15876,6 +16205,7 @@ function gtPrintDraw() {
   if ($('gt-print-word')) $('gt-print-word').hidden = !(thTa() && !TH.lpets && p.what === 'table' && !p.gid);
   // Participants table, for the GET table, the trail and all of it, never the canvas, one GET's trail or a
   // participant's LPETs, whose columns are their timepoints (pbioexport)
+  $('gt-print-aside').hidden = !['table','all'].includes(p.what);
   if ($('gt-print-people-row')) $('gt-print-people-row').hidden = !gtPeopleShown(p);
   // and under it One row each or In sum and the categories that go (demobuild, demographics.js)
   if (typeof dmPrintDraw === 'function') dmPrintDraw(gtPeopleShown(p), TH.root || '');
@@ -15897,6 +16227,7 @@ function gtPrintUrl(p, notes) {
   // a participant's LPETs print from their own file (21 October)
   if (TH.lpets) Object.assign(q, { workbook: TH.path, lpets: '1' });
   if (notes) q.notes = '1';
+  q.binned = thIncluded('export_binned') ? '1' : '0';
   q.sending = thIncluded('export_for_sending') ? '1' : '0';
   q.descriptions = thIncluded('export_descriptions') ? '1' : '0';
   q.participants = gtPeopleSent(p) ? '1' : '0';
@@ -15945,7 +16276,7 @@ async function gtPdfGo(p = TH.printing, notes = $('gt-print-notes').checked) {
   let made = null;
   try {
     made = await api('/api/gets-boards', { root: TH.root || '', board: TH.meta.id, op: 'pdf', what: p.gid ? 'trail' : p.what,
-      detail: p.detail, notes, get: p.gid || '', sending: thIncluded('export_for_sending'),
+      detail: p.detail, notes, get: p.gid || '', binned: thIncluded('export_binned'), sending: thIncluded('export_for_sending'),
       descriptions: thIncluded('export_descriptions'), participants: gtPeopleSent(p),
       ...(TH.lpets ? { workbook: TH.path, lpets: '1' } : {}) });
   } catch (err) {
@@ -15972,7 +16303,7 @@ async function gtWordGo(p, notes) {
   let made = null;
   try {
     made = await api('/api/gets-boards', { root: TH.root || '', board: TH.meta.id, op: 'word', detail: p.detail, notes,
-      sending: thIncluded('export_for_sending'), descriptions: thIncluded('export_descriptions'),
+      binned: thIncluded('export_binned'), sending: thIncluded('export_for_sending'), descriptions: thIncluded('export_descriptions'),
       participants: gtPeopleSent(p), ...(TH.lpets ? { workbook: TH.path, lpets: '1' } : {}) });
   } catch (err) {
     exportFailed(err);

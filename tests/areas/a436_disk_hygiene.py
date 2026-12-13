@@ -206,6 +206,15 @@ def test_disk_hygiene():
                        "idiograph-tests-live", "idiograph-tests-new", "other-old"],
               str(left))
 
+        # A path with spaces must reach the driver even when no Mac browser exists.
+        if "IDIOGRAPH_CHROME" not in os.environ:
+            chosen = tdir / "Test Browser" / "chrome.exe"
+            probe = support.run_browser([sys.executable, "-c", "import os; print(os.environ['IDIOGRAPH_CHROME'])"],
+                                        chrome=chosen)
+            check("436: the browser driver inherits the selected executable without changing the parent",
+                  probe.returncode == 0 and probe.stdout.strip() == str(chosen) and "IDIOGRAPH_CHROME" not in os.environ,
+                  probe.stderr)
+
         # a run's scratch folder goes with the run
         seen = {}
         try:

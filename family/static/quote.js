@@ -30,6 +30,7 @@ function assembleQuote(pieces, text) {
   const parts = mergePieces(pieces, text)
     .map((p) => text.slice(p.start, p.end).replace(/\s+/g, ' ').trim())
     .filter(Boolean);
+  // Sift's extract helper expects the historical wrapping contract.
   return parts.length ? `"${parts.join(' … ')}"` : '';
 }
 
@@ -167,10 +168,20 @@ function quoteReach(quote, texts, home) {
       // a new passage only once this one holds a piece, and never past the texts
       if ((turn !== t && i === 0) || turn >= list.length) continue;
       const { flat: words, at } = flat(turn);
-      const k = words.indexOf(wants[i], start);
+      // After an omission the analyst may reopen reported speech at the first
+      // retained word. Prefer a literal match. The mark must be in the omitted text.
+      let want = wants[i];
+      let k = words.indexOf(want, start);
+      if (k < 0 && i && want.startsWith('"')) {
+        const mark = words.indexOf('"', start);
+        if (mark < 0) continue;
+        want = want.slice(1).trimStart();
+        k = words.indexOf(want, mark + 1);
+        if (k > 0 && /[\p{L}\p{N}]/u.test(words[k - 1])) continue;
+      }
       if (k < 0) continue;
-      const rest = find(i + 1, turn, k + wants[i].length);
-      if (rest) return [{ turn, start: at[k], end: at[k + wants[i].length - 1] + 1 }].concat(rest);
+      const rest = find(i + 1, turn, k + want.length);
+      if (rest) return [{ turn, start: at[k], end: at[k + want.length - 1] + 1 }].concat(rest);
     }
     failed.add(key);
     return null;
@@ -195,7 +206,8 @@ function assembleAcross(groups) {
       if (words) parts.push(words);
     }
   }
-  return parts.length ? `"${parts.join(' \u2026 ')}"` : '';
+  // Q and paste store the same excerpt. Only the report supplies outer marks.
+  return parts.join(' … ');
 }
 
 if (typeof module !== 'undefined' && module.exports) {

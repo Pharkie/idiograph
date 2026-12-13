@@ -240,4 +240,8 @@
     block(breakable: false, above: 0pt, below: 0pt, { heading; if part.items.len() > 0 { row(part.items.first()) } })
     for s in part.items.slice(1) { row(s) }
   }
+  if "aside" in d {
+    block(above: 16pt, below: 6pt, sticky: true, text(size: 12pt, d.aside.heading))
+    pets-blocks(d.aside.themes, d.empty)
+  }
 }

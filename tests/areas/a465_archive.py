@@ -277,7 +277,7 @@ def test_archive(scratch: Path):
     home = base / "home"
     (home / "Documents").mkdir(parents=True)
     port = free_port()
-    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), IDIOGRAPH_STAY_OPEN="1", IDIOGRAPH_CHROME=str(exe))
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), IDIOGRAPH_STAY_OPEN="1")
     logf = (base / "server.log").open("w", encoding="utf-8")
     server = subprocess.Popen([support.sys.executable, str(support.source("server.py")), "--port", str(port), "--no-browser",
                                "--root", str(root), "--config", str(cfg)], env=env, stdout=logf, stderr=logf)
@@ -293,7 +293,7 @@ def test_archive(scratch: Path):
         argv = [node, str(support.source("tests/areas/a465_archive.mjs")), f"http://127.0.0.1:{port}/"]
         if os.environ.get("ARCHIVE_SHOT"):
             argv.append(os.environ["ARCHIVE_SHOT"])
-        ran = support.run_browser(argv, timeout=200)
+        ran = support.run_browser(argv, timeout=200, chrome=exe)
         try:
             s = json.loads(ran.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):

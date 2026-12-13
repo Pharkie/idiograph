@@ -261,14 +261,28 @@ const ok7 = besideRefusal(at(3), at(7));
 S.pending.push(piece(7, 'I felt 100% awake'));
 console.log(JSON.stringify({ w3: wash(3), w5: wash(5), w7: wash(7), w9: wash(9), marked, quote: pendingQuote(),
   ok5, no7, no4, no8, ok7,
+  speech: DATA.speech.map(([q, text]) => quoteSpans(q, text).map(p => text.slice(p.start, p.end))),
   reach: quoteReach(DATA.span, [3, 5, 7].map((n) => rowText(at(n))), 0) }));
 """
-    data = dict(wb_mod.read_case(book), span=SPAN)
+    text = 'I said, "well, we could wait. Yes, let’s go", then we left. Later I waved.'
+    speech = [
+        ('"I said … "Yes, let’s go", then we left. … I waved."', text, ['I said', 'Yes, let’s go", then we left.', 'I waved.']),
+        ('I said ... “Yes, let’s go”', text, ['I said', 'Yes, let’s go']),
+        ('I said … "Yes, let’s go"', 'I said "Yes, let’s go"', ['I said', '"Yes, let’s go']),
+        ('I said … "Yes, let’s stay"', text, []),
+        ('I said … "Yes, let’s go"', 'I said it. Yes, let’s go', []),
+        ('I said … "ait"', text, []),
+    ]
+    data = dict(wb_mod.read_case(book), span=SPAN, speech=speech)
     ran = support.run_node(harness.replace("__DATA__", json.dumps(data)), scratch, "a301-page.js")
     if ran.returncode != 0:
         check("301: the page's pieces run in node", False, ran.stderr.strip()[:600])
         return
     got = json.loads(ran.stdout)
+    for (q, text, expected), page in zip(speech, got["speech"], strict=True):
+        book_parts = [text[a:b] for _, a, b in wb_mod.quote_reach(q, [text])]
+        check("301: speech marks across an omission, literal words only " + q,
+              page == book_parts == expected, str((page, book_parts, expected)))
     # row 5's own quote, written above, runs on into row 7 too
     check("301: the wash lies on each passage the quote draws from, on its own passage as its statement's and on the "
           "next two as the statement of row 3's, beside row 5's own quote, which runs on into row 7",
@@ -282,7 +296,7 @@ console.log(JSON.stringify({ w3: wash(3), w5: wash(5), w7: wash(7), w9: wash(9),
           got["marked"][:400])
     check("301: the quote built across three passages takes them in order, an ellipsis at every gap, the "
           "interviewer's words never in it",
-          got["quote"] == SPAN, got["quote"])
+          got["quote"] == SPAN[1:-1], got["quote"])
     check("301: a piece in the next passage is taken, one in the interviewer's turn, in Hollis's passage or past the "
           "next is refused with its line, and one past the next is taken once the next holds a piece",
           got["ok5"] == "" and got["ok7"] == "" and got["no7"] == "A quote can take in only the passage just before or "

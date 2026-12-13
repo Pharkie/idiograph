@@ -740,7 +740,7 @@ def end_listed(listed: dict[int, tuple[int, str]]) -> list[int]:
 BROWSER_LOOKS = (0.1, 0.2, 0.4)  # seconds between the first looks at a browser's helpers; every 0.5 after them
 
 
-def run_browser(cmd: list, timeout: float = 120) -> subprocess.CompletedProcess:
+def run_browser(cmd: list, timeout: float = 120, *, chrome: Path | None = None) -> subprocess.CompletedProcess:
     """`subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)` for a headless browser, which starts
     helper processes of its own: when the run finishes, times out or is interrupted, the browser and its helpers are
     killed, so no helper outlives the check (diskhygiene, 20 November 2026). The helpers are listed while the browser
@@ -751,7 +751,12 @@ def run_browser(cmd: list, timeout: float = 120) -> subprocess.CompletedProcess:
     helper of its still holds its output open, the helpers are ended at once rather than waiting out `timeout`. The
     browser stays in this process's group, so a kill of the group takes it too. A run that outlasts `timeout` raises
     `subprocess.TimeoutExpired`, as `subprocess.run` does."""
-    kid = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    # The node driver starts Chrome. It runs separately from the app server.
+    env = None
+    if chrome is not None:
+        env = os.environ.copy()
+        env.setdefault("IDIOGRAPH_CHROME", str(chrome))
+    kid = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
     listed: dict[int, tuple[int, str]] = {}
 
     def look() -> bool:

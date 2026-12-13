@@ -9015,19 +9015,23 @@ def api_edit_turn(body: dict) -> dict:
                 copies = shift_written(path, plans, copies, turn=True)
             if result["text_changed"]:
                 # a call that changes words carries them to the copies' spans as well as the time (spanfix)
-                copies = spans_reread(path, sheet, row, copies)
+                copies = spans_reread(path, sheet, row, copies, result["corrections"])
     answer = {"sheet": sheet, "row": row, "changed": result["changed"], "text": result["text"],
               "runs": result["runs"], "dropped": result["dropped"],
               "seconds": result["seconds"], "time": result["time"],
               # what changed, the words, the timecode or both, so an answer says that alone (timeshift)
               "text_changed": result["text_changed"], "time_changed": result["time_changed"],
               "old_time": result["old_time"], "copies": copies}
+    if row in result["annotations"]:
+        answer["annotations"] = result["annotations"][row]
+    if result["annotations"]:
+        answer["related"] = [dict(fields, row=r) for r, fields in result["annotations"].items() if r != row]
     if body.get("dry_run") is True:
         answer.update(dry_run=True, old=result["old"])
     return answer
 
 
-def spans_reread(path: Path, sheet: str, row: int, out: dict) -> dict:
+def spans_reread(path: Path, sheet: str, row: int, out: dict, corrections=None) -> dict:
     """The spans of every copy of the participant's statements read again once a passage's words are corrected and
     saved (`gets.spans_reread`, spanfix, 21 November 2026: a call that changed the words carried only the time, if
     any, to the copies, so a quote taking in the passages beside its own kept the span the old words gave). Each file
@@ -9041,7 +9045,8 @@ def spans_reread(path: Path, sheet: str, row: int, out: dict) -> dict:
     for kind in kinds:
         try:
             with copy_scope(kind, path, root):
-                done = gets_mod.spans_reread(root, path, sheet, row, lpets_books(path) if kind == "lpets" else None)
+                done = gets_mod.spans_reread(root, path, sheet, row, lpets_books(path) if kind == "lpets" else None,
+                                             corrections=corrections)
         except Exception as exc:  # noqa: BLE001  the workbook is saved, so the answer says so
             failed.append(i18n.t("server.turn_words_copies_unfollowed", names=COPY_NAMES[kind], exc=copy_exc(exc)))
             continue
@@ -10487,7 +10492,7 @@ def gets_head(root: Path | None, rows: list[dict] | None = None) -> dict | None:
     # `themes`, the group themes on the Current board, else on the board on the canvas, the groups no other
     # group holds, for the project's card on Home (the split's pages)
     shown = themes_mod.find_version(data, chosen or (data or {}).get("current")) or {}
-    groups = [g for g in shown.get("groups") or [] if isinstance(g, dict)]
+    groups = [g for g in themes_mod.active_only(shown).get("groups") or [] if isinstance(g, dict)]
     inside = {m for g in groups for m in g.get("members") or []}
     tops = [g for g in groups if g.get("id") not in inside]
     # how far its own stages are decided, the researcher's marks beside the counts (dashcounts)
@@ -10874,7 +10879,7 @@ def gets_pdf_place(root: Path, body: dict) -> dict:
     with writing(root=root):
         made = print_pdf.write_gets(root, books, read_project(root), board, what=str(body.get("what") or "table"),
                                     detail=str(body.get("detail") or "full"), notes=body.get("notes") in (True, 1, "1"),
-                                    get=str(body.get("get") or "") or None, sending=export_sending(body),
+                                    get=str(body.get("get") or "") or None, binned=export_tick(body, "binned", "export_binned"), sending=export_sending(body),
                                     dry_run=body.get("dry_run") is True, descriptions=export_descriptions(body),
                                     researcher=researcher_name(), people=people_printed(root, body), **whose)
     out = {"pdf": made["name"], "shown": [made["name"]], "path": made["path"], "name": made["name"],
@@ -10897,7 +10902,7 @@ def gets_word_write(root: Path, body: dict) -> dict:
     whose = dict(heading=themes_print.case_title(case_label(book)), folder=Path(book).parent) if book else {}
     with writing(root=root):
         made = gets_word.write(root, gets_books(root), read_project(root), board, detail=str(body.get("detail") or "full"),
-                               notes=body.get("notes") in (True, 1, "1"), sending=export_sending(body),
+                               notes=body.get("notes") in (True, 1, "1"), binned=export_tick(body, "binned", "export_binned"), sending=export_sending(body),
                                descriptions=export_descriptions(body), author=researcher_name(),
                                dry_run=body.get("dry_run") is True, people=people_printed(root, body), **whose)
     return {"word": made["name"], "shown": [made["name"]], "path": made["path"], "name": made["name"],
@@ -11020,7 +11025,7 @@ def gets_print_page(query: dict) -> tuple[int, str]:
                                         what=str(query.get("what") or "table"), detail=str(query.get("detail") or "full"),
                                         notes=str(query.get("notes") or "") == "1", get=str(query.get("get") or "") or None,
                                         auto=str(query.get("auto") or "") != "0", audio=gets_audio(books),
-                                        sending=export_sending(query), descriptions=export_descriptions(query),
+                                        binned=export_tick(query, "binned", "export_binned"), sending=export_sending(query), descriptions=export_descriptions(query),
                                         researcher=researcher_name(), people=people_printed(root, query),
                                         heading=heading)
     except srv.OutsideRoot as exc:
@@ -12607,14 +12612,14 @@ def api_themes_export(body: dict) -> dict:
         return {"word": shown, "shown": [shown], "paths": [srv.display_path(srv.rel_path(Path(made["path"])))],
                 "dated": made["dated"], "counts": made["counts"], "version": made["version"], "labels": labels}
     if body.get("dry_run") is True:
-        _text, board = themes_mod.draft_markdown(path, case, vid, labels, export_stacked(body))
+        _text, board = themes_mod.draft_markdown(path, case, vid, labels, export_stacked(body), binned=export_includes(body)[1])
         files = [themes_mod.draft_path(path, board["name"]), export_mod.output_path(path)]
         shown = [case_relative(path, f) for f in files]
         return {"dry_run": True, "markdown": shown[0], "csv": shown[1], "shown": shown,
                 "there": [x for x, f in zip(shown, files) if f.exists()],
                 "version": themes_mod.summary(board), "labels": labels}
     with writing(path, export=True):
-        draft = themes_mod.write_draft(path, case, vid, labels, stacked=export_stacked(body))
+        draft = themes_mod.write_draft(path, case, vid, labels, stacked=export_stacked(body), binned=export_includes(body)[1])
         tps = project_timepoints(path)
         # at a timepoint, that timepoint's statements alone, labelled from this board
         here = [(t["n"], t["label"]) for t in tps if t["n"] == themes_mod.timepoint_now()] if longitudinal(tps) else None

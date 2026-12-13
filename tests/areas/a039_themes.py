@@ -13,6 +13,121 @@ from .support import DEMO_SHEET, ISO_OFFSET, add_second_sheet, check, demo_copy,
 import idiograph_routes
 
 
+def check_group_aside(scratch):
+    import themes
+
+    top, stacked, loose, old = [f"Initial:{i}:1" for i in range(1, 5)]
+    board = themes.normalise({
+        "cards": {k: {"text": k, "x": i} for i, k in enumerate((top, stacked, loose, old))},
+        "groups": [{"id": "a", "members": ["b", loose]},
+                   {"id": "b", "label": "Nested", "members": ["c"], "x": 50, "note": "Keep me"},
+                   {"id": "c", "members": [top]}],
+        "stacks": {top: [stacked]}, "discarded": [old],
+        "notes": [{"id": "n", "in": "c", "text": "Inside"}],
+        "picks": {"a": [stacked, loose], "c": [top]}, "quoted": {stacked: "Quote"},
+    })
+    board["rows"] = {"a": {"case": {"note": "Shown"}}, "b": {"case": {"note": "Kept"}}}
+    path = scratch / "legacy.themes.json"
+    original = json.dumps({"schema": 1, "versions": [board]}).encode()
+    path.write_bytes(original)
+    loaded = themes.read_file(path)["boards"][0]
+    check("opening a legacy board adds no aside flags and writes nothing",
+          path.read_bytes() == original and all("aside" not in g for g in loaded["groups"])
+          and themes.active_board(loaded) == board and board["picks"]["a"] == [stacked, loose])
+    saved, changed = themes.set_groups_aside(loaded, ["c", "b", "b", "missing"])
+    state = json.loads(json.dumps(themes.board_state(saved)))
+    check("a selected subtree has one marker, independently of discarded cards, even through History",
+          changed == ["b"] and themes.aside_members(state) == ({"b", "c"}, {top, stacked})
+          and state["discarded"] == [old] and state["picks"] == board["picks"]
+          and themes.places_print(saved) != themes.places_print(board) and loaded == board)
+    active = themes.active_board(state)
+    check("the active view excludes the subtree, its stack, picks, sticky and table row",
+          [g["id"] for g in active["groups"]] == ["a"] and active["groups"][0]["members"] == [loose]
+          and set(active["cards"]) == {loose, old} and active["discarded"] == [old]
+          and active["picks"] == {"a": [loose]} and not active.get("quoted")
+          and not active.get("notes") and not active.get("stacks") and set(active["rows"]) == {"a"})
+    restored, changed = themes.set_groups_aside(state, ["b"], aside=False)
+    check("putting a group back restores its original place, descendants, stack, picks and rows",
+          changed == ["b"] and restored == themes.board_state(board)
+          and themes.places_print(restored) == themes.places_print(board))
+    outer, _ = themes.set_groups_aside(saved, ["a"])
+    back, changed = themes.set_groups_aside(outer, ["a", "b"], aside=False)
+    check("a child already set aside stays aside when the parent comes back",
+          changed == ["a"] and back == saved)
+
+
+def check_aside_exports(scratch):
+    import canvas_out
+    import gets
+    import gets_print
+    import gets_word
+    import themes
+    import themes_print
+    import themes_word
+
+    root = scratch / "aside-exports"
+    book = demo_copy(root, "Juno", "Juno - EN & ES.xlsx")
+    read = themes.read_cards(book)
+    board = themes.blank_version(read["cards"])
+    main, hidden, under, single = [c["key"] for c in read["cards"][:4]]
+    board.update(groups=[{"id": "g1", "label": "Active", "members": [main, "g2"]},
+                         {"id": "g2", "label": "Shelved", "members": ["g3"], "aside": True},
+                         {"id": "g3", "label": "Kept nested", "members": [hidden]}],
+                 stacks={hidden: [under]}, discarded=[single])
+    themes.write(book, {"boards": [board], "current": board["id"], "schema": themes.SCHEMA})
+    path = themes.themes_path(book)
+    original = path.read_bytes()
+    state = themes.state(book, "Juno")
+    canvas = canvas_out.typst_data(state, "Juno")
+    check("the full board keeps grouped cards apart from individual discards while the printed canvas omits both",
+          state["aside_ids"] == ["g2", "g3"] and set(state["aside_cards"]) == {hidden, under}
+          and state["discarded"] == [single] and [g["id"] for g in canvas["groups"]] == ["g1"]
+          and [c["key"] for c in canvas["cards"]] == [main])
+    active = themes.outline(read, board)
+    check("hidden groups do not count as PETs or subthemes and their statements never return as unplaced",
+          themes.tops_of(board) == 1 and themes.placed_order(board) == [main] and "aside_groups" not in active
+          and active["themes"][0]["under"] == 1 and active["themes"][0]["themes"] == []
+          and not {hidden, under} & {s["key"] for s in active["unplaced"]})
+    snap = gets.snapshot_read(book)
+    check("the GETs source keeps the statement records with their aside status and no active PET",
+          [g["id"] for g in snap["pets"]] == ["g1"] and snap["lines"][under]["stacked"] == hidden
+          and all(snap["lines"][k]["discarded"] and not snap["lines"][k]["pet"] for k in [single, hidden, under]))
+    appendix = themes.outline(read, board, binned=True)
+    child = appendix["aside_groups"][0]["themes"][0]
+    check("only the optional PETs appendix contains the nested group and its stack",
+          child["id"] == "g3" and child["statements"][0]["stacked"][0]["key"] == under
+          and "aside" not in themes_print.typst_data(book, "Juno")
+          and themes_print.typst_data(book, "Juno", binned=True)["aside"]["themes"][0]["label"] == "Shelved")
+    for tick in [False, True]:
+        outputs = [themes_print.page(book, "Juno", binned=tick), themes.draft_markdown(book, "Juno", binned=tick)[0],
+                   str(themes_word.blocks("Juno", appendix, binned=tick))]
+        check(f"PETs HTML, Markdown and Word respect the appendix tick ({tick})",
+              all(("Kept nested" in text) == tick for text in outputs))
+    group = {"id": "G1", "label": "Shown", "members": ["G2"]}
+    aside = {"id": "G2", "label": "Set group", "aside": True, "members": ["G3"]}
+    card = "Juno/es/Initial:3:0"
+    held = {"id": "G3", "label": "Nested group", "members": [card]}
+    line = {"text": "Hidden words", "sheet": "Initial", "row": 3, "quotes": ["Hidden quote"]}
+    study = {"cases": {"Juno": {"lines": {"Initial:3:0": line}}}}
+    board = {"cards": {card: {}}, "groups": [group, aside, held],
+             "rows": {"G1": {"Juno": {"quote": "Initial:3:0"}}}}
+    parts = {"data": study, "board": board, "inside": ["Juno"], "changed": set(), "books": {}}
+    table = gets.table(study, board, ["Juno"])
+    check("GETs counts, table and agent outline omit the hidden subtree",
+          gets.count(board, "G1", {"Juno"}) == 0 and len(table) == 1 and table[0]["count"] == 0
+          and not table[0]["rows"][0]["items"] and not table[0]["subs"]
+          and "Hidden words" not in str(gets.ai_outline(study, board, ["Juno"], 1)))
+    restored, _ = themes.set_groups_aside(board, ["G2"], aside=False)
+    check("a saved quote from a set-aside group returns when the group does",
+          not table[0]["rows"][0]["quote"]
+          and gets.table(study, restored, ["Juno"])[0]["rows"][0]["quote"]["text"] == "Hidden quote")
+    check("the optional GETs appendix preserves both levels and the card while the active Word table omits them",
+          [r["depth"] for r in gets_print.aside_appendix(parts)["rows"]] == [0, 1, 2]
+          and "Hidden words" not in str(gets_word.blocks({}, parts))
+          and "Hidden words" in str(gets_word.blocks({}, parts, binned=True))
+          and path.read_bytes() == original)
+
+
 def test_themes(scratch):
     print("\n39. Themes: the cards, the pile, the merge, the themes file, the routes and the canvas")
     import http.server
@@ -23,6 +138,8 @@ def test_themes(scratch):
     import server as server_mod
     import themes as themes_mod
 
+    check_group_aside(scratch)
+    check_aside_exports(scratch)
     root = scratch / "themes-root"
     work = demo_copy(root, "Juno", "Juno - EN & ES.xlsx")
     add_second_sheet(work)

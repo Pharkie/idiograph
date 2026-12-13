@@ -138,7 +138,7 @@ const html = gtUnfoldHtml('Hale/g1', v.cards['Hale/g1']);
 const at = (s) => html.indexOf(s);
 out.html = { own: at('Turning the beds in March') > 0 && at('Leaving it fallow a year') > 0,
   sub: at('First frost') > at('Leaving it fallow a year'), subLine: at('Frost on the leeks') > at('First frost'),
-  quote: html.includes('‘the ground tells you when’') && html.includes('‘black by the morning’'),
+  quote: html.includes('“the ground tells you when”') && html.includes('“black by the morning”'),
   time: html.includes('3:10') && html.includes('9:45'),
   stacked: at('A second year fallow') > at('Leaving it fallow a year') && html.slice(at('Leaving it fallow a year'), at('A second year fallow')).includes('gt-ustack'),
   stackOnce: html.split('A second year fallow').length === 2,

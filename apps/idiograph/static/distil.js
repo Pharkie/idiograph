@@ -11257,8 +11257,8 @@ const selBarOn = () => !!$('sel-bar') && !$('sel-bar').hidden;
    hers and Adam's alike. The box holds the plain text of the cell with every run flattened, and
    `Cmd + Enter` saves it.
 
-   Nothing else moves. The statement fields, the pace clock, the speaker, the timecode and the
-   playhead are all left where they are, and only the transcript cell is written. The
+   A correction can also change a quote held by this passage or a neighbouring one. Save pending
+   fields first, then take the changed pairs and their versions from the same reply. The
    server keeps the cell's style, adds no fill, finds every highlight again by phrase and records
    the old and the new text in the progress file. The raw source a case was built from is not
    touched, which is the same gap a trim leaves. */
@@ -11335,8 +11335,35 @@ function closeEditor() {
   if (!$('work').hidden) focusEntry();
 }
 
-/* The endpoint takes the whole text and hands back the row as the reader renders it, so one turn
-   is redrawn and the sheet is not rebuilt. Undo comes back through here with the old text, which
+/* A quote spanning passages belongs to the row holding its statement. Update every owner before
+   repainting, since kqLayer reads the neighbours and uses the live fields for the current row. */
+function editAnnotations(row, data) {
+  const changes = new Map();
+  if (data.annotations) changes.set(row, data.annotations);
+  for (const fields of data.related || []) {
+    const owner = rowByKey(`${row.sheet}:${fields.row}`);
+    if (owner) changes.set(owner, fields);
+  }
+  const redraw = new Set([row]);
+  const here = current();
+  for (const [owner, fields] of changes) {
+    // As in findApply, keep newer typing and its original version for the stale-save check.
+    if (owner === here && S.dirty) continue;
+    for (const k of ['pairs', 'es', 'kq', 'en', 'unpaired', 'v']) {
+      if (fields[k] !== undefined) owner[k] = fields[k];
+    }
+    for (const near of quoteRun(owner, KQ_NEAR).rows) redraw.add(near);
+  }
+  if (changes.has(here) && !S.dirty) {
+    findFieldsAgain(here);
+    S.kqFar = kqFarKeys(here);
+    redraw.delete(here);
+  }
+  for (const passage of redraw) if (passage.sheet === S.sheetDrawn) repaintRow(passage);
+}
+
+/* The endpoint takes the whole text and hands back the row and any affected quotes, so only
+   the passages in reach of those quotes need redrawing. Undo comes back through here with the old text, which
    re-keys the highlights again. A timecode goes with the text only from the box in the margin,
    which sends the text unchanged, and the answer carries the timecode as the cell now holds it. */
 async function editApply(key, text, timecode) {
@@ -11345,14 +11372,27 @@ async function editApply(key, text, timecode) {
   const body = { path: S.data.path, sheet: row.sheet, row: row.row, text };
   if (timecode !== undefined) body.timecode = timecode;
   const sameText = text === row.text;
+  if (!sameText && S.dirty) {
+    const here = current();
+    const editor = S.editing;
+    const fields = () => JSON.stringify([pairsNow(), $('en').value]);
+    const sent = fields();
+    await commit(here, false);
+    // commit clears dirty on success, even if another keystroke arrived during the save.
+    if (here === current() && fields() !== sent) S.dirty = true;
+    if (S.dirty || here !== current() || rowByKey(key) !== row || (editor && editor.busy
+        && (S.editing !== editor || editor.field.value !== text))) throw new Error(t('themes.save.not_saved'));
+  }
   const data = await api('/api/edit-turn', body);
+  if (rowByKey(key) !== row) throw new Error(t('distil.undo.passage_gone'));
   // a server from before the timecode field reads the text and never the timecode, and says
   // nothing about it, so the answer with no time in it is the sign. The text went unchanged, so
   // nothing was written
   if (timecode !== undefined && data.time === undefined) throw new Error(RESTART_LINE);
   row.runs = data.runs;
   row.text = data.text;
-  repaintRow(row);
+  if (data.annotations || (data.related && data.related.length)) editAnnotations(row, data);
+  else repaintRow(row);
   // an open find counts the corrected turn again
   findRefresh();
   if (data.time !== undefined && data.time !== row.time) {
@@ -11384,20 +11424,23 @@ function pushEditUndo(row, was, now) {
 
 async function saveEdit() {
   const open = S.editing;
-  if (!open) return;
+  if (!open || open.busy || S.undoBusy) return;
   const row = S.flat[open.i];
   const before = row ? row.text : '';
   const after = open.field.value;
   if (!row || after === before) { closeEditor(); return; }
+  open.busy = true;
   try {
     await editApply(row.key, after);
   } catch (err) {
     // the box stays open with his text in it, so nothing is lost to a server that is behind
     say(needsRestart(err) ? RESTART_LINE : err.message, 9000);
     return;
+  } finally {
+    open.busy = false;
   }
   pushEditUndo(row, { text: before }, { text: after });
-  closeEditor();
+  if (S.editing === open && open.field.value === after) closeEditor();
 }
 
 /* A timecode corrected in the margin shows there at once, a button that plays from the new place.
@@ -12180,7 +12223,7 @@ function nativeUndoOwns(backwards) {
 }
 
 async function undoStep(backwards) {
-  if (S.undoBusy || !S.data || $('work').hidden) return;
+  if (S.undoBusy || (S.editing && S.editing.busy) || !S.data || $('work').hidden) return;
   // a note not yet kept is kept first (see keepBeforeUndo)
   if (S.note && !(await keepBeforeUndo())) return;
   const stack = backwards ? S.undoStack : S.redoStack;

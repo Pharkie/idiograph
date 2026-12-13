@@ -17,6 +17,12 @@ def test_pet_print(scratch):
     import server as server_mod
     import themes as themes_mod
     import themes_print
+    check("81: a cut may leave either speech mark, inches and apostrophes stay put",
+          themes_mod.speech("""I said "don't … it worked", about 6" long""") ==
+          """I said ‘don't … it worked’, about 6" long""")
+    check("81: embedded speech uses single marks only in presentation, with apostrophes intact",
+          themes_print.quoted("""I said, "don't go", then “I'm ready”.""") ==
+          """“I said, ‘don't go’, then ‘I'm ready’.”""")
 
     # \u2500\u2500 A. the fixture: the demo's Rowan and Mabel, their marked boards copied from the pristine
     # demo into invented case folders, and a third case with every statement placed

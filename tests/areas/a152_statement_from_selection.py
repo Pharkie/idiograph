@@ -148,7 +148,7 @@ on(0); S.pending = two.map((p) => ({ ...p })); await commitQuote();
 const byQ = kqs()[0];
 fresh([]);
 on(0); select('and the line sang'); await commitQuote();
-out.same = { byQ, assembled: assembleQuote(two, TEXT), one: kqs()[0] };
+out.same = { byQ, assembled: assembleQuote(two, TEXT).slice(1, -1), one: kqs()[0] };
 
 // a pair in hand with its statement and no quote takes the quote, no pair added, since 16 October, later
 fresh([{ es: 'Holding on in the wind', kq: '' }]);
@@ -205,16 +205,16 @@ console.log(JSON.stringify(out));
             check("152: the one key runs in node", False, run.stderr.strip()[:300])
         else:
             out = json.loads(run.stdout)
-            sang, kite, quiet = '"the line sang in the wind"', '"The kite pulled at my wrists"', '"the whole hill went quiet"'
-            check("152, 153: in node, the quote q makes is exactly the one assembleQuote makes, pieces joined by an "
+            sang, kite, quiet = '"the line sang in the wind"', '"The kite pulled at my wrists"', 'the whole hill went quiet'
+            check("152, 153: in node, Q keeps the words of assembleQuote without the presentation marks, pieces joined by an "
                   "ellipsis in transcript order",
-                  out["same"]["byQ"] == out["same"]["assembled"] == '"The kite pulled … the whole hill went quiet"'
-                  and out["same"]["one"] == '"and the line sang"', str(out["same"]))
+                  out["same"]["byQ"] == out["same"]["assembled"] == 'The kite pulled … the whole hill went quiet'
+                  and out["same"]["one"] == 'and the line sang', str(out["same"]))
             check("152: in node, an empty pair in hand in the middle is filled where it stands, and from a full pair the "
                   "new one goes under the last, as Add another puts it, and goes again on Cmd + Z",
-                  out["middle"] == {"kqs": [kite, sang, ""], "n": 3, "caret": 1}
-                  and out["under"] == {"kqs": [kite, sang, "", quiet], "n": 4, "caret": 3, "place": 3}
-                  and out["underUndo"] == {"kqs": [kite, sang, ""], "n": 3},
+                  out["middle"] == {"kqs": [kite, sang[1:-1], ""], "n": 3, "caret": 1}
+                  and out["under"] == {"kqs": [kite, sang[1:-1], "", quiet], "n": 4, "caret": 3, "place": 3}
+                  and out["underUndo"] == {"kqs": [kite, sang[1:-1], ""], "n": 3},
                   str([out["middle"], out["under"], out["underUndo"]]))
             check("152: in node, a passage saved with the new pair is saved again on Cmd + Z without it and on Cmd + Shift "
                   "+ Z with it, so the workbook ends where the fields do",
