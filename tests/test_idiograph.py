@@ -486,6 +486,7 @@ AREAS = {
     "a459_relay_approval": "idiograph",
     "a460_merge_keeps": "idiograph",
     "a461_last_card_out": "idiograph",
+    "a462_oval_pile": "idiograph",
 }
 
 

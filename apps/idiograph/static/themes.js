@@ -1252,13 +1252,93 @@ function thArrangeBoard(v, size, way = 'grid') {
 /* The one layout of loose cards, the statements in no PET: New board, Put all on the board and Auto-arrange of
    loose cards all go through it (nooverlap, 12 December 2026, Adam: "these two things should be the same", and
    "cards do not overlap"). Each card is laid out at its own measured outline, `size(key)` being the page's
-   measured size, in the order given, in rows as near the canvas's shape as they go (thRowWidth), the tops of
-   a row level and the margin between, so no two outlines meet and the foot of a tall card stands clear of the
-   row below. The places from the block's own corner, and its size. */
-function thLooseLayout(keys, size) {
+   measured size, in the order given, in rows within a rough oval wider than tall (ovalpile, 13 December 2026,
+   Adam: "if you're just throwing ES cards onto the canvas they should be in more of a circle or oblong rather
+   than a square"): each row holds cards in proportion to the oval's width at its middle (thOvalCounts), so
+   rows are shorter at the top and the bottom, and sits centred, then a seeded irregularity of a few pixels makes it
+   read as thrown: the cards and rows are laid the margin plus twice the irregularity apart, so after it every gap
+   is still at least the margin, which thClashes asks of a board it opens. The places from the block's
+   own corner, and its size. themes.py's loose_layout is the same. */
+const TH_OVAL_JITTER = 3;
+const TH_OVAL_SHIFT = 8;
+function thHash(text) {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(String(text))) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  return h;
+}
+const thSeeded = (key, salt, amount) => Math.round(((thHash(`${key}|${salt}`) / 4294967296) * 2 - 1) * amount);
+
+/* How many of `n` cards go in each of `rows` rows of an oval: in proportion to the oval's chord at each row's
+   middle, at least one each, what rounding leaves going to the widest rows first, so the counts rise to the
+   middle and fall away. Null where `rows` rows cannot each hold one. themes.py's oval_counts is the same. */
+function thOvalCounts(n, rows) {
+  const weights = Array.from({ length: rows }, (_, j) => Math.sqrt(Math.max(0, 1 - ((2 * (j + 0.5)) / rows - 1) ** 2)));
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  const counts = weights.map((w) => Math.max(1, Math.floor((n * w) / total)));
+  let left = n - counts.reduce((sum, c) => sum + c, 0);
+  if (left < 0) return null;
+  const order = weights.map((w, j) => j).sort((x, y) => weights[y] - weights[x] || Math.abs(x - (rows - 1) / 2) - Math.abs(y - (rows - 1) / 2) || x - y);
+  for (let i = 0; left > 0; i = (i + 1) % rows) { counts[order[i]] += 1; left -= 1; }
+  return counts;
+}
+function thOvalRows(sizes, margin, aspect, at, extras = null) {
+  const n = sizes.length;
+  const gap = margin + 2 * TH_OVAL_JITTER;
+  let best = null;
+  const most = Math.max(3, Math.ceil(2 * Math.sqrt(n)));
+  for (let rows = 1; rows <= Math.min(n, most); rows += 1) {
+    if (n >= 5 && rows < 3) continue;
+    const counts = thOvalCounts(n, rows);
+    if (!counts) break;
+    let i = 0;
+    let wide = 0;
+    let h = -gap;
+    for (const c of counts) {
+      let rw = -gap;
+      let tall = 0;
+      let room = 0;
+      for (let j = 0; j < c; j += 1, i += 1) { rw += sizes[i][0] + gap; tall = Math.max(tall, sizes[i][1]); room = Math.max(room, extras ? extras[i] : 0); }
+      wide = Math.max(wide, rw);
+      h += tall + gap + room;
+    }
+    const score = Math.abs(Math.log(wide / h / aspect));
+    if (!best || score < best.score - 1e-9) best = { score, counts };
+  }
+  const rowsAt = [];
+  let from = 0;
+  for (const c of best.counts) { rowsAt.push({ from, to: from + c }); from += c; }
+  let y = 0;
+  for (const r of rowsAt) {
+    r.y = y;
+    r.w = -gap;
+    r.tall = 0;
+    for (let i = r.from; i < r.to; i += 1) { r.w += sizes[i][0] + gap; r.tall = Math.max(r.tall, sizes[i][1]); }
+    y += r.tall + gap;
+  }
+  const wide = Math.max(...rowsAt.map((r) => r.w));
+  const places = [];
+  let top = Infinity;
+  let left = Infinity;
+  rowsAt.forEach((row) => {
+    let x = (wide - row.w) / 2 + thSeeded(at(row.from), 'row', TH_OVAL_SHIFT);
+    for (let i = row.from; i < row.to; i += 1) {
+      const p = [x + thSeeded(at(i), 'x', TH_OVAL_JITTER), row.y + thSeeded(at(i), 'y', TH_OVAL_JITTER)];
+      places[i] = p;
+      left = Math.min(left, p[0]);
+      top = Math.min(top, p[1]);
+      x += sizes[i][0] + gap;
+    }
+  });
+  let w = 0;
+  let h = 0;
+  places.forEach((p, i) => { p[0] -= left; p[1] -= top; w = Math.max(w, p[0] + sizes[i][0]); h = Math.max(h, p[1] + sizes[i][1]); });
+  return { places, w, h };
+}
+function thLooseLayout(keys, size, aspect = TH_ARRANGE_ASPECT) {
   if (!keys.length) return { places: [], w: 0, h: 0 };
   const sizes = keys.map((k) => [size(k).w, size(k).h]);
-  const flow = thFlowRows(sizes, TH_MARGIN, thRowWidth(sizes, TH_MARGIN, TH_ARRANGE_ASPECT));
+  // the quotes shown make room below each row as a view, which the shape is weighed with but the places leave out
+  const flow = thOvalRows(sizes, TH_MARGIN, aspect, (i) => keys[i], keys.map((k) => (TH.qextra && TH.qextra[k]) || 0));
   return { places: keys.map((k, i) => ({ id: k, x: flow.places[i][0], y: flow.places[i][1] })), w: flow.w, h: flow.h };
 }
 

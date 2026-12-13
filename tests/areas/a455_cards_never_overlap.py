@@ -51,7 +51,7 @@ thLooseSet(v0, keys, (k) => sizes[k], { x: 100, y: 50 });
 const boxes = keys.map((k) => ({ k, x: v0.cards[k].x, y: v0.cards[k].y, w: sizes[k].w, h: sizes[k].h }));
 let n = 0;
 for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (meets(boxes[i], boxes[j])) n++;
-out.layout = { meeting: n, w: lay.w, h: lay.h, aspect: Math.round((lay.w / lay.h) * 10) / 10, first: [v0.cards.k0.x, v0.cards.k0.y] };
+out.layout = { meeting: n, w: lay.w, h: lay.h, aspect: Math.round((lay.w / lay.h) * 10) / 10, first: [Math.min(...boxes.map((b) => b.x)), Math.min(...boxes.map((b) => b.y))] };
 // the room's last word on a column of cards at heights that run into one another
 const board = () => ({ cards: { a: { x: 0, y: 0 }, b: { x: 0, y: 100 }, c: { x: 0, y: 150 }, d: { x: 400, y: 0 } }, groups: [], discarded: [], stacks: {}, stickies: [], picks: {} });
 const size = (k) => ({ w: 200, h: k === 'a' ? 160 : 90 });
@@ -115,7 +115,7 @@ def test_cards_never_overlap(scratch: Path):
         check("455: the page's own code runs in node", False, (ran.stdout + ran.stderr)[-900:])
         return
     check("455: the one layout of loose cards sets 41 cards of heights from 80 to 229 in rows, no two outlines meeting, "
-          "as near the canvas's shape as they go, from the corner it is given",
+          "as near the canvas's shape as they go, from the corner it is given (the block's own top-left corner now that the rows are an oval, ovalpile)",
           o["layout"]["meeting"] == 0 and 0.8 <= o["layout"]["aspect"] <= 2.6 and o["layout"]["first"] == [100, 50], o["layout"])
     check("455: the room's last word moves the lower of two cards that meet down until the margin stands clear, a card "
           "above or beside never moving",

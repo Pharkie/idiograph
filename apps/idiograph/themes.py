@@ -1358,17 +1358,102 @@ def pile(cards: list[dict]) -> dict[str, dict]:
     return {k: {"x": x, "y": y} for k, (x, y) in zip(order, spots)}
 
 
-def loose_layout(keys, texts: dict, height=None) -> tuple[dict, float, float]:
+OVAL_JITTER = 3
+OVAL_SHIFT = 8
+
+
+def _hash(text) -> int:
+    """32-bit FNV-1a of the text's UTF-8, the page's thHash."""
+    h = 0x811C9DC5
+    for b in str(text).encode("utf-8"):
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return h
+
+
+def _seeded(key, salt: str, amount: float) -> int:
+    """A whole number from -amount to amount fixed by the key and the salt alone, the page's thSeeded."""
+    return int(math.floor(((_hash(f"{key}|{salt}") / 4294967296) * 2 - 1) * amount + 0.5))
+
+
+def oval_counts(n: int, rows: int):
+    """How many of `n` cards go in each of `rows` rows of an oval: in proportion to the oval's chord at each
+    row's middle, at least one each, what rounding leaves going to the widest rows first, so the counts rise to
+    the middle and fall away. None where `rows` rows cannot each hold one. The page's thOvalCounts."""
+    weights = [math.sqrt(max(0, 1 - ((2 * (j + 0.5)) / rows - 1) ** 2)) for j in range(rows)]
+    total = sum(weights)
+    counts = [max(1, math.floor(n * w / total)) for w in weights]
+    left = n - sum(counts)
+    if left < 0:
+        return None
+    order = sorted(range(rows), key=lambda j: (-weights[j], abs(j - (rows - 1) / 2), j))
+    i = 0
+    while left > 0:
+        counts[order[i]] += 1
+        left -= 1
+        i = (i + 1) % rows
+    return counts
+
+
+def oval_rows(sizes, margin: float, aspect: float, at) -> tuple[list, float, float]:
+    """Places for boxes of these sizes, (w, h) each, in the order given, in rows that make a rough oval about
+    `aspect` times as wide as tall: the rows hold more boxes toward the middle (`oval_counts`), the number of
+    rows chosen for the nearest shape, and each sits centred, then a seeded irregularity of a few pixels (under
+    a side, the rows and boxes being laid `margin` plus twice that apart so every gap stays at least `margin`) makes it read as thrown; `at(i)` names the seed of the i-th box. Answers
+    each place from the block's top-left corner, and the block's width and height. The page's thOvalRows."""
+    n = len(sizes)
+    gap = margin + 2 * OVAL_JITTER
+    best = None
+    for rows in range(1, min(n, max(3, math.ceil(2 * math.sqrt(n)))) + 1):
+        if n >= 5 and rows < 3:
+            continue
+        counts = oval_counts(n, rows)
+        if counts is None:
+            break
+        i, wide, h = 0, 0, -gap
+        for c in counts:
+            chunk = sizes[i:i + c]
+            wide = max(wide, sum(w + gap for w, _ in chunk) - gap)
+            h += max(t for _, t in chunk) + gap
+            i += c
+        score = abs(math.log(wide / h / aspect))
+        if best is None or score < best[0] - 1e-9:
+            best = (score, counts)
+    rows_at, start, y = [], 0, 0
+    for c in best[1]:
+        chunk = sizes[start:start + c]
+        rw = sum(w + gap for w, _ in chunk) - gap
+        rows_at.append((start, start + c, y, rw))
+        y += max(t for _, t in chunk) + gap
+        start += c
+    wide = max(r[3] for r in rows_at)
+    places = [None] * n
+    for first, stop, top_y, rw in rows_at:
+        x = (wide - rw) / 2 + _seeded(at(first), "row", OVAL_SHIFT)
+        for i in range(first, stop):
+            places[i] = [x + _seeded(at(i), "x", OVAL_JITTER), top_y + _seeded(at(i), "y", OVAL_JITTER)]
+            x += sizes[i][0] + gap
+    left = min(p[0] for p in places)
+    top = min(p[1] for p in places)
+    w = h = 0
+    for p, (bw, bh) in zip(places, sizes):
+        p[0] -= left
+        p[1] -= top
+        w, h = max(w, p[0] + bw), max(h, p[1] + bh)
+    return [tuple(p) for p in places], w, h
+
+
+def loose_layout(keys, texts: dict, height=None, aspect: float | None = None) -> tuple[dict, float, float]:
     """Places for cards in no PET, in the order given, as the page's thLooseLayout sets them (nooverlap, 12
-    December 2026): each at its own estimated outline (`height`, as `layout_boxes` takes it), in rows as near
-    the canvas's shape as they go (see `row_width`), the tops of a row level and the margin between, so no two
-    outlines meet. Answers each key's (x, y) from the block's top-left corner, and the block's width and height."""
+    December 2026; a rough oval, ovalpile, 13 December 2026): each at its own estimated outline (`height`, as
+    `layout_boxes` takes it), in rows within an oval `aspect` (a 16:10 canvas) times as wide as tall (see
+    `oval_rows`), so no two outlines meet. Answers each key's (x, y) from the block's top-left corner, and the
+    block's width and height."""
     keys = list(keys)
     if not keys:
         return {}, 0, 0
     tall = height or (lambda _key, text: card_height(text))
     sizes = [(CARD_W, tall(k, texts.get(k))) for k in keys]
-    spots, w, h = flow_rows(sizes, MARGIN, row_width(sizes, MARGIN))
+    spots, w, h = oval_rows(sizes, MARGIN, aspect or ARRANGE_ASPECT, lambda i: keys[i])
     return dict(zip(keys, spots)), w, h
 
 
@@ -1493,17 +1578,17 @@ def blob(gid: str, by_id: dict, order, texts: dict, picks: dict | None = None, h
 
 def blank_version(cards: list[dict], when: str | None = None, start: str = "empty") -> dict:
     """The first board of a case: no groups, nothing set aside, and every card waiting in the
-    sidebar's Not placed, or with `start` of `canvas` every card on the canvas, loose (see `LOOSE`), packed
-    square in rows by each card's own estimated height around the middle (see `loose_layout`), as the page's
+    sidebar's Not placed, or with `start` of `canvas` every card on the canvas, loose (see `LOOSE`), laid in
+    a rough oval, in rows by each card's own estimated height around the middle (see `loose_layout`), as the page's
     New board lays them out. Either way each card has a place, the sidebar's in a round pile."""
     when = when or now_iso()
     spots = pile(cards)
     if start == "canvas":
-        # every card on the canvas laid out as the page lays out New board, packed square by each card's own
+        # every card on the canvas laid out as the page lays out New board, laid in a rough oval by each card's own
         # estimated height, in interview order, its middle on the origin, so none overlaps
         keys = sorted((c["key"] for c in cards), key=_order)
         laid, w, h = loose_layout(keys, {c["key"]: c.get("text") or "" for c in cards})
-        spots = {k: {"x": round(x - w / 2), "y": round(y - h / 2)} for k, (x, y) in laid.items()}
+        spots = {k: {"x": math.floor(x - w / 2 + 0.5), "y": math.floor(y - h / 2 + 0.5)} for k, (x, y) in laid.items()}
     out = {c["key"]: dict(spots[c["key"]], text=c["text"]) for c in cards}
     if start == "canvas":
         for card in out.values():
@@ -1523,7 +1608,7 @@ def waiting_keys(version: dict) -> list[str]:
 
 def put_all_on(version: dict, height=None) -> tuple[dict, list[str]]:
     """Every statement waiting in Not placed put on the canvas, loose, as the page's Put all on the board does
-    (nooverlap, 12 December 2026): laid out as one block by `loose_layout`, packed square by each card's own
+    (nooverlap, 12 December 2026): laid out as one block by `loose_layout`, laid in a rough oval by each card's own
     estimated height in interview order, and set in the nearest free spot to the middle. The board and the keys
     put on. Nothing is written."""
     v = normalise(version)
@@ -1539,7 +1624,7 @@ def put_all_on(version: dict, height=None) -> tuple[dict, list[str]]:
         dx, dy = free_offset(block, list(drawn["cards"].values()) + list(drawn["labels"].values())
                              + list(drawn["frames"].values()) + list(drawn["notes"].values()), MARGIN, limit=800)
         for k, b in zip(laid, block):
-            v["cards"][k].update({"x": round(b[0] + dx), "y": round(b[1] + dy)}, **{LOOSE: True})
+            v["cards"][k].update({"x": math.floor(b[0] + dx + 0.5), "y": math.floor(b[1] + dy + 0.5)}, **{LOOSE: True})
     return v, keys
 
 
