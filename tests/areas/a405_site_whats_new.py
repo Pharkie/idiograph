@@ -57,7 +57,7 @@ def test_site_whats_new():
     marked = {n: re.findall(r'href="([a-z-]+\.html)" aria-current="page"', (site / n).read_text(encoding="utf-8"))
               for n in with_nav}
     check("each page marks itself in the nav, the home page, the manual, the join, signing and privacy pages none",
-          all(v == ([] if n in ("index.html", sw.MANUAL, "join.html", "signing.html", "privacy.html") else [n])
+          all(v == ([] if n in ("index.html", sw.MANUAL, "join.html", "signing.html", "privacy.html", "acceptable-use.html") else [n])
               for n, v in marked.items()), marked)
 
     dl = (site / "download.html").read_text(encoding="utf-8")
@@ -153,6 +153,18 @@ def test_site_whats_new():
           and all('href="signing.html"' in (site / n).read_text(encoding="utf-8") for n in ("index.html", "download.html"))
           and not re.search(r'<(script|img|iframe|link)[^>]+(src|href)="https?://', sg.replace('rel="icon"', "")),
           "signing.html")
+    ap = (site / "acceptable-use.html").read_text(encoding="utf-8") if (site / "acceptable-use.html").is_file() else ""
+    check("the acceptable use policy page (relayfix, 13 December 2026) holds Adam's four sentences, is made by the "
+          "generator, is linked from the home and Download pages and loads nothing from another site",
+          (site / "acceptable-use.html") in files
+          and all(w in ap for w in (
+              "You may use the relay at idiograph.app only for sharing a research project with the people you invite to it.",
+              "You may not use it to store or pass on unlawful material, or to hide communications from the people they concern.",
+              "The operator may remove a project or a starter at any time, and may pass what the relay keeps about who started a project, when, and how much it sends to the authorities.",
+              "The relay is run by one person and is offered as it is."))
+          and all('href="acceptable-use.html"' in (site / n).read_text(encoding="utf-8") for n in ("index.html", "download.html"))
+          and not re.search(r'<(script|img|iframe|link)[^>]+(src|href)="https?://', ap.replace('rel="icon"', "")),
+          "acceptable-use.html")
     test_site_privacy(sw, files, site)
     test_site_updates_form(sw, files, site)
     test_site_manual()

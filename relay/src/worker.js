@@ -96,6 +96,7 @@ export const LIMITS = {
   requestsPerIp: 5,              // requests to start projects from one address (an IPv6 /56) in a UTC day
   requestsWaiting: 200,          // requests waiting for the operator, the most
   requestKeepDays: 90,           // days a request is kept after it is declined, revoked, or its computer has no project left
+  emailKeepDays: 30,             // days the reply email is kept after a request is decided, so the operator can write back
   nameMost: 120, institutionMost: 160, purposeMost: 1000, emailMost: 200, // characters in each field of a request
 };
 // a project made before the relay was open keeps these, and the ceilings never refuse it
@@ -306,7 +307,7 @@ async function makeRequest(request, env) {
   const bad = await checkSignature(request, key, await sha256(got.body));
   if (bad) return bad;
   const limits = limitsFor(env);
-  const field = (v, most) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+  const field = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
   const fields = {
     name: field(ask.name), institution: field(ask.institution), purpose: field(ask.purpose), email: field(ask.email),
   };
@@ -1133,6 +1134,7 @@ export class Counter extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.keepDays = limitsFor(env).requestKeepDays;
+    this.emailKeepDays = limitsFor(env).emailKeepDays;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS made(day INTEGER PRIMARY KEY, n INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS made_from(day INTEGER NOT NULL, ip TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, ip));
@@ -1190,11 +1192,14 @@ export class Counter extends DurableObject {
     this.sql.exec('DELETE FROM days WHERE day < ?', day - 2);
     this.sql.exec('DELETE FROM made_from WHERE day < ?', day);
     this.sql.exec('DELETE FROM asked_from WHERE day < ?', day);
-    /* Retention of what a request holds (name, institution, purpose; the email goes the moment it is decided): a request
-       waiting is let go after 90 days, a declined one 90 days after it was declined, a revoked one 90 days after the
-       revoke, and an approved one 90 days after its computer last had a project here (`idle`). */
+    /* Retention of what a request holds (name, institution, purpose): a request waiting is let go after 90 days, a
+       declined one 90 days after it was declined, and an approved or a revoked one 90 days after its computer last had
+       a project here (`idle`; a revoked one with no `idle` counts from the revoke, and none goes while its computer
+       still has a project, so the operator's list of starters never shows a project with no name). The reply email
+       is kept 30 days after a request is decided, so the operator can write back, and then blanked. */
     const cut = now() - this.keepDays * DAY;
-    this.sql.exec("DELETE FROM requests WHERE (state = 'waiting' AND at < ?) OR (state = 'declined' AND COALESCE(decided, at) < ?) OR (state = 'revoked' AND COALESCE(decided, at) < ?) OR (state = 'approved' AND idle IS NOT NULL AND idle < ?)", cut, cut, cut, cut);
+    this.sql.exec("DELETE FROM requests WHERE (state = 'waiting' AND at < ?) OR (state = 'declined' AND COALESCE(decided, at) < ?) OR (state = 'revoked' AND COALESCE(idle, decided, at) < ? AND device NOT IN (SELECT device FROM starts)) OR (state = 'approved' AND idle IS NOT NULL AND idle < ?)", cut, cut, cut, cut);
+    this.sql.exec("UPDATE requests SET email = '' WHERE state != 'waiting' AND email != '' AND COALESCE(decided, at) < ?", now() - this.emailKeepDays * DAY);
     // a new project's nonce is kept as long as its signed time can stand
     this.sql.exec('DELETE FROM made_nonces WHERE at < ?', now() - 2 * LIMITS.clockSkew);
   }
@@ -1269,10 +1274,10 @@ export class Counter extends DurableObject {
   decide(id, state) {
     const row = this.sql.exec('SELECT id FROM requests WHERE id = ?', id).toArray()[0];
     if (!row) return { ok: false };
-    // the email is for the answer and goes with it; an approved computer with no project yet starts its idle time now
+    // the email stays 30 days for the operator to write back (`tidy` blanks it); an approved computer with no project yet starts its idle time now
     const device = this.sql.exec('SELECT device FROM requests WHERE id = ?', id).one().device;
     const has = this.sql.exec('SELECT COUNT(*) AS c FROM starts WHERE device = ?', device).one().c;
-    this.sql.exec("UPDATE requests SET state = ?, decided = ?, email = '', idle = ? WHERE id = ?", state, now(),
+    this.sql.exec("UPDATE requests SET state = ?, decided = ?, idle = ? WHERE id = ?", state, now(),
       state === 'approved' && !has ? now() : null, id);
     return { ok: true, state };
   }
@@ -1296,7 +1301,8 @@ export class Counter extends DurableObject {
     const had = this.sql.exec("SELECT COUNT(*) AS c FROM requests WHERE device = ? AND state = 'approved'", device).one().c;
     const known = this.sql.exec('SELECT COUNT(*) AS c FROM requests WHERE device = ?', device).one().c;
     if (!known) return { ok: false };
-    this.sql.exec("UPDATE requests SET state = 'revoked', decided = ? WHERE device = ? AND state = 'approved'", now(), device);
+    const has = this.sql.exec('SELECT COUNT(*) AS c FROM starts WHERE device = ?', device).one().c;
+    this.sql.exec("UPDATE requests SET state = 'revoked', decided = ?, idle = ? WHERE device = ? AND state = 'approved'", now(), has ? null : now(), device);
     return { ok: true, revoked: had };
   }
 
@@ -1339,7 +1345,7 @@ export class Counter extends DurableObject {
     if (!row) return;
     this.sql.exec('DELETE FROM starts WHERE project = ?', project);
     if (!this.sql.exec('SELECT COUNT(*) AS c FROM starts WHERE device = ?', row.device).one().c) {
-      this.sql.exec("UPDATE requests SET idle = ? WHERE device = ? AND state = 'approved'", now(), row.device);
+      this.sql.exec("UPDATE requests SET idle = ? WHERE device = ? AND state IN ('approved', 'revoked')", now(), row.device);
     }
   }
 

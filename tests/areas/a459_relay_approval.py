@@ -18,6 +18,7 @@ Miniflare or no `cryptography`. Every name, address and key is made up here."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -97,18 +98,22 @@ def test_relay_approval(scratch: Path):
     off = start(scratch, node, folder)
     # retention in seconds: a request is kept 0.00005 of a day, about four seconds, after it is let go of
     short = start(scratch, node, folder, "--approval", "on", requestKeepDays=0.00005)
+    # the reply email is kept 30 days after a decision, then blanked: here about three seconds
+    mail = start(scratch, node, folder, "--approval", "on", emailKeepDays=0.00004)
     try:
-        for child, said, ready, _url in (on, off, short):
+        for child, said, ready, _url in (on, off, short, mail):
             if not ready.wait(60):
                 return check("459: the relay starts on this computer", False, " | ".join(said[-10:]))
         relay_side(on[3])
         app_side(scratch, on[3], off[3])
         open_side(off[3])
         keeping(short[3])
+        email_kept(mail[3])
     finally:
         stop(on[0])
         stop(off[0])
         stop(short[0])
+        stop(mail[0])
 
 
 def relay_side(url: str) -> None:
@@ -154,8 +159,9 @@ def relay_side(url: str) -> None:
     check("459: the record names who started the project, the request and when",
           [p["project"] for p in mine.get("projects") or []] == [project] and mine.get("name") == "Ada Ames"
           and mine.get("institution") == "Hive University" and mine["projects"][0]["at"] > 1_700_000_000, starters)
-    check("459: the reply email is deleted once the request is decided",
-          all(r["email"] == "" for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]), "email kept")
+    check("459: the reply email is kept after the request is decided, so the operator can write back",
+          all(r["email"] for r in operator_call(url, "GET", "/operator/requests")[1]["requests"] if r["state"] != "waiting"),
+          "email gone")
     # a restart is a start: recorded for an approved computer, refused for one that is not or no longer is
     operator_call(url, "DELETE", f"/operator/p/{project}")
     check("459: a project deleted leaves no record of who started it in the starters' list",
@@ -215,18 +221,48 @@ def keeping(url: str) -> None:
     operator_post(url, f"/operator/requests/{rb}/decline")
     operator_post(url, f"/operator/requests/{rc}/approve")
     project = a.make_project()
-    c.make_project()
+    project_c = c.make_project()
     operator_post(url, f"/operator/starters/{c.device}/revoke")
     check("459: decided requests are all kept for their time", {ra, rb, rc} <= ids(), ids())
     time.sleep(7)
     now = ids()
-    check("459: a declined and a revoked request go after their time from the decision, an approved one stays while its "
-          "computer has a project", rb not in now and rc not in now and ra in now, now)
+    check("459: a declined request goes after its time from the decision, an approved and a revoked one stay while "
+          "their computer has a project", rb not in now and rc in now and ra in now, now)
+    listed = {x["request"]: x for x in operator_call(url, "GET", "/operator/starters")[1]["starters"]}
+    check("459: a revoked starter whose project is still there keeps its name in the starters' list",
+          listed.get(rc, {}).get("name") == "Cy" and [p["project"] for p in listed[rc]["projects"]] == [project_c], listed.get(rc))
     operator_call(url, "DELETE", f"/operator/p/{project}")
+    operator_call(url, "DELETE", f"/operator/p/{project_c}")
     check("459: the record of who started a project goes with the project",
-          all(not x["projects"] for x in operator_call(url, "GET", "/operator/starters")[1]["starters"] if x["request"] == ra))
+          all(not x["projects"] for x in operator_call(url, "GET", "/operator/starters")[1]["starters"] if x["request"] in (ra, rc)))
     time.sleep(7)
-    check("459: an approved request goes after its computer's last project is gone", ra not in ids(), ids())
+    now = ids()
+    check("459: an approved and a revoked request go after their computer's last project is gone", ra not in now and rc not in now, now)
+
+
+def email_kept(url: str) -> None:
+    """The reply email stays for 30 days after a decision (here about three seconds), then is blanked, the request
+    itself staying; one still waiting keeps its email."""
+    import time
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import relay_transport as rt
+    from .a342_relay import operator_call
+
+    def listed():
+        return {r["id"]: r for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]}
+
+    devs = [rt.RelayTransport(Ed25519PrivateKey.generate(), url) for _ in range(3)]
+    ids = [d.request_approval(n, "Hive University", "A study", f"{n.lower()}@example.org")["request"] for d, n in zip(devs, ("Ada", "Bo", "Cy"))]
+    operator_post(url, f"/operator/requests/{ids[0]}/approve")
+    operator_post(url, f"/operator/requests/{ids[1]}/decline")
+    now = listed()
+    check("459: a decided request keeps its reply email at first", now[ids[0]]["email"] == "ada@example.org"
+          and now[ids[1]]["email"] == "bo@example.org", now)
+    time.sleep(5)
+    now = listed()
+    check("459: after its time the reply email is blanked and the request stays, a waiting one keeping its email",
+          now[ids[0]]["email"] == "" and now[ids[1]]["email"] == "" and now[ids[0]]["name"] == "Ada"
+          and now[ids[2]]["email"] == "cy@example.org", now)
 
 
 def open_side(url: str) -> None:
@@ -356,5 +392,13 @@ def app_side(scratch: Path, url: str, off_url: str) -> None:
         check("459: the card's Close, Cancel and X are one way of closing, which keeps the wait going while it waits",
               all(f"$('{i}').onclick = wtAskClose;" in page for i in ("wt-appr-cancel", "wt-appr-close", "wt-appr-done"))
               and "if (!$('wt-appr-wait').hidden && WT.askPoll) { hide('wt-appr-card'); return; }" in page)
+        from family import i18n
+        shown = i18n.fill((Path(__file__).resolve().parents[2] / "apps/idiograph/static/idiograph.html").read_text(encoding="utf-8"))
+        line = re.search(r'<p class="fineprint wt-first" id="wt-appr-use">(.*?)</p>', shown, re.S)
+        line = line.group(1) if line else ""
+        check("459: the form's acceptable use line has its words \"acceptable use policy\" as a link to the site's page, "
+              "and reads as one sentence round it",
+              'under an <a href="https://idiograph.app/acceptable-use" target="_blank" rel="noopener">acceptable use policy</a>. Who starts a project' in line
+              and re.sub(r"<[^>]+>", "", line).startswith("Use of the relay at idiograph.app is under an acceptable use policy. Who starts"), line)
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, team.DEVICE_PATH = kept
