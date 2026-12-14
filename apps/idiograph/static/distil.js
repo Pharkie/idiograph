@@ -2113,19 +2113,26 @@ function homeNamesKept() {
 async function distilHomeLoading(still) {
   const list = $('projects');
   if (!list) return;
+  if (list.children.length) return;
+  const line = (key) => `<li class="home-loading-line" role="status">${esc(t(key))}</li>`;
+  let message = 'distil.home.loading_all';
+  list.innerHTML = line(message);
+  // Give feedback before either request returns. A late answer must never replace a newer Home.
+  api('/api/cases', { op: 'loading' }).then((state) => {
+    if (!still() || !state.rebuilding) return;
+    message = 'distil.home.rebuilding';
+    const status = list.querySelector('.home-loading-line');
+    if (status) status.textContent = t(message);
+  }).catch(() => {}); // the list itself reports errors
   let roots = null;
   try {
     const data = await api('/api/settings', { op: 'read' });
     // each with the name the settings keep beside it (homenames), the folder's where an older entry has none
     roots = ((data && data.config && data.config.projects) || []).map((p) => ({ root: String((p && p.root) || ''), name: String((p && p.name) || '') })).filter((p) => p.root);
   } catch { roots = null; }
-  if (!still() || list.children.length) return;
-  if (roots === null) {
-    list.innerHTML = `<li class="home-loading-line">${esc(t('distil.home.loading_all'))}</li>`;
-    return;
-  }
+  if (!still() || !roots) return;
   const kept = homeNamesKept();
-  list.innerHTML = roots.map(({ root: r, name: named }) => {
+  list.innerHTML = line(message) + roots.map(({ root: r, name: named }) => {
     const folder = r.replace(/[\\/]+$/, '').split(/[\\/]/).pop().replace(/\*$/, '');
     const keep = kept[r];
     const name = named || (keep && (typeof keep === 'string' ? keep : keep.name)) || folder || t('distil.home.project');
@@ -2133,7 +2140,7 @@ async function distilHomeLoading(still) {
     const count = keep && typeof keep === 'object' && Number.isFinite(keep.n) ? Math.max(0, Math.min(8, keep.n)) : 3;
     // a rough drawing of the card: its name, its rings and two bars, fading a little and back (homeload, designfix)
     const ring = '<li class="hc-person"><span class="sk sk-ring"></span><span class="sk sk-who"></span></li>';
-    return `<li class="home-card-li hc-card hc-loading" role="status" aria-label="${escAttr(t('distil.home.loading'))}"><div class="hc-sk" aria-busy="true"><span class="hc-head"><span class="hc-name">${esc(name)}</span></span>`
+    return `<li class="home-card-li hc-card hc-loading" aria-hidden="true"><div class="hc-sk" aria-busy="true"><span class="hc-head"><span class="hc-name">${esc(name)}</span></span>`
       + `<span class="sk sk-line"></span></div><div class="hc-dash"><ul class="hc-people">${ring.repeat(count)}</ul>`
       + '<div class="sk-bars"><span class="sk sk-bar"></span><span class="sk sk-bar short"></span></div></div></li>';
   }).join('');
@@ -15889,6 +15896,12 @@ FAMILY_APPS.idiograph = {
   homeRoute: '/api/cases',
   homeLoading: (...a) => distilHomeLoading(...a),
   homeLoadingClear: () => distilHomeLoadingClear(),
+  homeLoadingFailed: () => {
+    const list = $('projects');
+    if (!list) return;
+    list.innerHTML = `<li class="home-loading-line" role="alert">${esc(t('distil.home.load_failed'))} <button type="button" class="btn">${esc(t('distil.home.try_again'))}</button></li>`;
+    list.querySelector('button').onclick = () => loadLibrary().catch((err) => say(err.message, 9000));
+  },
   homeTaken: (data) => {
     // a run of one project, named by --root, opens on its page, until he goes back to the home screen
     const first = sectionsOf(data)[0];

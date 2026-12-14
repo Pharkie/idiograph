@@ -472,13 +472,17 @@ async function loadLibrary(show = true) {
   // a list that takes more than half a second to come says so, in the app's own words (homeload, 20 November 2026)
   let waiting = true;
   const holding = own && own.homeLoading ? setTimeout(() => { if (waiting && ask === libraryAsk) own.homeLoading(() => waiting && ask === libraryAsk); }, 500) : null;
-  let data;
+  let data, failed = false;
   try {
     data = await api((own && own.homeRoute) || '/api/home');
+  } catch (err) {
+    failed = true;
+    throw err;
   } finally {
     waiting = false;
     clearTimeout(holding);
     if (ask === libraryAsk && own && own.homeLoadingClear) own.homeLoadingClear();
+    if (failed && ask === libraryAsk && own && own.homeLoadingFailed) own.homeLoadingFailed();
   }
   if (ask !== libraryAsk) return;
   // the settings as the library has them, which the PETs screen reads the AI switch from when the

@@ -2552,17 +2552,19 @@ def home_cache_stamp() -> dict:
 def home_cache_open(path: Path | None) -> None:
     """At the server's start: Home's cache file at `path` read into the tables in a thread of its own, or with
     None nothing read or written. A file inside a project's folder or in iCloud is never used."""
-    HOME_CACHE.update(path=None, read=None, said=None)
+    HOME_CACHE.update(path=None, read=None, said=None, rebuilding=False)
     if path is None or home_cache_unsafe(Path(path)):
         return
     HOME_CACHE["path"] = Path(path)
+    HOME_CACHE["rebuilding"] = True
     done = threading.Event()
     HOME_CACHE["read"] = done
 
     def read():
         try:
             with HOME_CACHE_LOCK:
-                home_cache.load(Path(path), home_cache_stamp(), home_cache_tables())
+                taken = home_cache.load(Path(path), home_cache_stamp(), home_cache_tables())
+                HOME_CACHE["rebuilding"] = not taken
                 HOME_CACHE["said"] = home_cache.signature(home_cache_tables())
         except Exception:            # an unreadable cache is no cache
             pass
@@ -3082,11 +3084,15 @@ def project_section(root: Path, recent: list[dict], cfg: dict, cases: list[dict]
     return section
 
 
-def api_cases(_: dict) -> dict:
+def api_cases(request: dict) -> dict:
     """The home screen. `projects` is a section for each project, in the order they were added (see
     `project_section`), and the demo's rows come after them. `cases`, `recent`, `participants`,
     `gets`, `root` and `project` stay for a page from before the projects, and are the first
     project's, `cases` and `recent` every project's."""
+    if request and request.get("op") == "loading":
+        # No project access, even if the main request is waiting on a cloud file.
+        done = HOME_CACHE.get("read")
+        return {"rebuilding": bool(done and done.is_set() and HOME_CACHE.get("rebuilding"))}
     cfg = srv.config()
     roots = srv.project_roots(cfg)
     # a slow first open made on purpose, for the suite and the shots only (homeload): seconds, never set in a real run
@@ -3124,6 +3130,7 @@ def api_cases(_: dict) -> dict:
     demos_rta = demo_entries(rta_root)
     updates = demo_updates()
     # and what this list read written back for the next start, in the background once Home has it
+    HOME_CACHE["rebuilding"] = False
     home_cache_later()
     # `root` is empty while there is no project, and `choose` says the Mac's folder dialog is there.
     # `demos` is the Demo section's rows, the three cases, and `demo` stays Juno's alone, for a page

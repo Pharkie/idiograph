@@ -127,17 +127,39 @@ def test_home_cache(scratch: Path):
 
         # ── 1. written beside the state, nowhere in the project, and the list after a restart reads nothing
         first = truth()
+        from unittest.mock import patch
+        with patch("sys.frozen", True, create=True):
+            before = home_cache.stamp("a", "first")
+            with patch.object(home_cache, "READER", home_cache.READER + 1):
+                incompatible = home_cache.stamp("b", "second")
+            check("396: compatible packaged updates reuse the cache, a different reader invalidates it",
+                  before == home_cache.stamp("b", "second") and before != incompatible, str(before))
         start(cache)
+        status = {"op": "loading"}
+        check("396: Home reports a rebuild before the first list without doing the list's work",
+              routes.api_cases(status) == {"rebuilding": True}, str(routes.api_cases(status)))
         listed()
+        check("396: a finished list clears the rebuild notice", routes.api_cases(status) == {"rebuilding": False}, "")
         settle()
         inside = [p for p in root.rglob("*") if home_cache.NAME in p.name]
         check("396: after a list the cache is written beside the state file, nothing of it in the project",
               cache.is_file() and not inside and not list(base.glob(f"{home_cache.NAME}.*.tmp")),
               f"cache {cache.is_file()}, in the project {len(inside)}")
+        start(cache)
+        check("396: a warm start does not claim a rebuild", not routes.api_cases(status)["rebuilding"], "")
         again = restarted()
         check("396: the first list after a restart answers as a full read does and opens no workbook and no themes "
               "file of the project", again == first and not mine(opened) and not mine(themes_read),
               f"same {again == first}, workbooks {len(mine(opened))}, themes files {len(mine(themes_read))}")
+
+        with patch("sys.frozen", True, create=True):
+            saved = json.loads(cache.read_text(encoding="utf-8"))
+            saved["stamp"] = {"format": 2, "version": "0.9.39", "build": "",
+                              "code": [[name, None] for name in home_cache.CODE]}
+            cache.write_text(json.dumps(saved), encoding="utf-8")
+            check("396: upgrading the packaged release keeps validated entries",
+                  restarted() == first and not mine(opened) and not mine(themes_read), "")
+        restarted()
 
         # ── 2. a workbook given a statement while the app was closed
         wb = openpyxl.load_workbook(books["Fen"], rich_text=True)

@@ -9,8 +9,8 @@ server's start and written again in the background after Home has its list.
 
 Every entry keeps the same marks the memory does, each file's modification time, size and inode, and is used only
 while they are what the files have now, so a change to a project's files makes its entry stale and it is read again.
-The whole file is also kept against a stamp of the app's version, the file's own format and the code that made the
-entries (`stamp`), and one from another app version or other code is dropped whole. A file that cannot be read or
+Source builds check the app version and code marks. Packaged builds share a reader revision across compatible
+updates. Bump READER whenever the meaning of a cached value or its inputs changes, FORMAT for a new shape. A file that cannot be read or
 parsed, or any entry not in the shape its table keeps, is ignored, never trusted: the table reads its files as it
 always did. No participant's words are in it: a workbook's statements are kept in memory alone and read from the
 workbook again when a count must be worked out (dashfix, 18 November 2026). Writing it is best effort, a temporary file then a rename, and a failure says nothing and changes nothing.
@@ -25,6 +25,7 @@ from pathlib import Path
 
 NAME = "home-cache.json"
 FORMAT = 2
+READER = 1
 # the modules whose code made the entries: one changed, from source or by an update, and the file is dropped whole
 CODE = ("idiograph_routes", "rounds", "themes", "gets", "workbook", "home_cache")
 
@@ -45,7 +46,9 @@ def code_mark() -> list:
 
 
 def stamp(version: str, build: str) -> dict:
-    """What the whole file is kept against: its format, the app's version and build, and the code's marks."""
+    """A packaging change alone need not force a reread of every workbook."""
+    if getattr(sys, "frozen", False):
+        return {"format": FORMAT, "packaged_reader": READER}
     return {"format": FORMAT, "version": str(version or ""), "build": str(build or ""), "code": code_mark()}
 
 
@@ -170,7 +173,13 @@ def load(path: Path, want: dict, tables: dict) -> int:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
         return 0
-    if not isinstance(data, dict) or data.get("stamp") != want or not isinstance(data.get("tables"), dict):
+    if not isinstance(data, dict) or not isinstance(data.get("tables"), dict):
+        return 0
+    # Release 0.9.39 used the same reader. Accept only that exact packaged stamp,
+    # never an arbitrary old version, source tree, development build or later reader.
+    legacy = {"format": 2, "version": "0.9.39", "build": "", "code": [[name, None] for name in CODE]}
+    if data.get("stamp") != want and not (
+            want == {"format": 2, "packaged_reader": 1} and data.get("stamp") == legacy):
         return 0
     taken = 0
     for name, shape in SHAPES.items():

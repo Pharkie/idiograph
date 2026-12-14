@@ -464,12 +464,15 @@ const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: 
 const els = { projects: { children: [], innerHTML: '', querySelector() { return null; } } };
 const $ = (id) => els[id];
 const esc = (x) => String(x), escAttr = (x) => String(x);
-const api = async () => ({ config: { projects: [{ root: '/a/Mabel', name: 'Mabel at the pond' }, { root: '/a/Bo' }, { root: '/a/New', name: 'Newcomers' }, { root: '/a/Old' }] } });
+const api = async (path) => path === '/api/cases' ? { rebuilding: true } : ({ config: { projects: [{ root: '/a/Mabel', name: 'Mabel at the pond' }, { root: '/a/Bo' }, { root: '/a/New', name: 'Newcomers' }, { root: '/a/Old' }] } });
 """ + "\n".join(whole(app, n) for n in ("homeNamesKeep", "homeNamesKept", "distilHomeLoading")) + "\n" + r"""
 const HOME_NAMES_KEY = 'idiograph.homeNames';
 (async () => {
   homeNamesKeep([{ id: '/a/Mabel', project: { name: 'Mabel' }, participants: [1, 2, 3, 4, 5] }, { id: '/a/Bo', project: { name: 'Bo' }, participants: [1] }]);
-  await distilHomeLoading(() => true);
+  const pending = distilHomeLoading(() => true);
+  if (!els.projects.innerHTML.includes(t('distil.home.loading_all'))) throw Error('silent while waiting');
+  await pending;
+  if (!els.projects.innerHTML.includes(t('distil.home.rebuilding'))) throw Error('missing rebuild status');
   const cards = els.projects.innerHTML.split('hc-loading').slice(1);
   console.log(JSON.stringify(cards.map((c) => (c.match(/sk-ring/g) || []).length)));
   console.log(JSON.stringify(cards.map((c) => (c.match(/hc-name">([^<]*)</) || [])[1])));
