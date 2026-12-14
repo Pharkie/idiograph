@@ -44,6 +44,7 @@ import shared_strings  # keeps a line feed a line feed on Windows, before any sa
 # the family's one error, by the name every module here has always caught it by (family/errors.py)
 import i18n
 import locks
+import spaces
 from errors import WorkbookError  # noqa: F401
 
 HEADER = ["Name", "Timestamp", "Experiential statements", "Transcript", "Exploratory notes", "Quote"]
@@ -209,7 +210,7 @@ def split_entries(value) -> list[str]:
 
 
 def join_entries(entries) -> str | None:
-    kept = [e.strip() for e in entries if e and e.strip()]
+    kept = [spaces.entry(e).strip() for e in entries if e and e.strip()]
     return ENTRY_JOIN.join(kept) if kept else None
 
 
@@ -242,7 +243,12 @@ def quote_entries(value) -> list[str]:
 
 def one_entry(text) -> str:
     """A statement or a quote as one entry of its cell: stripped, with no blank line inside."""
-    return ENTRY_SPLIT.sub("\n", str(text or "").strip())
+    return ENTRY_SPLIT.sub("\n", spaces.entry(text).strip())
+
+
+def _closed(entries) -> list[str]:
+    """Entries with each run of spaces one space, for comparing a cell as it is held with what a save would write."""
+    return [spaces.entry(e) for e in entries]
 
 
 def pair_entries(statements, quotes) -> list[dict]:
@@ -1330,8 +1336,10 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
         # A cell whose entries are the same is left exactly as it is, spacing and all, so
         # revisiting a turn and moving on writes nothing at all. "(no quote)" reads the same
         # however Excel spelled it.
-        same = (quote_entries(cell.value) == quote_entries(value) if role == "kq"
-                else split_entries(cell.value) == split_entries(value))
+        # (an entry Excel or an older Idiograph left with a double space reads the same as its one-space form, so a
+        # revisit never rewrites it: nothing in a project is cleaned until that cell is written for another reason)
+        same = (_closed(quote_entries(cell.value)) == quote_entries(value) if role == "kq"
+                else _closed(split_entries(cell.value)) == split_entries(value))
         if not same:
             todo[role] = value
     if todo and was is not None and passage_version(held("es"), held("en"), held("kq")) != str(was):

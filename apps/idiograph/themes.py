@@ -131,6 +131,7 @@ import board_history
 import formats
 import i18n
 import locks
+import spaces
 from workbook import (WorkbookError, detect_columns, guard_place, interviewer_name, note_written, quote_entries,
                       quote_pieces, quote_reach, quote_turns, split_entries, time_span, timecode, timecodes_at, timecodes_for,
                       ts_seconds)
@@ -1190,7 +1191,7 @@ def description_of(group) -> str:
     one line however it was typed, no limit on its length, and "" for none. It is his own field, apart
     from the label's note, and a label with none carries none, so a board from before reads and writes
     as it did."""
-    return " ".join(str((group or {}).get(DESCRIPTION) or "").split()) if isinstance(group, dict) else ""
+    return spaces.one((group or {}).get(DESCRIPTION)) if isinstance(group, dict) else ""
 
 
 def layer(depth: int) -> str:
@@ -1786,10 +1787,10 @@ def label_kept(group: dict, gid: str) -> dict:
     `Untitled` when it has none, its note stripped, its description on one line (see `description_of`), an
     LPET's domain, its members and its place. A field with nothing in it is left out, so a file from before it
     reads and writes as it did. Its members are read as they come, `normalise` checking them."""
-    kept = {"id": gid, "label": str(group.get("label") or "").strip() or UNTITLED}
+    kept = {"id": gid, "label": spaces.one(group.get("label")) or UNTITLED}
     if group.get("aside") is True:
         kept["aside"] = True
-    note = str(group.get("note") or "").strip()
+    note = spaces.lines(group.get("note"))
     if note:
         kept["note"] = note
     # its description, a line under its title (Adam, 21 October), kept apart from the note
@@ -2052,7 +2053,7 @@ def notes_of(version: dict, groups: set[str], cards=frozenset()) -> list[dict]:
             continue
         seen.add(nid)
         colour = note.get("colour") if note.get("colour") in NOTE_COLOURS else NOTE_COLOURS[0]
-        text = str(note.get("text") or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        text = spaces.lines(str(note.get("text") or "").replace("\r\n", "\n").replace("\r", "\n"))
         kept = {"id": nid, "text": text, "colour": colour, "x": _number(note.get("x")), "y": _number(note.get("y"))}
         where = str(note.get("in") or "")
         if where in groups:
@@ -3139,6 +3140,9 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
         refuse_stale(was, sent.get("v"), i18n.t("server.board_changed_since_page_loaded"))
         # a label sent with no key for a field keeps the file's, its description or its domain (see `fields_kept`)
         kept = fields_kept(kept, sent.get("groups"), was.get("groups"))
+        # a label, note or sticky note this save does not change keeps the spacing the file holds (idg-nb7): only
+        # the words a save changes are closed up
+        kept = spaces_untouched(kept, was)
         # a card the file keeps in step with the workbook keeps its words, whatever old ones the page held (cardsync2)
         followed = words_kept(kept, was, workbook, read)
         kept.update(created=str(was.get("created") or kept["created"]),
@@ -3187,6 +3191,29 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
     if followed:
         out["followed"] = followed
     return out
+
+
+def spaces_untouched(kept: dict, was: dict) -> dict:
+    """`kept` as `normalise` left it, each label's title, note and description and each sticky note's text put back as
+    `was`, the board as the file holds it, has it where the two differ only in runs of spaces, so a save never rewrites
+    what it did not change."""
+    held = {str(g.get("id")): g for g in was.get("groups") or [] if isinstance(g, dict)}
+    for g in kept.get("groups") or []:
+        old = held.get(g["id"])
+        if not old:
+            continue
+        for key, fold in (("label", spaces.one), ("note", spaces.lines), (DESCRIPTION, spaces.one)):
+            raw = old.get(key)
+            one_line_key = key != "note"
+            if isinstance(raw, str) and key in g and raw.strip() != g[key] and fold(raw) == g[key] \
+                    and not (one_line_key and "\n" in raw.strip()):
+                g[key] = raw.strip()
+    texts = {str(n.get("id")): n.get("text") for n in was.get("notes") or [] if isinstance(n, dict)}
+    for n in kept.get("notes") or []:
+        raw = texts.get(n["id"])
+        if isinstance(raw, str) and raw != n["text"] and spaces.lines(raw.replace("\r\n", "\n").replace("\r", "\n")) == n["text"]:
+            n["text"] = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    return kept
 
 
 def words_kept(kept: dict, was: dict, workbook: Path, read: dict | None = None) -> dict[str, str]:
@@ -6011,8 +6038,8 @@ def board_name(versions: list[dict], wanted: str = "") -> str:
     """A new board's name: the one he typed, kept clear of every other, or `Board N`, the next free
     number past the boards there are. An agent's board is named as his own are, and the board menu
     says after its name that an agent made it (see `made_said`)."""
-    if wanted.strip():
-        return _free_name(versions, wanted.strip())
+    if spaces.one(wanted):
+        return _free_name(versions, spaces.one(wanted))
     taken = {str(v.get("name") or "").strip().lower() for v in versions}
     n = len(versions) + 1
     while f"{BOARD} {n}".lower() in taken:
@@ -6029,7 +6056,7 @@ def rename_board(boards: list[dict], target: dict, body: dict, when: str) -> Non
         raise WorkbookError(i18n.t("server.another_board_called_already_nothing", name=name))
     target.update(name=name, updated=when)
     if "note" in body:
-        target["note"] = str(body.get("note") or "").strip()
+        target["note"] = spaces.lines(body.get("note"))
 
 
 def proposal_name(versions: list[dict]) -> str:
@@ -6120,7 +6147,7 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
         made.pop("notes", None)
         made.pop(ARCHIVED, None)
         made.update(id=_next_id(versions), name=board_name(versions, str(body.get("name") or "")),
-                    note=str(body.get("note") or "").strip(), created=when, updated=when)
+                    note=spaces.lines(body.get("note")), created=when, updated=when)
         # who made it, and the hash of the board as it was made, which his first change is told by
         if made.get("made"):
             made["made"] = stamp_made(made["made"], made)
@@ -6149,13 +6176,13 @@ def version_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = F
         # its own note, empty from the board menu, and from the command line the words that say who
         # made the copy for which request
         copy.update(id=_next_id(versions), name=_free_name(versions, name or f"{copy['name']} copy"),
-                    note=str(body.get("note") or "").strip(), created=when, updated=when)
+                    note=spaces.lines(body.get("note")), created=when, updated=when)
         versions.insert(versions.index(target) + 1, copy)
         current = kept or copy["id"]
     elif op == "rename":
         rename_board(versions, target, body, when)
     elif op == "note":
-        target.update(note=str(body.get("note") or "").strip(), updated=when)
+        target.update(note=spaces.lines(body.get("note")), updated=when)
     elif op == "switch":
         current = vid
     elif op == "choose":

@@ -46,6 +46,7 @@ from __future__ import annotations
 import base64
 import json
 import locks
+import spaces
 import os
 import re
 import struct
@@ -568,7 +569,7 @@ def apply(data: dict, cases: list[str], ops, lpets: dict | None = None, lpet_op=
                 marked_here = False
                 said.append("Trajectories reopened.")
         elif kind == "note_board":
-            note = str(op.get("note") or "").strip()
+            note = spaces.lines(op.get("note"))
             if len(note) > NOTE_MAX:
                 raise WorkbookError(i18n.t("server.make_note_characters_fewer_nothing", note_max=NOTE_MAX))
             if note != (data.get("note") or ""):
@@ -633,7 +634,7 @@ def apply(data: dict, cases: list[str], ops, lpets: dict | None = None, lpet_op=
                     elif op.get("at") is not None:
                         said.append(f"{name} moved to place {at + 1} in {to['title']}.")
             elif kind == "note":
-                note = str(op.get("note") or "").strip()
+                note = spaces.lines(op.get("note"))
                 if len(note) > NOTE_MAX:
                     raise WorkbookError(i18n.t("server.make_note_characters_fewer_nothing", note_max=NOTE_MAX))
                 if note != held["note"]:

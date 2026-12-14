@@ -31,7 +31,7 @@ def check_board_details(scratch):
     for title, act, path in (("PETs", pets, themes.themes_path(book)), ("GETs", study, gets.gets_path(root))):
         made = act("new")
         opened, other = made["current"], made["chosen"]
-        note = "First line.\n  Another line."
+        note = "First line.\n Another line."
         edited = act("rename", id=other, name="  Another   view ", note=note)
         target = themes.find_version(support.board_file(path), other)
         check(f"{title} saves name and description on another board without switching",

@@ -492,6 +492,7 @@ AREAS = {
     "a465_archive": "idiograph",
     "a466_board_menu": "idiograph",
     "a467_toolbar_fill": "idiograph",
+    "a468_spaces": "idiograph",
     "a470_board_find": "idiograph",
 }
 

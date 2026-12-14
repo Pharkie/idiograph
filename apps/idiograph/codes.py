@@ -47,6 +47,7 @@ import locks
 import os
 import re
 import shutil
+import spaces
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -868,7 +869,7 @@ def apply(data: dict, people: list[dict], ops) -> tuple[list[str], list]:
             raise WorkbookError(i18n.t("codes.not_an_op", n=n, op=kind or "?"))
         if kind == "new":
             name = checked_name(data, op.get("name"))
-            text = str(op.get("description") or "").strip()
+            text = spaces.lines(op.get("description"))
             if len(text) > DESCRIPTION_MAX:
                 raise WorkbookError(i18n.t("codes.description_long", most=DESCRIPTION_MAX))
             data["codes"].append({"id": next_id(data), "name": name, "description": text})
@@ -887,7 +888,7 @@ def apply(data: dict, people: list[dict], ops) -> tuple[list[str], list]:
             counts[norm(name)] = counts.pop(gone, 0) + (counts.get(norm(name), 0) if norm(name) != gone else 0)
             said.append(i18n.t("codes.said.renamed", old=old, new=name))
         elif kind == "describe":
-            text = str(op.get("description") or "").strip()
+            text = spaces.lines(op.get("description"))
             if len(text) > DESCRIPTION_MAX:
                 raise WorkbookError(i18n.t("codes.description_long", most=DESCRIPTION_MAX))
             if text != code["description"]:
@@ -1358,7 +1359,7 @@ def came_back(root: Path, sent: list[dict], when: str, dry_run: bool = False, wh
         name = words(c.get("name"))
         if not name or norm(name) in have:
             continue
-        code = {"id": next_id(data), "name": name, "description": str(c.get("description") or "").strip()}
+        code = {"id": next_id(data), "name": name, "description": spaces.lines(c.get("description"))}
         data["codes"].append(code)
         have[norm(name)] = code
         added.append(name)
