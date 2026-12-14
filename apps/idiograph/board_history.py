@@ -146,6 +146,108 @@ def numbered_copies(path: Path) -> list[str]:
         return []
 
 
+# A private, bounded rescue copy for an in-place board write. Project packs
+# and Working Together exclude this directory, including incomplete writes.
+RECOVERY = "idiograph-recovery"
+SNAPSHOT = re.compile(r"previous-([0-9a-f]{64})[.]bak")
+
+
+def recovery_dir(path: Path) -> Path:
+    return folder_of(path) / RECOVERY
+
+
+def recovery_files(path: Path) -> list[Path]:
+    folder = recovery_dir(path)
+    if folder.is_symlink() or folder.parent.is_symlink():
+        return []
+    try:
+        return sorted((p for p in folder.iterdir() if SNAPSHOT.fullmatch(p.name)
+                       and not p.is_symlink() and p.is_file()), key=lambda f: f.stat().st_mtime_ns, reverse=True)
+    except OSError:
+        return []
+
+
+def recovery_copy(path: Path) -> Path | None:
+    for candidate in recovery_files(path):
+        try:
+            raw = candidate.read_bytes()
+            if (hashlib.sha256(raw).hexdigest() == SNAPSHOT.fullmatch(candidate.name)[1]
+                    and isinstance(json.loads(raw.decode("utf-8")), dict)):
+                return candidate
+        except (ValueError, OSError):
+            continue
+    return None
+
+
+def recovery_error(path: Path) -> WorkbookError:
+    copy = recovery_copy(path)
+    if copy is None:
+        return WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
+    return WorkbookError(i18n.t("server.board_recovery", name=path.name,
+                                copy=str(copy.relative_to(path.parent))))
+
+
+def read_board(path: Path):
+    try:
+        return locks.read_whole(path)
+    except ValueError:
+        if recovery_files(path):
+            raise recovery_error(path) from None
+        raise
+
+
+def private_folder(path: Path) -> Path:
+    folder = recovery_dir(path)
+    if folder.is_symlink() or folder.parent.is_symlink():
+        raise OSError("Cannot store a recovery copy through a symbolic link")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
+def protect_board(path: Path, old: bytes) -> Path:
+    """Leave a complete, synced previous version before touching the board.
+    Never promote a broken file to the recovery copy, even on a direct write."""
+    try:
+        valid = isinstance(json.loads(old.decode("utf-8")), dict)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise recovery_error(path)
+    folder = private_folder(path)
+    previous = recovery_files(path)
+    dest = folder / ("previous-" + hashlib.sha256(old).hexdigest() + ".bak")
+    if dest not in previous or dest.read_bytes() != old:
+        tmp = locks.new_tmp(dest)
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+                stream.write(old)
+                stream.flush()
+                os.fsync(stream.fileno())
+            locks.replace(tmp, dest)
+        finally:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+    return dest
+
+
+def write_protected(path: Path, data: bytes, guard) -> None:
+    """Keep the previous bytes until the replacement is flushed and closed.
+    A killed writer leaves its copy behind. Success leaves no extra project files
+    for undo, project transfers, or subsequent maintenance to manage."""
+    rescue = None
+
+    def protect(old):
+        nonlocal rescue
+        rescue = protect_board(path, old)
+
+    locks.write_over(path, data, guard=guard, before_write=protect)
+    if rescue is not None:
+        with contextlib.suppress(OSError):
+            rescue.unlink()
+            rescue.parent.rmdir()
+            rescue.parent.parent.rmdir()
+
+
 def displaced(path: Path, ignore: set[str] = frozenset()) -> dict | None:
     """Whether a board file (a PETs, GETs, LGETs, LPETs or Trajectories file, or a progress file) is missing from
     where it was kept while a copy of it a sync app numbered stands beside it, or its History folder still holds the
@@ -154,7 +256,7 @@ def displaced(path: Path, ignore: set[str] = frozenset()) -> dict | None:
     name for no boards, and the next save that started a fresh file, lost every other board from view. None when
     the file is there, or nothing says it was. Else `name`, `found`, the copies' names, and `history`, whether the
     History folder holds boards. `ignore` names chunks the write in hand has just made, which are no sign of a file
-    lost. Only reads the names in two folders."""
+    lost. Only a fresh chunk explicitly marked as part of an unfinished first save can be ignored."""
     path = Path(path)
     if path.exists():
         return None
@@ -162,9 +264,16 @@ def displaced(path: Path, ignore: set[str] = frozenset()) -> dict | None:
     held = False
     if not path.name.endswith(".progress.json"):
         try:
-            held = any(CHUNK_NAME.match(n) and n not in ignore for n in os.listdir(folder_of(path)))
+            folder = folder_of(path)
+            cutoff = time.time() - ORPHAN_SECONDS
+            held = any(
+                CHUNK_NAME.match(n) and n not in ignore and
+                (not pending_chunk(path, n) or (folder / n).stat().st_mtime < cutoff)
+                for n in os.listdir(folder))
+        except FileNotFoundError:
+            held = folder.exists()
         except OSError:
-            held = False
+            held = True
     if not copies and not held:
         return None
     return {"name": path.name, "found": copies, "history": held}
@@ -178,6 +287,27 @@ def chunk_names(path: Path) -> set[str]:
         return set()
 
 
+class FirstChunks(list):
+    """Only a new file's out_of may mark a chunk as pending before publishing it."""
+
+
+def pending_chunk(path: Path, name: str) -> bool:
+    folder = recovery_dir(path)
+    marker = folder / (name + ".pending")
+    return not folder.is_symlink() and not marker.is_symlink() and marker.is_file()
+
+
+def clear_pending(path: Path, names) -> None:
+    folder = recovery_dir(path)
+    if folder.is_symlink() or folder.parent.is_symlink():
+        return
+    for name in names:
+        with contextlib.suppress(OSError):
+            (folder / (name + ".pending")).unlink()
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+
+
 def write_file(path: Path, data: bytes, known: set[str]) -> None:
     """A board file written in place (`locks.write_over`), refused again if its name emptied since the guard looked.
     When the file was not there and the write fails, the chunks `out_of` wrote for it since `known` are taken
@@ -186,13 +316,16 @@ def write_file(path: Path, data: bytes, known: set[str]) -> None:
     chunks = chunk_names(path) - known
     first = not path.exists()
     try:
-        locks.write_over(path, data, guard=lambda: guard_place(path, set(chunks)))
+        write_protected(path, data, guard=lambda: guard_place(path, set(chunks)))
+        if first and (known or chunks):
+            clear_pending(path, known | chunks)
     except BaseException:
         if first and not path.exists():
             folder = folder_of(path)
             for name in chunk_names(path) - known:
                 with contextlib.suppress(OSError):
                     (folder / name).unlink()
+            clear_pending(path, chunks)
             with contextlib.suppress(OSError):
                 folder.rmdir()
         raise
@@ -761,6 +894,11 @@ def _write_new(path: Path, data: bytes, made: list[Path]) -> None:
     try:
         with open(tmp, "wb") as fh:
             fh.write(data)
+        if isinstance(made, FirstChunks):
+            # Only this exact content-addressed filename, never unrelated or imported History.
+            marker = private_folder(file_of(path.parent)) / (path.name + ".pending")
+            if not pending_chunk(file_of(path.parent), path.name):
+                marker.touch(mode=0o600, exist_ok=False)
         locks.replace(tmp, path)
     finally:
         with contextlib.suppress(OSError):
@@ -1047,7 +1185,7 @@ def out_of(path: Path, data: dict) -> tuple[dict, callable]:
     by_uid = {h["uid"]: h for h, _made in on_disk.values()}
     if moving == "kept":
         keep_copy(path)
-    made: list[Path] = []
+    made: list[Path] = [] if path.exists() else FirstChunks()
     written: list[tuple[dict, list[tuple]]] = []
     heads: list[dict] = []
     out_boards = []
@@ -1111,6 +1249,8 @@ def out_of(path: Path, data: dict) -> tuple[dict, callable]:
         if check is not None:
             check(out)
     except BaseException:
+        if isinstance(made, FirstChunks):
+            clear_pending(path, (f.name for f in made))
         for f in made:
             with contextlib.suppress(OSError):
                 f.unlink()

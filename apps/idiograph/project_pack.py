@@ -89,6 +89,9 @@ def sent_name(name: str) -> str:
 
 
 def never_sent(rel: PurePosixPath) -> bool:
+    if any(p == "idiograph-recovery" and i and rel.parts[i - 1].endswith(".history")
+           for i, p in enumerate(rel.parts)):
+        return True
     return any(part in LEFT_OUT or part.startswith("~$") or REAL_NAMES_KEPT in part for part in rel.parts)
 
 

@@ -529,7 +529,7 @@ def read_file(path: Path, move: bool = True) -> dict | None:
         board_history.guard_place(path)
         return None
     try:
-        data = locks.read_whole(path)
+        data = board_history.read_board(path)
     except (OSError, ValueError):
         raise WorkbookError(i18n.t("server.could_read_canvas_left_nothing", name=path.name))
     if not isinstance(data, dict):

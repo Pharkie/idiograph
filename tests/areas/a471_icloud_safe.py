@@ -95,6 +95,56 @@ def test_icloud_safe(scratch: Path):
             return str(exc)
         return None
 
+    import project_pack
+    bh = board_history
+    target = base / "interrupted" / "idiograph-gets.json"
+    folder = bh.folder_of(target)
+    folder.mkdir(parents=True)
+    chunk = folder / "0123456789abcdef.0.123456789abc.jsonl"
+    chunk.write_bytes(b"{}")
+    ck("471: fresh History from an existing or received board still protects the missing file", bool(bh.displaced(target)))
+    chunk.unlink()
+    bh._write_new(chunk, b"{}", bh.FirstChunks())
+    ck("471: a first write interrupted before the board exists can be retried", not bh.displaced(target))
+    os.utime(chunk, (1, 1))
+    ck("471: old history still guards a missing file", bool(bh.displaced(target)))
+    os.utime(chunk, None)
+    first = b'{"boards": []}'
+    bh.write_file(target, first, {chunk.name})
+    target.unlink()
+    ck("471: losing a successfully saved file is guarded even with fresh chunks", bool(bh.displaced(target)))
+    target.write_bytes(first)
+    bh.write_file(target, b'{"boards": [1]}', {chunk.name})
+    ck("471: a completed board write leaves no extra project files", not bh.recovery_dir(target).exists())
+    # Interrupt after the preimage has been flushed, before write_over can return.
+    target.write_bytes(first)
+    from unittest.mock import patch
+
+    def interrupted(path, data, guard, before_write):
+        before_write(path.read_bytes())
+        path.write_bytes(data[:4])
+        raise InterruptedError()
+
+    with patch.object(locks, "write_over", interrupted):
+        try:
+            bh.write_file(target, b'{"boards": [2]}', {chunk.name})
+        except InterruptedError:
+            pass
+    previous = bh.recovery_copy(target)
+    ck("471: the prior bytes are recoverable and private", previous and previous.read_bytes() == first
+       and project_pack.never_sent(previous.relative_to(base)))
+    target.write_bytes(b'{"bo')
+    error = refused(bh.read_board, target)
+    ck("471: a torn board names its checked copy and cannot replace it", error and previous.name in error
+       and refused(bh.write_file, target, first, {chunk.name}) and previous.read_bytes() == first
+       and target.read_bytes() == b'{"bo', error)
+    # Undo of a first board removes both its head and History. An untracked copy alone cannot block a new board.
+    target.unlink()
+    chunk.unlink()
+    ck("471: a recovery folder alone does not obstruct a new board after undo", not bh.displaced(target))
+    previous.write_bytes(b'{"boards": [9]}')
+    ck("471: never recommend an altered recovery file", bh.recovery_copy(target) is None)
+
     def split(path: Path) -> Path:
         """What iCloud Drive does: the file kept apart as `<name> 2`, the name left empty."""
         copy = path.with_name(path.name[:-len(".json")] + " 2.json")
@@ -309,7 +359,7 @@ def test_icloud_safe(scratch: Path):
                     "groups": [], "discarded": [], "picks": {}}
         real_write = locks.write_over
 
-        def cut(target, data, wait=2.0, guard=None):
+        def cut(target, data, wait=2.0, guard=None, **kwargs):
             raise OSError("the disk is full")
         locks.write_over = cut
         try:

@@ -154,7 +154,7 @@ def replace(source: Path, target: Path, wait: float = 2.0) -> None:
             time.sleep(0.1)
 
 
-def write_over(target: Path, data: bytes, wait: float = 2.0, guard=None) -> None:
+def write_over(target: Path, data: bytes, wait: float = 2.0, guard=None, *, before_write=None) -> None:
     """`data` written into `target` in place, the same file kept, its bytes made whole before a byte of the file
     changes, then flushed to the disk, so a folder a sync app keeps sees the file it knows changed and never one
     taken away and another put at its name. A file put at a name while the sync app still holds the old one is
@@ -194,6 +194,10 @@ def write_over(target: Path, data: bytes, wait: float = 2.0, guard=None) -> None
         return
     with fh:
         old = fh.read()
+        # Give the board writer these exact bytes before the first destructive operation.
+        # A failure here must leave the original untouched, even on a full disk.
+        if before_write is not None:
+            before_write(old)
         try:
             fh.seek(0)
             fh.write(data)

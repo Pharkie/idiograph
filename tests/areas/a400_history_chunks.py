@@ -405,10 +405,10 @@ def test_history_chunks(scratch: Path):
         named_mid = boards_files(root)
         real_replace = themes.locks.write_over
 
-        def crash(target, data, wait=2.0, guard=None):
+        def crash(target, data, wait=2.0, guard=None, **kwargs):
             if str(target).endswith(".themes.json"):
                 raise OSError("power cut")
-            return real_replace(target, data, wait, guard)
+            return real_replace(target, data, wait, guard, **kwargs)
         themes.locks.write_over = crash
         try:
             themes.board_op(juno, "revision", {"id": "v1", "name": "lost to the crash"}, "Juno")
@@ -1472,10 +1472,10 @@ def test_history_chunks(scratch: Path):
             files_mid = chunk_set()
             real_replace = themes.locks.write_over
 
-            def crash(target, data, wait=2.0, guard=None):
+            def crash(target, data, wait=2.0, guard=None, **kwargs):
                 if str(target).endswith(".themes.json"):
                     raise OSError("power cut")
-                return real_replace(target, data, wait, guard)
+                return real_replace(target, data, wait, guard, **kwargs)
             themes.locks.write_over = crash
             try:
                 keep("lost to the crash")

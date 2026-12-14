@@ -156,7 +156,7 @@ def load(root: Path) -> dict | None:
         board_history.guard_place(path)
         return None
     try:
-        data = locks.read_whole(path)
+        data = board_history.read_board(path)
     except (OSError, ValueError):
         raise WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
     if not isinstance(data, dict):
@@ -271,7 +271,8 @@ def write(root: Path, data: dict) -> Path:
     numbered copy stands."""
     path = path_of(root)
     board_history.guard_place(path)
-    locks.write_over(path, (themes.render(data) + "\n").encode("utf-8"), guard=lambda: board_history.guard_place(path))
+    board_history.write_protected(path, (themes.render(data) + "\n").encode("utf-8"),
+                                  guard=lambda: board_history.guard_place(path))
     # kept as this process wrote it, so the stamp tells another window's change from an agent's (sameux2)
     note_written(path)
     return path
