@@ -26,7 +26,10 @@ export const POINTER = `(() => {
     p.id = 'clip-pointer';
     p.innerHTML = '<span class="ring"></span><svg width="22" height="30" viewBox="0 0 22 30"><path d="M2 2v21.5l5.6-5.2 3.7 8.6 3.6-1.6-3.6-8.4H19z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
     const st = document.createElement('style');
-    st.textContent = '#clip-pointer{position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;will-change:transform;transform:translate(-200px,-200px)}'
+    // Only in the Screenshots recorder. These notices can appear mid-take, including
+    // after navigating to GETs. Never suppress a refused save or a conflict.
+    st.textContent = '#toast, #th-outside, #export-done, #whatsnew-line { display:none !important; }'
+      + '#clip-pointer{position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;will-change:transform;transform:translate(-200px,-200px)}'
       + '#clip-pointer svg{position:absolute;left:-2px;top:-2px;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.35))}'
       + '#clip-pointer .ring{position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;background:rgba(242,107,29,.0);transition:background .12s}'
       + '#clip-pointer.down .ring{background:rgba(242,107,29,.28)}';
@@ -218,6 +221,26 @@ try {
       page.cdp('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => {});
       writeFileSync(`${o.out}/${file}`, Buffer.from(p.data, 'base64'));
     });
+    // Keep the check in the recorder across navigation (the tables clip opens a print page).
+    // Report only element ids, never the contents of a notification.
+    const visible = new Set();
+    await page.cdp('Runtime.addBinding', { name: '__clipNotice' });
+    page.on('Runtime.bindingCalled', ({ name, payload }) => {
+      if (name === '__clipNotice') visible.add(payload);
+    });
+    const watchNotices = () => {
+      const check = () => {
+        for (const id of ['toast', 'th-outside', 'export-done', 'whatsnew-line', 'th-stale']) {
+          const el = document.getElementById(id);
+          if (el && !el.hidden && el.getClientRects().length) window.__clipNotice(id);
+        }
+      };
+      new MutationObserver(check).observe(document, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+      window.addEventListener('DOMContentLoaded', check);
+      check();
+    };
+    await page.initScript('(' + watchNotices.toString() + ')()');
+    await page.evaluate(watchNotices);
     await page.cdp('Page.startScreencast', { format: 'jpeg', quality: o.quality, everyNthFrame: 1, maxWidth: o.width * o.scale, maxHeight: o.height * o.scale });
     // a nudge so the first frame comes at once, then the action
     await page.evaluate(() => { document.documentElement.style.outline = '0 solid transparent'; });
@@ -229,6 +252,7 @@ try {
     const wall = (Date.now() - began) / 1000;
     await sleep(200);
     await page.cdp('Page.stopScreencast');
+    if (visible.size && !failed) failed = new Error('Visible notification in recording: ' + [...visible].join(', '));
     await sleep(200);
     const end = frames.length ? Math.max(frames[frames.length - 1].t, wall + 0.3) : 0;
     const cadence = dragCadence(frames, drags, t0);
