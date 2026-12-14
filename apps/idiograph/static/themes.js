@@ -1961,6 +1961,7 @@ function thSnap(v, removed) {
     stack_quotes: JSON.parse(JSON.stringify(thStackQuotes(v))),
     // the close pairs marked Not the same
     not_same: JSON.parse(JSON.stringify(thNotSame(v))),
+    both_kept: JSON.parse(JSON.stringify(v.both_kept || [])),
     // the sticky notes, or null on a board from a server before them
     stickies: Array.isArray(v.stickies) ? base.stickies : null,
     // the GET table's rows on the GETs screen, a quote ticked and a note for a row each a step
@@ -1996,6 +1997,7 @@ function thPut(v, snap) {
   v.picks = JSON.parse(JSON.stringify(snap.picks || {}));
   if (snap.stacks) v.stacks = JSON.parse(JSON.stringify(snap.stacks));
   if (snap.stack_quotes) v.stack_quotes = JSON.parse(JSON.stringify(snap.stack_quotes));
+  if (Array.isArray(snap.both_kept)) v.both_kept = JSON.parse(JSON.stringify(snap.both_kept));
   if (Array.isArray(snap.not_same)) v.not_same = JSON.parse(JSON.stringify(snap.not_same));
   if (Array.isArray(snap.stickies)) v.stickies = JSON.parse(JSON.stringify(snap.stickies));
   if (snap.rows) v.rows = JSON.parse(JSON.stringify(snap.rows));
@@ -2037,13 +2039,17 @@ function thBody(v, meta) {
     discarded: v.discarded.slice(),
     picks: JSON.parse(JSON.stringify(v.picks || {})),
   };
+  if (meta.placed_once) out.placed_once = true;
   // the stacks, even none, so a stack taken apart goes from the file too. A server from before them
   // keeps none, and the page sends none to it
   if (TH.stackable && TH.mode !== 'gets') out.stacks = JSON.parse(JSON.stringify(thStacks(v)));
   // and each stack's quote, even none, so one taken back goes from the file too, to a server that keeps them
   if (TH.stackQuotable && TH.mode !== 'gets') out.stack_quotes = JSON.parse(JSON.stringify(thStackQuotes(v)));
   // and the close pairs marked Not the same, even none, so one shown again goes from the file too
-  if (TH.pairable && TH.mode !== 'gets') out.not_same = JSON.parse(JSON.stringify(thNotSame(v)));
+  if (TH.pairable && TH.mode !== 'gets') {
+    out.not_same = JSON.parse(JSON.stringify(thNotSame(v)));
+    out.both_kept = JSON.parse(JSON.stringify(v.both_kept || []));
+  }
   // his sticky notes go as the file's `notes`, even none, so a note deleted goes from the file too.
   // A board from a server before them has none to send, and that server keeps none
   if (Array.isArray(v.stickies)) {
@@ -2566,6 +2572,7 @@ function thLoad(data, opts = {}) {
     // each stack's chosen quote, and none from a server before them
     stack_quotes: data.stack_quotes && typeof data.stack_quotes === 'object' ? JSON.parse(JSON.stringify(data.stack_quotes)) : {},
     // the close pairs marked Not the same, and none from a server before them
+    both_kept: Array.isArray(data.both_kept) ? JSON.parse(JSON.stringify(data.both_kept)) : [],
     not_same: Array.isArray(data.not_same) ? JSON.parse(JSON.stringify(data.not_same)) : [],
     // the sidebar's Not placed, on the PETs board alone (20 October)
     waits: TH.mode !== 'gets',
@@ -4220,9 +4227,17 @@ function thClosePairs(v, gap = thCloseGap()) {
   if (!v || TH.mode === 'gets') return [];
   const apart = new Set(thNotSame(v).map((p) => `${p[0]}\n${p[1]}`));
   const rows = Math.max(1, Math.floor(gap / TH_ROW_SECONDS));
+  // Compare the displayed ranges, not the individual playback anchors (themes.close_pairs).
+  const interval = ({ span, seconds }) => {
+    if (Array.isArray(span) && span.length === 2 && span.every(Number.isFinite)) {
+      return [Math.min(...span), Math.max(...span)];
+    }
+    return seconds == null || seconds === '' ? null : [Number(seconds), Number(seconds)];
+  };
   const out = [];
   for (const g of v.groups) {
     const own = g.members.filter((m) => v.cards[m] && !v.cards[m].missing && thOnCanvas(v, m)).sort(thKeyBefore);
+    const times = own.map((key) => interval(v.cards[key]));
     for (let i = 0; i < own.length; i += 1) {
       for (let j = i + 1; j < own.length; j += 1) {
         const a = own[i];
@@ -4232,9 +4247,9 @@ function thClosePairs(v, gap = thCloseGap()) {
         if (String(ca.sheet) !== String(cb.sheet) || apart.has(`${a}\n${b}`)) continue;
         const ra = ca.row ?? thKeyParts(a).row;
         const rb = cb.row ?? thKeyParts(b).row;
-        const timed = ca.seconds !== null && ca.seconds !== undefined && ca.seconds !== ''
-          && cb.seconds !== null && cb.seconds !== undefined && cb.seconds !== '';
-        const d = timed ? Math.abs(Number(ca.seconds) - Number(cb.seconds)) : Math.abs(ra - rb);
+        const sa = times[i], sb = times[j];
+        const timed = sa && sb;
+        const d = timed ? Math.max(0, sa[0] - sb[1], sb[0] - sa[1]) : Math.abs(ra - rb);
         if (d <= (timed ? gap : rows)) out.push({ a, b, gap: d, unit: timed ? 's' : 'rows', same: ra === rb, group: g.id });
       }
     }
@@ -4276,39 +4291,55 @@ function thPairsNow() {
 const TH_MORE_CLEAR = 16;
 const thMoreAt = (c) => [c.x + c.w + 1, c.y + 1];
 
-/* Where the line between a pair runs, in the board's own units. One card over the other, sharing a stretch of
-   their width clear of the lower one's corner, a short straight line from the upper card's foot down into the
-   lower card's top, when no other card stands between. Two of one row, out of each card's foot, along the gap
-   under the row and into the other's foot. Otherwise out of the upper card's foot, along the gap under it,
-   down the gap beside the lower card and into its side. So it keeps to the gaps between cards, and it is drawn
-   under the cards all the same, so it never crosses a card's words. A small dot on each card's edge where it
-   meets it, over the card and clear of its corner, says which two it links. `d` the line, `ends` the two
-   dots. `others` the other cards' boxes. */
+/* Route between visible edges. Check every leg against the other cards, including
+   the return leg beside a taller neighbour. Try direct gaps first, then channels
+   outside the cards. Enclosed cards get matching numbered ends instead of a false link. */
 function thLinkPath(A, B, others = []) {
   const m = TH_MARGIN / 2;
-  const ca = A.x + A.w / 2;
-  const cb = B.x + B.w / 2;
-  const [U, L] = A.y < B.y ? [A, B] : [B, A];
-  if (U.y + U.h <= L.y) {
-    const lo = Math.max(U.x, L.x) + 14;
-    const hi = Math.min(U.x + U.w - 14, L.x + L.w - TH_MORE_CLEAR - 8);
-    if (hi >= lo) {
-      const x = Math.round(Math.min(hi, Math.max(lo, (U.x + U.w / 2 + L.x + L.w / 2) / 2)));
-      const [y0, y1] = [U.y + U.h, L.y];
-      const between = others.some((o) => o.x < x && x < o.x + o.w && o.y < y1 && o.y + o.h > y0);
-      if (!between) return { d: `M${x} ${y0}V${y1}`, ends: [[x, y0], [x, y1]] };
+  // Transpose for vertical links so the same clearance rules apply in both directions.
+  const axes = [false, true].map((flip) => {
+    const turn = (r) => flip ? { x: r.y, y: r.x, w: r.h, h: r.w } : r;
+    const [a, b] = [turn(A), turn(B)].sort((l, r) => l.x - r.x);
+    const point = (x, y) => flip ? [y, x] : [x, y];
+    const path = (points) => {
+      const pts = points.map(([x, y]) => point(x, y));
+      for (let i = 1; i < pts.length; i++) {
+        const [x, y] = pts[i - 1], [u, v] = pts[i];
+        if (others.some((r) => r.x - 2 < Math.max(x, u) && r.x + r.w + 2 > Math.min(x, u)
+          && r.y - 2 < Math.max(y, v) && r.y + r.h + 2 > Math.min(y, v))) return null;
+      }
+      return { d: 'M' + pts.map((p) => p.join(' ')).join('L'), ends: [pts[0], pts[pts.length - 1]] };
+    };
+    return { a, b, path };
+  });
+  const edge = TH_MORE_CLEAR + 5;
+  for (const { a, b, path } of axes) {
+    if (a.x + a.w >= b.x) continue;
+    const lo = Math.max(a.y, b.y) + edge;
+    const hi = Math.min(a.y + a.h, b.y + b.h) - edge;
+    if (lo > hi) continue;
+    for (const y of [(lo + hi) / 2, lo, hi]) {
+      const direct = path([[a.x + a.w, y], [b.x, y]]);
+      if (direct) return direct;
     }
   }
-  if (Math.abs(A.y - B.y) < TH_CARD.h / 2) {
-    const y = Math.max(A.y + A.h, B.y + B.h) + m;
-    return { d: `M${ca} ${A.y + A.h}V${y}H${cb}V${B.y + B.h}`, ends: [[ca, A.y + A.h], [cb, B.y + B.h]] };
+  for (const { a, b, path } of axes) {
+    const ay = a.y + a.h / 2, by = b.y + b.h / 2;
+    const start = a.x + a.w, end = b.x;
+    if (start + 2 * m <= end) {
+      for (const x of [(start + end) / 2, start + m, end - m]) {
+        const bent = path([[start, ay], [x, ay], [x, by], [end, by]]);
+        if (bent) return bent;
+      }
+    }
+    if (a.y + a.h > b.y && b.y + b.h > a.y) continue;
+    for (const right of [true, false]) {
+      const x = right ? Math.max(start, b.x + b.w) + m : a.x - m;
+      const around = path([[right ? start : a.x, ay], [x, ay], [x, by], [right ? b.x + b.w : end, by]]);
+      if (around) return around;
+    }
   }
-  const cu = U.x + U.w / 2;
-  const right = L.x + L.w / 2 >= cu;
-  const x = right ? L.x - m : L.x + L.w + m;
-  const y = L.y + Math.min(L.h / 2, 28);
-  const edge = right ? L.x : L.x + L.w;
-  return { d: `M${cu} ${U.y + U.h}V${U.y + U.h + m}H${x}V${y}H${edge}`, ends: [[cu, U.y + U.h], [edge, y]] };
+  return { d: '', ends: [A, B].map((r) => [r.x + r.w / 2, r.y + r.h]) };
 }
 
 /* The lines drawn afresh where the cards stand, after every place of the board, and none while a drag is
@@ -4320,11 +4351,32 @@ function thLinksDraw(drag) {
   if (!svg) return;
   const v = TH.v;
   const pairs = drag ? [] : thPairsNow();
+  TH.linkPair = null;
   const box = (k) => ({ x: v.cards[k].x, y: v.cards[k].y, w: thSize(k).w, h: thSize(k).h });
   const boxes = {};
   if (pairs.length) for (const k of Object.keys(v.cards)) if (TH.els.cards[k]) boxes[k] = box(k);
   const drawn = pairs.map((p) => thLinkPath(box(p.a), box(p.b),
     Object.entries(boxes).filter(([k]) => k !== p.a && k !== p.b).map(([, b]) => b)));
+  // If there is no clear channel, fan out the numbered shortcuts on each card.
+  // Putting every shortcut at the midpoint made only the last one clickable.
+  const slots = new Map();
+  drawn.forEach((route, i) => {
+    if (route.d) return;
+    [pairs[i].a, pairs[i].b].forEach((key, end) => {
+      if (!slots.has(key)) slots.set(key, []);
+      slots.get(key).push(route.ends[end]);
+    });
+  });
+  for (const [key, points] of slots) {
+    const { x, w } = boxes[key] || box(key);
+    const columns = Math.max(1, Math.floor(w / 22));
+    points.forEach((pt, i) => {
+      const row = Math.floor(i / columns);
+      const count = Math.min(columns, points.length - row * columns);
+      pt[0] = x + w / 2 + (i % columns - (count - 1) / 2) * 22;
+      pt[1] -= row * 22;
+    });
+  }
   const head = (p, i) => `<g class="th-pair" data-pair="${i}" data-a="${escAttr(p.a)}" data-b="${escAttr(p.b)}"><title>${esc(thPairWords(p))}</title>`;
   const clip = `<defs><clipPath id="th-more-clip" clipPathUnits="userSpaceOnUse"><path class="th-more-holes" clip-rule="evenodd" d="${TH_MORE_ALL}"/></clipPath></defs>`;
   // Each layer is written only when what it draws has changed (boardperf, 13 November 2026). A drag places the
@@ -4332,11 +4384,11 @@ function thLinksDraw(drag) {
   // board, made WebKit, the Mac window's engine, paint all of the board on screen again, so the more it showed
   // the slower the drag: on a square board of 105 cards about 21 ms a frame at its fit and 25 at 60%, where the
   // screen gives one every 16.7
-  thLinksPut(svg, `${clip}<g clip-path="url(#th-more-clip)">${pairs.map((p, i) => `${head(p, i)}<path class="th-link" d="${drawn[i].d}"/><path class="th-link-hit" d="${drawn[i].d}"/></g>`).join('')}</g>`);
+  thLinksPut(svg, `${clip}<g clip-path="url(#th-more-clip)">${pairs.map((p, i) => `${head(p, i)}<path class="th-link-bridge" d="${drawn[i].d}"/><path class="th-link" d="${drawn[i].d}"/><path class="th-link-hit" d="${drawn[i].d}"/></g>`).join('')}</g>`);
   const ends = $('th-linkends');
   if (ends) {
-    thLinksPut(ends, `<g clip-path="url(#th-more-clip)">${pairs.map((p, i) => `${head(p, i)}${drawn[i].ends.map(([x, y]) => `<circle class="th-link-end" cx="${x}" cy="${y}" r="3.5"/>`
-      + `<circle class="th-link-hit" cx="${x}" cy="${y}" r="7"/>`).join('')}</g>`).join('')}</g>`);
+    thLinksPut(ends, `<g clip-path="url(#th-more-clip)">${pairs.map((p, i) => `${head(p, i)}${drawn[i].ends.map(([x, y]) => drawn[i].d ? `<circle class="th-link-end" cx="${x}" cy="${y}" r="3.5"/>`
+      + `<circle class="th-link-hit" cx="${x}" cy="${y}" r="7"/>` : `<circle class="th-link-end" cx="${x}" cy="${y}" r="10"/><text class="th-link-number" x="${x}" y="${y}">${i + 1}</text><circle class="th-link-hit" cx="${x}" cy="${y}" r="10"/>`).join('')}</g>`).join('')}</g>`);
   }
   // and while a drag lasts, when no line shows, the clip's holes and the lines' light wait for the drop
   if (!drag) thLinksLit();
@@ -4372,7 +4424,7 @@ function thLinksLit() {
   thMoreHoles();
   for (const g of svg.querySelectorAll('.th-pair')) {
     const { a, b } = g.dataset;
-    g.classList.toggle('hot', TH.linkHot === a || TH.linkHot === b);
+    g.classList.toggle('hot', TH.linkHot === a || TH.linkHot === b || TH.linkPair === g.dataset.pair);
     g.classList.toggle('on', TH.sel.cards.has(a) || TH.sel.cards.has(b));
     g.classList.toggle('cur', TH.pairAt === `${a}\n${b}`);
   }
@@ -4383,7 +4435,9 @@ function thLinksHover(e) {
   if (!TH.pairs || !TH.pairs.length) return;
   const card = e.target.closest ? e.target.closest('.th-card') : null;
   const key = card ? card.dataset.key : null;
-  if (key === TH.linkHot) return;
+  const pair = e.target.closest?.('.th-pair')?.dataset.pair ?? null;
+  if (key === TH.linkHot && pair === TH.linkPair) return;
+  TH.linkPair = pair;
   TH.linkHot = key;
   thLinksLit();
 }
@@ -4413,6 +4467,7 @@ function thCloseMenu(open, x, y) {
   const menu = $('th-cpmenu');
   if (!menu) return;
   TH.cpmenu = !!open;
+  $('th-close-btn').setAttribute('aria-expanded', String(!!open));
   menu.hidden = !open;
   if (!open) return;
   thCloseMenuDraw();
@@ -4428,15 +4483,17 @@ function thCloseMenuDraw() {
   const gap = thCloseGap();
   const v = TH.v;
   const apart = v ? thNotSame(v).filter((p) => v.cards[p[0]] && v.cards[p[1]]) : [];
-  let html = `<p class="th-cpmenu-head">${esc(t('themes.pair.menu_head'))}</p>`
+  let html = `<p class="th-cpmenu-head">${esc(t('themes.pair.explain'))}</p>`
+    + `<p class="th-cpmenu-head">${esc(t('themes.pair.menu_head'))}</p>`
     + TH_CLOSE_GAPS.map((n) => `<button type="button" class="ghost small th-cpgap${n === gap ? ' on' : ''}" role="menuitemradio" `
       + `aria-checked="${n === gap}" tabindex="-1" data-cgap="${n}"><span class="th-cp-tick" aria-hidden="true">${n === gap ? TH_TICK_ICON : ''}</span>${esc(thGapWords(n))}</button>`).join('');
   if (apart.length) {
     html += '<div class="row-menu-rule" role="separator"></div>'
       + `<p class="th-cpmenu-head">${esc(t('themes.pair.apart_count', { n: apart.length }))}</p>`
-      + apart.map((p, i) => `<div class="th-cpapart"><span class="th-cpapart-words" title="${escAttr(`${v.cards[p[0]].text}\n\n${v.cards[p[1]].text}`)}">`
-        + `${esc(thPairName(v, p[0], p[1]))} and ${esc(thPairName(v, p[1], p[0]))}</span>`
-        + `<button type="button" class="ghost small" tabindex="-1" data-cagain="${i}"${thLocked(v) ? ' disabled' : ''}>${esc(t('themes.pair.show_again'))}</button></div>`).join('');
+      + apart.map((p) => `<div class="th-cpapart"><span class="th-cpapart-words" title="${escAttr(`${v.cards[p[0]].text}\n\n${v.cards[p[1]].text}`)}">`
+        + `${esc(thPairName(v, p[0], p[1]))} and ${esc(thPairName(v, p[1], p[0]))}<br>`
+        + `<small>${esc((v.both_kept || []).some(([a, b]) => a === p[0] && b === p[1]) ? t('themes.pair.both_kept') : t('themes.pair.not_same'))}</small></span>`
+        + `<button type="button" class="ghost small" tabindex="-1" data-cagain="${thNotSame(v).indexOf(p)}"${thLocked(v) ? ' disabled' : ''}>${esc(t('themes.pair.show_again'))}</button></div>`).join('');
   }
   menu.innerHTML = html;
 }
@@ -4512,8 +4569,11 @@ function thPairMenuOpen(p, clientX, clientY, from = null) {
   pop.innerHTML = `<p class="th-pmenu-head">${esc(thPairWords(p))}</p>`
     + stacks.map(([top, words]) => `<button type="button" class="ghost small" role="menuitem" tabindex="-1" data-pstack="${escAttr(top)}"${locked ? ' disabled' : ''}><span>${esc(words)}</span></button>`).join('')
     + '<div class="row-menu-rule" role="separator"></div>'
+    + `<p class="th-pmenu-head">${esc(t('themes.pair.keep_separate'))}</p>`
     + `<button type="button" class="ghost small th-pmenu-two" role="menuitem" tabindex="-1" data-papart="1"${locked ? ' disabled' : ''}><span>${esc(t('themes.pair.not_same'))}</span>`
     + `<span class="th-pmenu-sub">${esc(t('themes.pair.not_same_sub'))}</span></button>`
+    + `<button type="button" class="ghost small th-pmenu-two" role="menuitem" tabindex="-1" data-papart="both"${locked ? ' disabled' : ''}><span>${esc(t('themes.pair.both_kept'))}</span>`
+    + `<span class="th-pmenu-sub">${esc(t('themes.pair.both_kept_sub'))}</span></button>`
     + `<button type="button" class="ghost small" role="menuitem" tabindex="-1" data-pinspect="1"><span>${esc(t('themes.pair.inspect_both'))}</span></button>`;
   document.body.appendChild(pop);
   const w = pop.offsetWidth;
@@ -4533,7 +4593,7 @@ function thPairMenuOpen(p, clientX, clientY, from = null) {
     const stack = e.target.closest('[data-pstack]');
     if (stack && !stack.disabled) { const top = stack.dataset.pstack; thPairMenuClose(); thPairStack(p, top); return; }
     const apart = e.target.closest('[data-papart]');
-    if (apart && !apart.disabled) { thPairMenuClose(); thPairApart(p); return; }
+    if (apart && !apart.disabled) { thPairMenuClose(); thPairApart(p, apart.dataset.papart === 'both'); return; }
     if (e.target.closest('[data-pinspect]')) { thPairMenuClose(); thPairInspect(p); }
   });
   TH.pmenu = { el: pop, pair: p };
@@ -4562,14 +4622,16 @@ function thPairStack(p, top) {
 
 /* Not the same: the pair kept with the board as two statements that say different things, its line gone
    for good, listed in the gap's menu to be shown again, one step of undo */
-function thPairApart(p) {
+function thPairApart(p, both = false) {
   if (thRefuse('stack')) return;
   if (!TH.pairable) { say(RESTART_LINE, 6000); return; }
   const v = TH.v;
   const before = thSnap(v, TH.removed);
-  v.not_same = thNotSame(v).concat([thPairOf(p.a, p.b)]);
+  const pair = thPairOf(p.a, p.b);
+  v.not_same = thNotSame(v).concat([pair]);
+  if (both) v.both_kept = (v.both_kept || []).concat([pair]);
   if (TH.pairAt === thPairId(p)) TH.pairAt = null;
-  thDone(before, t('themes.step.not_same'));
+  thDone(before, both ? t('themes.step.both_kept') : t('themes.step.not_same'));
 }
 
 /* Show again, in the gap's menu: the mark taken off, the line back while the two stay close, one step of
@@ -4581,6 +4643,7 @@ function thPairAgain(i) {
   if (!held) return;
   const before = thSnap(v, TH.removed);
   v.not_same = thNotSame(v).filter((x, j) => j !== i);
+  v.both_kept = (v.both_kept || []).filter(([a, b]) => a !== held[0] || b !== held[1]);
   thDone(before, t('themes.step.pair_again'));
   thCloseMenuDraw();
 }
@@ -4625,7 +4688,8 @@ function thPairPanelHtml(v, p) {
   return `<p class="th-panel-meta">${esc(thPairWords(p))}</p>${one(p.a)}${one(p.b)}`
     + (locked ? '' : `<div class="th-leave-row th-pair-acts"><button type="button" class="ghost small" tabindex="-1" data-ipstack="${escAttr(p.a)}">`
       + `${esc(t('themes.pair.stack_a_under_b', { a: thPairName(v, p.b, p.a), b: thPairName(v, p.a, p.b) }))}</button>`
-      + `<button type="button" class="ghost small" tabindex="-1" data-ipapart="1">${esc(t('themes.pair.not_same'))}</button></div>`);
+      + `<button type="button" class="ghost small" tabindex="-1" data-ipapart="1">${esc(t('themes.pair.not_same'))}</button>`
+      + `<button type="button" class="ghost small" tabindex="-1" data-ipapart="both">${esc(t('themes.pair.both_kept'))}</button></div>`);
 }
 
 /* ── the status bar: the board's counts at its left (Adam, 19 October, A of the drawings) ── */
@@ -6493,7 +6557,7 @@ function thDone(before, what, opts = {}) {
    one fires the third level of confetti, the case's, with one line in the count's place, "Every
    statement placed.". It compares Unplaced before the act and after it, so an act that leaves it
    as it was raises nothing, and undo and redo never come through here, so a statement brought back
-   raises nothing either. Nothing is written. It takes no pointer and no focus, the Celebrations
+   raises nothing either. The first finish is board metadata outside the undo stack. It takes no pointer and no focus, the Celebrations
    switch silences it, and under reduced motion the count does not show. */
 function thMomentum(before) {
   if (!before || !TH.v) return;
@@ -6501,9 +6565,16 @@ function thMomentum(before) {
   const unplaced = TH.mode === 'gets' ? gtLeft : (v) => thCounts(v).unplaced;
   const was = unplaced(before);
   const left = unplaced(TH.v);
+  // Including older boards opened already complete. Taking cards out is rearranging,
+  // even if the board is saved and reopened before the cards go back.
+  if (was === 0 && Object.keys(before.cards).length && TH.meta) TH.meta.placed_once = true;
   if (!(left < was)) return;
   // on GETs a PET binned is not a PET placed, so an act that only bins raises nothing (20 October)
   if (TH.mode === 'gets' && !(gtTally(TH.v).placed > gtTally(before).placed)) return;
+  if (left === 0 && TH.meta) {
+    if (TH.meta.placed_once) return;
+    TH.meta.placed_once = true;
+  }
   thFlash(left);
   if (left === 0) confetti(3);
 }
@@ -9455,6 +9526,7 @@ async function thViewRevision(rid) {
     stickies: Array.isArray(data.stickies) ? data.stickies.map((n) => Object.assign({}, n)) : null,
     stacks: data.stacks && typeof data.stacks === 'object' ? JSON.parse(JSON.stringify(data.stacks)) : {},
     stack_quotes: data.stack_quotes && typeof data.stack_quotes === 'object' ? JSON.parse(JSON.stringify(data.stack_quotes)) : {},
+    both_kept: Array.isArray(data.both_kept) ? JSON.parse(JSON.stringify(data.both_kept)) : [],
     not_same: Array.isArray(data.not_same) ? JSON.parse(JSON.stringify(data.not_same)) : [],
     waits: TH.mode !== 'gets',
     readonly: true,
@@ -17595,6 +17667,9 @@ function themesBoot() {
   closeBtn.onclick = () => {
     if (closeHeld === 'held') { closeHeld = null; return; }
     thCloseToggle();
+    // Keep the single click toggle and show what the lines mean when switching on.
+    const rect = closeBtn.getBoundingClientRect();
+    thCloseMenu(thCloseOn(), rect.left + rect.width / 2, rect.top);
   };
   closeBtn.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -17625,7 +17700,7 @@ function themesBoot() {
   });
   // the pointer over a card lights its close pairs' lines
   $('th-world').addEventListener('pointerover', thLinksHover);
-  $('th-world').addEventListener('pointerleave', () => { if (TH.linkHot && !TH.pmenu) { TH.linkHot = null; thLinksLit(); } });
+  $('th-world').addEventListener('pointerleave', () => { if ((TH.linkHot || TH.linkPair) && !TH.pmenu) { TH.linkHot = TH.linkPair = null; thLinksLit(); } });
   $('th-kqpop').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   $('th-kqpop').addEventListener('click', (e) => {
     const sq = e.target.closest('[data-sqpick]');
@@ -17744,7 +17819,8 @@ function themesBoot() {
     // the Inspector on a close pair: stack the later under the earlier, or Not the same
     const pstack = e.target.closest('[data-ipstack]');
     if (pstack && TH.panelPair && TH.live && !TH.busy) { thPairStack(TH.panelPair, pstack.dataset.ipstack); return; }
-    if (e.target.closest('[data-ipapart]') && TH.panelPair && TH.live && !TH.busy) thPairApart(TH.panelPair);
+    const apart = e.target.closest('[data-ipapart]');
+    if (apart && TH.panelPair && TH.live && !TH.busy) thPairApart(TH.panelPair, apart.dataset.ipapart === 'both');
   });
   // a double-click on the statement in the Inspector opens it for editing in place, by the same
   // path a double-click on its card takes

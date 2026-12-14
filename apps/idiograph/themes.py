@@ -2018,6 +2018,11 @@ def normalise(version: dict, live: set[str] | None = None) -> dict:
     apart = not_same_kept(version.get("not_same"), cards)
     if apart:
         out["not_same"] = apart
+        # Keep old readers hiding both kinds of resolved pair. Only the subset
+        # explicitly marked Both worth keeping has the second meaning.
+        both = [p for p in not_same_kept(version.get("both_kept"), cards) if p in apart]
+        if both:
+            out["both_kept"] = both
     notes = notes_of(version, {g["id"] for g in groups}, set(cards))
     if notes:
         out["notes"] = notes
@@ -2042,6 +2047,8 @@ def normalise(version: dict, live: set[str] | None = None) -> dict:
     cut = cut_of(version)
     if cut:
         out["cut"] = cut
+    if version.get("placed_once") is True:
+        out["placed_once"] = True
     origin = origin_of(version.get(ORIGIN))
     if origin:
         out[ORIGIN] = origin
@@ -2557,8 +2564,17 @@ def close_pairs(version: dict, cards, gap: int = CLOSE_GAP) -> list[dict]:
     sheet, row and time. A statement stacked under another, in the bin or in no group is in no pair,
     so a pair already stacked is none. A statement close to two others is in a pair with each. The
     pairs run in the board's group order, then in transcript order. Nothing is written."""
+    def interval(card):
+        # seconds is the playback anchor. A multi-passage quote can extend either side of it.
+        span = card.get("span")
+        if isinstance(span, list) and len(span) == 2 and all(type(t) in (int, float) for t in span):
+            return min(span), max(span)
+        second = card.get("seconds")
+        return (int(second), int(second)) if second is not None else None
+
     v = active_board(version)
     info = cards if isinstance(cards, dict) else {c["key"]: c for c in cards}
+    times = {key: interval(card) for key, card in info.items()}
     apart = {tuple(p) for p in v.get("not_same") or []}
     groups = {g["id"] for g in v["groups"]}
     rows = max(1, int(gap) // ROW_SECONDS)
@@ -2570,10 +2586,10 @@ def close_pairs(version: dict, cards, gap: int = CLOSE_GAP) -> list[dict]:
                 ca, cb = info[a], info[b]
                 if str(ca.get("sheet")) != str(cb.get("sheet")) or (a, b) in apart:
                     continue
-                sa, sb = ca.get("seconds"), cb.get("seconds")
+                sa, sb = times[a], times[b]
                 same_row = ca.get("row") == cb.get("row")
                 if sa is not None and sb is not None:
-                    d = abs(int(sa) - int(sb))
+                    d = max(0, sa[0] - sb[1], sb[0] - sa[1])
                     unit, near = "s", d <= gap
                 else:
                     d = abs(int(ca.get("row") or 0) - int(cb.get("row") or 0))
@@ -2806,6 +2822,8 @@ def follow(version: dict, cards: list[dict], quotes: dict | None = None, moves: 
             v[STACK_QUOTES] = {keymap.get(t, t): keymap.get(k, k) for t, k in v[STACK_QUOTES].items()}
         if v.get("not_same"):
             v["not_same"] = [[keymap.get(a, a), keymap.get(b, b)] for a, b in v["not_same"]]
+            if v.get("both_kept"):
+                v["both_kept"] = [[keymap.get(a, a), keymap.get(b, b)] for a, b in v["both_kept"]]
         if v.get("ai"):
             v["ai"] = {"discarded": {keymap.get(k, k): why for k, why in v["ai"]["discarded"].items()}}
 
@@ -2983,7 +3001,7 @@ def merge(cards: list[dict], version: dict, quotes=None) -> dict:
             "picks": version["picks"], "discard_reasons": (version.get("ai") or {}).get("discarded") or {},
             "stickies": version.get("notes") or [],
             "stacks": version.get("stacks") or {}, STACK_QUOTES: version.get(STACK_QUOTES) or {},
-            "not_same": version.get("not_same") or []}
+            "not_same": version.get("not_same") or [], "both_kept": version.get("both_kept") or []}
 
 
 def decided_of(cards: list[dict], version: dict | None) -> dict:
@@ -3023,6 +3041,8 @@ def summary(version: dict, raw: dict | None = None) -> dict:
     is a normalised copy, and none when `raw` is empty, a board the file does not hold yet."""
     out = {k: version.get(k) for k in ("id", "name", "note", "created", "updated")}
     held = version if raw is None else raw
+    if held and held.get("placed_once") is True:
+        out["placed_once"] = True
     if held:
         out["v"] = board_version(held)
     said = made_said(version)
@@ -3186,6 +3206,8 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
         live = quote_keys(read["quotes"])
         version = follow(dict(version, quoted=old.get("quoted") or {}, cut=[]), read["cards"], read["quotes"])
     kept = normalise(version, live)
+    if old.get("placed_once"):
+        kept["placed_once"] = True
     kept["updated"] = when
     kept.pop("quoted", None)
     kept.pop("cut", None)
@@ -3253,6 +3275,8 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
         # and one from before the close pairs sends no `not_same`, so the pairs he marked stay marked
         if "not_same" not in sent and normalise(was).get("not_same"):
             kept = normalise(dict(kept, not_same=normalise(was)["not_same"]))
+        if "both_kept" not in sent and was.get("both_kept"):
+            kept = normalise(dict(kept, both_kept=was["both_kept"]))
         # and a page from before the sticky notes sends no `notes`, so the file's stay as they were,
         # each freed whose group the save took away
         if "notes" not in sent:
@@ -3337,9 +3361,9 @@ def words_kept(kept: dict, was: dict, workbook: Path, read: dict | None = None) 
 # ------------------------------------------------------------- the history
 
 # `why`, his reasons no LPET draws on a PET, is held by a revision of a participant's LPETs board (drawswordfix)
-STATE_KEYS = ("cards", "groups", "discarded", "picks", "stacks", "stack_quotes", "not_same", "notes", "ai", "quoted", "cut", WHY)
+STATE_KEYS = ("cards", "groups", "discarded", "picks", "stacks", "stack_quotes", "not_same", "both_kept", "notes", "ai", "quoted", "cut", WHY)
 # what a board holds only when it has some, which a revision and a change through the API carry the same way
-STATE_OPTIONAL = ("stacks", "stack_quotes", "not_same", "notes", "ai", "quoted", "cut", WHY)
+STATE_OPTIONAL = ("stacks", "stack_quotes", "not_same", "both_kept", "notes", "ai", "quoted", "cut", WHY)
 
 
 def state_of(kept: dict) -> dict:
@@ -5450,6 +5474,8 @@ def _moved(board: dict, mapper, cut: str | None = None, back: str | None = None)
                              if card(t) is not None and card(k) is not None}
     if v.get("not_same"):
         out["not_same"] = [[card(a), card(b)] for a, b in v["not_same"] if card(a) is not None and card(b) is not None]
+        if v.get("both_kept"):
+            out["both_kept"] = [[card(a), card(b)] for a, b in v["both_kept"] if card(a) is not None and card(b) is not None]
     for key in ("ai", "quoted", "cut"):
         out.pop(key, None)
     if reasons:
@@ -5932,6 +5958,8 @@ def drop_cards(version: dict, keys) -> dict:
         v["stacks"] = {t: [k for k in ks if k not in gone] for t, ks in v["stacks"].items() if t not in gone}
     if v.get("not_same"):
         v["not_same"] = [p for p in v["not_same"] if not set(p) & gone]
+        if v.get("both_kept"):
+            v["both_kept"] = [p for p in v["both_kept"] if not set(p) & gone]
     if v.get("ai"):
         v["ai"] = {"discarded": {k: why for k, why in v["ai"]["discarded"].items() if k not in gone}}
     return normalise(v)
@@ -5953,6 +5981,8 @@ def keys_renamed(version: dict, cmap: dict, qmap: dict) -> dict:
         v[STACK_QUOTES] = {card(t): card(k) for t, k in v[STACK_QUOTES].items()}
     if v.get("not_same"):
         v["not_same"] = [[card(a), card(b)] for a, b in v["not_same"]]
+        if v.get("both_kept"):
+            v["both_kept"] = [[card(a), card(b)] for a, b in v["both_kept"]]
     if v.get("ai"):
         v["ai"] = {"discarded": {card(k): why for k, why in v["ai"]["discarded"].items()}}
     v["picks"] = {g: [quote(k) for k in chosen if quote(k) is not None] for g, chosen in v["picks"].items()}

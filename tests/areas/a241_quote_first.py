@@ -77,6 +77,7 @@ const current = () => ROW;
 const rowByKey = (key) => (key === ROW.key ? ROW : undefined);
 const selectionInTurn = () => LIVE;
 const selectionElsewhere = () => null;
+const window = { getSelection: () => ({ isCollapsed: true }) };
 const anyOverlayOpen = () => false;
 const takeSelection = (add) => { if (!LIVE) return false; if (add) S.pending.push(LIVE); else S.pending = [LIVE]; return true; };
 const clearPending = () => { S.pending = []; };
@@ -143,7 +144,7 @@ const commit = async (row) => {
               line(app, "const pairsNow = "), line(app, "const pairEmpty = "), line(app, "const workingPlace = "),
               line(app, "const pendingQuote = "), line(app, "const CARD_REACH = "), line(app, "const REACH = ")] + [whole(app, n) for n in (
                   "rowPairs", "pairHtml", "pairsDrawn", "drawPairs", "insertPair", "workingPair", "pairsChanged",
-                  "turnPlainText", "commitQuote", "pairTake", "levelPairs")]
+                  "turnPlainText", "wholePassage", "commitQuote", "pairTake", "levelPairs")]
     scenario = r"""
 (async () => {
 const kqs = () => box.list.map((p) => p.querySelector('.pair-kq').value);
@@ -170,11 +171,10 @@ select('The kite pulled at my wrists');
 await pairTake(box.list[1]);
 out.over = { kqs: kqs(), n: box.list.length };
 
-// with nothing selected the arrow does nothing and says so
+// No selection takes the current passage into the indicated pair.
 LIVE = null; S.pending = [];
-const before = kqs().join('|');
 await pairTake(box.list[0]);
-out.none = { same: kqs().join('|') === before, said: said[said.length - 1] };
+out.none = kqs()[0];
 
 // the save carries the arrow's quote to the workbook as Q's does
 await commit(ROW);
@@ -230,10 +230,10 @@ console.log(JSON.stringify(out));
     check("241: the arrow by a statement that has a quote never writes over it, the words going to a pair of their "
           "own under the last, as Q's do", out["over"]["n"] == 3 and out["over"]["kqs"][1] == quote
           and out["over"]["kqs"][2] == 'The kite pulled at my wrists', str(out["over"]))
-    check("241: with nothing selected the arrow changes nothing and says to select first",
-          out["none"]["same"] is True and "Select" in (out["none"]["said"] or ""), str(out["none"]))
+    check("241: with nothing selected the arrow takes the whole passage",
+          out["none"] == "The kite pulled at my wrists before I was ready, and the line sang in the wind, the whole hill went quiet", str(out["none"]))
     check("241: the save carries the arrow's quote with its statement to the workbook, as Q's save does",
-          out["saved"] == [["Pulled before she was ready", ""], ["The hill goes quiet", quote],
+          out["saved"] == [["Pulled before she was ready", out["none"]], ["The hill goes quiet", quote],
                            ["", 'The kite pulled at my wrists']], str(out["saved"]))
     check("241: a statement with no quote set stays at the passage's top while words are only selected",
           out["noQuote"] == [100, 308], str(out["noQuote"]))

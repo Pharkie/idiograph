@@ -190,6 +190,10 @@ usually a run of
 words in its passage. It can also join the participant's passages just before and after, when only the
 interviewer's words stand between them (see [A quote across passages](#a-quote-across-passages)).
 
+Click the arrow beside a quote to take the whole current passage, or press `Q` outside a text field.
+Select words in the transcript first to take only those words. If the statement already has a quote,
+Idiograph starts another pair and keeps the existing quote.
+
 The quotation marks around the field are part of the display. Select and copy just the words inside. When
 you edit a saved quote, its statement belongs with the last passage it still quotes. For example, if you
 trim a quote from two passages down to the first, the statement moves up when you save. Its ES reference
@@ -231,8 +235,15 @@ out of the stack takes its quote out of the choice.
 ### Close pair
 
 A close pair is two statements in the same PET or sub-theme, from the same sheet and within a minute of each
-other, or within another gap you set. The Close pairs button draws a dashed line between them, so you can
-decide whether one should stack under the other. Close pairs are off on a new install.
+other, or within another gap you set. For a quote that spans several passages, the gap runs from the end
+of the earlier quote to the start of the later one. Overlapping quotes have no gap.
+
+Click **Close pairs** on the PETs canvas to show the links and choose the maximum gap. Click a dashed line
+and choose **Inspect both** to compare the statements with the participant’s words. If they express the
+same idea, you can stack one under the other. To keep both cards visible and remove the link, choose
+**Different points** when the statements capture different aspects of the experience, or **Both worth keeping**
+when they make a similar point but both statements or quotes matter. Right-click **Close pairs** to change the gap
+or show a dismissed pair again. Close pairs are off on a new install.
 
 ### Unplaced and Set aside
 

@@ -97,6 +97,15 @@ def test_close_pairs(scratch):
 
     # ── A. found by sheet, group and gap, none for a stacked statement
     minute = found(60)
+    def ranged(end, start, gap):
+        cards = {c["key"]: dict(c) for c in read["cards"]}
+        cards[A].update(seconds=100, span=[100, end])
+        cards[C].update(seconds=167, span=[start, 167])
+        return [p["gap"] for p in themes.close_pairs(board(), cards, gap) if p["items"] == [A, C]]
+
+    check("214: nearest ends of the displayed ranges, inclusive at the limit and zero for overlap",
+          ranged(140, 167, 60) == [27] and ranged(140, 167, 26) == [] and ranged(107, 167, 60) == [60]
+          and ranged(140, 135, 60) == [0], "")
     check("214: within a minute, the pairs are two statements directly in one group from one sheet: 12 s, 54 s, "
           "18 s, one row apart on a sheet with no times, and two of one cell, the same passage",
           minute == {((A, B), 12, "s", False, "g1"), ((B, C), 54, "s", False, "g1"), ((D, F), 18, "s", False, "g3"),
@@ -216,10 +225,17 @@ def test_close_pairs(scratch):
         # ── E. saved and read back from the page: kept by a page before them, taken off by one that sends none
         state = themes.state(book, "Wren")
         check("214: the board as the page opens it carries its pairs marked Not the same", state.get("not_same") == [[A, B]], "")
+        themes.save(book, dict(themes.normalise(board()), both_kept=[[B, A], [D, F]], placed_once=True), "Wren")
+        reloaded = themes.state(book, "Wren")
+        check("214: only dismissed pairs keep a reason and the first finish survives reopening",
+              reloaded.get("both_kept") == [[A, B]] and reloaded["version"].get("placed_once"), "")
         page = dict(themes.normalise(board()))
+        page.pop("both_kept")
+        page.pop("placed_once")
         page.pop("not_same")
         themes.save(book, page, "Wren")
-        check("214: a save from a page before the close pairs keeps the file's", board().get("not_same") == [[A, B]], "")
+        check("214: a save from a page before the close pairs keeps the file's", board().get("not_same") == [[A, B]]
+              and board().get("both_kept") == [[A, B]] and board().get("placed_once"), "")
         themes.save(book, dict(themes.normalise(board()), not_same=[]), "Wren")
         check("214: a save that sends none takes them off, so the pair is linked again",
               not board().get("not_same") and len(themes.close_pairs(board(), read["cards"], 60)) == 5, "")
@@ -230,12 +246,12 @@ def test_close_pairs(scratch):
             {"op": "show_again", "items": [sids[A], sids[B]]}), "--note", "Show it again", "--tool", "Claude Code")
         check("214: show_again takes the mark off through the API, the pair linked again",
               code == 0 and not board().get("not_same") and len(themes.close_pairs(board(), read["cards"], 60)) == 5, err[:200])
-        themes.save(book, dict(themes.normalise(board()), not_same=[[A, B]]), "Wren")
+        themes.save(book, dict(themes.normalise(board()), not_same=[[A, B]], both_kept=[[A, B]]), "Wren")
         shift = lambda rk: f"{rk.rpartition(':')[0]}:{int(rk.rpartition(':')[2]) + 1}" if rk.startswith("Initial:") else rk
         moved = themes._moved(board(), shift)
         a2, b2, l2 = (f"Initial:{int(k.split(':')[1]) + 1}:0" for k in (A, B, L))
         check("214: a pair marked Not the same, and a stack, move with their rows when rows move",
-              moved.get("not_same") == [[a2, b2]] and moved.get("stacks") == {a2: [l2]}, str(moved.get("not_same")))
+              moved.get("not_same") == moved.get("both_kept") == [[a2, b2]] and moved.get("stacks") == {a2: [l2]}, str(moved.get("not_same")))
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = kept
 
@@ -261,6 +277,20 @@ TH.mode = 'pets'; TH.config = { close_pairs: true, close_gap: 60 }; TH.v = v; TH
 TH.stackable = true; TH.pairable = true; TH.layout = {};
 const ids = (ps) => ps.map((p) => [p.a, p.b, p.gap, p.unit, p.same, p.group]);
 out.minute = ids(thClosePairs(v));
+// Unequal neighbours with another card beneath the shorter one.
+const upper = {x:0,y:0,w:200,h:160}, lower = {x:0,y:180,w:200,h:140};
+const tall = {x:220,y:20,w:200,h:270};
+out.link = thLinkPath(upper, tall, [lower]).ends;
+out.detour = thLinkPath(upper, {x:0,y:340,w:200,h:110}, [lower]).ends;
+out.blocked = thLinkPath(upper, tall, [{x:-20,y:-20,w:500,h:500}]).d;
+const ranged = JSON.parse(JSON.stringify(v));
+const [first, last] = """ + json.dumps([A, C]) + r""";
+Object.assign(ranged.cards[first], {seconds:100, span:[100,140]});
+Object.assign(ranged.cards[last], {seconds:167});
+const gaps = () => thClosePairs(ranged).filter(p => p.a === first && p.b === last).map(p => p.gap);
+out.ranged = gaps();
+ranged.cards[last].span = [135,167];
+out.overlap = gaps();
 TH.config.close_gap = 30;
 out.half = ids(thClosePairs(v));
 TH.config.close_gap = 45;
@@ -284,6 +314,13 @@ out.back = { notSame: JSON.parse(JSON.stringify(v.not_same)), pairs: thClosePair
 thUndo(false);
 thPairAgain(0);
 out.again = { notSame: JSON.parse(JSON.stringify(v.not_same)), undo: TH.undo.length };
+thPairApart(bc, true);
+out.both = thBody(v, {id: 'v1', name:'Board 1'}).both_kept;
+thUndo(true);
+out.undoneBoth = v.both_kept;
+thUndo(false);
+thPairAgain(0);
+out.cleared = v.both_kept;
 TH.mode = 'gets';
 out.gets = thClosePairs(v).length + (thCloseOn() ? 1 : 0);
 console.log(JSON.stringify(out));
@@ -299,6 +336,11 @@ console.log(JSON.stringify(out));
           "does not offer is the minute",
           sorted(o.get("minute") or []) == want and len(o.get("half") or []) == 4 and o.get("odd") == 60,
           (ran.stdout + ran.stderr)[:500])
+    check("214: the canvas measures a span to a point and overlapping spans",
+          o.get("ranged") == [27] and o.get("overlap") == [0], str(o.get("ranged")))
+    check("214: side neighbours link across the gap, a blocked link goes round or uses paired markers",
+          [pt[0] for pt in o.get("link", [])] == [200, 220] and
+          [pt[0] for pt in o.get("detour", [])] == [200, 200] and o.get("blocked") == "", str(o.get("link")))
     s_ = o.get("stacked") or {}
     check("214: in node, Stack under this one stacks the other of the pair under the one chosen, its own stack with "
           "it, in one step of undo, the pair gone, and undo puts both back",
@@ -310,4 +352,6 @@ console.log(JSON.stringify(out));
           ap.get("notSame") == [[B, C]] and ap.get("undo") == 1 and ap.get("pairs") == 4 and ap.get("body") == [[B, C]]
           and o.get("back") == {"notSame": [], "pairs": 5} and (o.get("again") or {}).get("notSame") == []
           and (o.get("again") or {}).get("undo") == 2, json.dumps([ap, o.get("back"), o.get("again")])[:500])
+    check("214: Both worth keeping survives a save and clears on undo or Show again",
+          o.get("both") == [[B, C]] and o.get("undoneBoth") == o.get("cleared") == [], str(o.get("both")))
     check("214: in node, the GETs board has no close pairs and no switch", o.get("gets") == 0, str(o.get("gets")))

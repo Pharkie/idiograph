@@ -2936,6 +2936,9 @@ def close_of(read: dict, board: dict, sids: dict, gap: int, labels: dict | None 
               "label": titles.get(x["group"], "")}
              for x in themes.close_pairs(v, read["cards"], gap)]
     apart = [{"items": [sids.get(k, k) for k in x], "keys": list(x)} for x in v.get("not_same") or []]
+    for entry in apart:
+        if entry["keys"] in (v.get("both_kept") or []):
+            entry["reason"] = "both_kept"
     return {"within_s": gap, "pairs": pairs, "not_same": apart}
 
 
@@ -3005,9 +3008,11 @@ def board_text(case: str, shown: dict) -> list[str]:
         lines += ["", BIN] + tree_lines(t)
     close = shown.get("close")
     if close is not None:
-        marked = len(close["not_same"])
+        both = sum(item.get("reason") == "both_kept" for item in close["not_same"])
+        marked = len(close["not_same"]) - both
         lines += ["", i18n.t("cli.board_text.close_pairs_within_in_one_group", n_pairs=len(close['pairs']), gap=gap_said(close['within_s']))
-                  + (i18n.t("cli.board_text.marked_not_the_same", marked=marked) if marked else "")]
+                  + (i18n.t("cli.board_text.marked_not_the_same", marked=marked) if marked else "")
+                  + (i18n.t("cli.board_text.both_kept", marked=both) if both else "")]
     return lines
 
 
@@ -5129,6 +5134,8 @@ def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, prob
                     problems.append(i18n.t("cli.run_stacks.operation_shows_again_which_are_not", n=n, listed=listed([name(k) for k in pair_keys])))
                     continue
                 landed = dict(landed, not_same=[x for x in marked if x != pair_keys])
+                if landed.get("both_kept"):
+                    landed["both_kept"] = [x for x in landed["both_kept"] if x != pair_keys]
                 said.append(i18n.t("cli.run_stacks.took_not_the_same_off_so", listed=listed([name(k) for k in pair_keys])))
             continue
         if kind == "set_aside":

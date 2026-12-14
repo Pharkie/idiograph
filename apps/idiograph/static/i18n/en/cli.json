@@ -688,6 +688,7 @@
   "cli.board_export.replace_is_for_pdf_alone_a": "--replace is for --pdf alone. A Word document is never written over, since it may be open in Word.",
   "cli.board_export.a_thematic_analysis_projects_table_is": "In a thematic analysis project, the table is the table of themes on the project's board, so nothing was written. Write it with gets export --word, or gets export for its PDF.",
   "cli.board_export.say_word_pdf_canvas_or_draft": "Say one of --word, --pdf, --canvas or --draft.",
+  "cli.board_text.both_kept": " ({marked} marked Both worth keeping)",
   "cli.board_text.marked_not_the_same": " ({marked} marked Not the same)",
   "cli.board_text.close_pairs_within_in_one_group": "Close pairs: {n_pairs}, within {gap} in one group",
   "cli.board_text.last_changed_by_in_a_conversation": "Last changed by {tool} in a conversation, {when}.",

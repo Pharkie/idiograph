@@ -5990,6 +5990,7 @@ function drawColumns(lay) {
   S.layout = lay;
   const work = $('work');
   for (const [name, value] of Object.entries(colsVars(order, lay.hidden))) work.style.setProperty(name, value);
+  work.classList.toggle('quote-from-left', order.indexOf('transcript') < order.indexOf('statements'));
   work.classList.toggle('hide-es', lay.hidden.includes('statements'));
   work.classList.toggle('hide-en', lay.hidden.includes('notes'));
   work.classList.toggle('cols-alone', lay.hidden.length === HIDEABLE_COLUMNS.length);
@@ -10282,11 +10283,11 @@ function pairHtml(id) {
     // the quote's label alone on its line, where Remove stood at its right until 18 October
     + `<div class="pair-qhead"><label class="field-label pair-qlabel" for="kq-${id}">${escAttr(t('distil.pair.quote'))}</label>`
     + `<button type="button" class="pair-qtoggle" aria-controls="kq-${id}">${escAttr(t('distil.pair.quote'))}</button></div>`
-    + `<div class="pair-quotation"><textarea class="pair-kq" id="kq-${id}" rows="1" placeholder="${escAttr(PAIR_QUOTE_HINT)}" ${GRAMM_OFF}></textarea>`
+    + `<div class="pair-capture"><div class="pair-quotation"><textarea class="pair-kq" id="kq-${id}" rows="1" placeholder="${escAttr(PAIR_QUOTE_HINT)}" ${GRAMM_OFF}></textarea>`
     + '<div class="pair-kq-line" aria-hidden="true"></div></div>'
     + `<button type="button" class="pair-take" data-take="${id}" tabindex="-1" aria-disabled="true" title="${escAttr(t('distil.pair.take_title'))}" aria-label="${escAttr(t('distil.pair.take'))}">`
     + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" '
-    + 'aria-hidden="true" focusable="false"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button>'
+    + 'aria-hidden="true" focusable="false"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button></div>'
     // and the pair's bin, drawn at the top right beside the statement's first line, last in the pair for Tab.
     // A bin alone in the quiet ink, red under the pointer and in focus (18 October, Adam's drawing, where a
     // red-edged Remove with its word stood beside the quote's label, too near the fields and too loud for
@@ -10452,21 +10453,31 @@ function pairsChanged() {
    statement being the pair worked on (`quoteTarget`), so a quote is never written over and a statement that
    has one gets a new pair under the last with the words in it. */
 function pairTakeDraw() {
-  const on = !!(S.data && !$('work').hidden && ((S.pending && S.pending.length) || selectionInTurn()));
+  const ready = S.data && !$('work').hidden;
+  const selected = ready && ((S.pending && S.pending.length) || selectionInTurn());
+  const on = !!(selected || (ready && wholePassage()));
   for (const b of $('pairs').querySelectorAll('.pair-take')) {
-    if (b.classList.contains('lit') !== on) b.classList.toggle('lit', on);
+    if (b.classList.contains('lit') !== !!selected) b.classList.toggle('lit', !!selected);
     b.setAttribute('aria-disabled', String(!on));
   }
 }
 
+// Never turn an invalid selection (for instance interviewer text) into a different quote.
+function wholePassage() {
+  const row = current();
+  if (!row?.stop || S.note || (typeof cxOn === 'function' && cxOn()) || window.getSelection()?.isCollapsed === false) return null;
+  const text = rowText(row);
+  return text.trim() ? { key: row.key, start: 0, end: text.length, text } : null;
+}
+
 async function pairTake(el) {
   if (!el) return;
-  if (!(S.pending && S.pending.length) && !selectionInTurn()) {
+  if (!(S.pending && S.pending.length) && !selectionInTurn() && !wholePassage()) {
     say(t('distil.pair.select_first_arrow'));
     return;
   }
   S.pairFocus = el.dataset.pid;
-  await commitQuote();
+  await commitQuote({ whole: true });
 }
 
 /* Each statement's box level with its own quote (Adam's ruling of 21 October): in a long passage the box
@@ -11260,8 +11271,9 @@ async function commitQuote(opts = {}) {
   selBarHide();
   const there = selectionElsewhere();
   if (!there && !S.pending.length && !selectionInTurn()) {
-    say(t('distil.pair.select_first_q'));
-    return;
+    const piece = opts.whole && wholePassage();
+    if (!piece) { say(t('distil.pair.select_first_q')); return; }
+    S.pending = [piece];
   }
   if (S.note) keepNote();
   if (there) {
@@ -15702,7 +15714,7 @@ function distilKeys(e) {
   // one it plays or pauses from wherever the clock sits
   if (e.key === ' ' && !$('work').hidden) { e.preventDefault(); togglePlay(); }
   else if (key === 'e' && !$('work').hidden) { e.preventDefault(); openEditor(current()); }
-  else if (key === 'q' && !$('work').hidden) { e.preventDefault(); commitQuote(); }
+  else if (key === 'q' && !$('work').hidden) { e.preventDefault(); commitQuote({ whole: true }); }
   // a thematic analysis project's quick keys on words selected, R, V and 1 to 5, nothing without words (codes.js)
   else if ((key === 'r' || key === 'v' || /^[1-5]$/.test(e.key)) && !$('work').hidden
     && typeof cxQuickKey === 'function' && cxQuickKey(key)) { e.preventDefault(); }

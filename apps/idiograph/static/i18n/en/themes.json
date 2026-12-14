@@ -103,10 +103,11 @@
     "one": "{n} minute",
     "other": "{n} minutes"
   },
-  "themes.pair.menu_head": "Close pairs, statements from one sheet within",
+  "themes.pair.explain": "Lines link nearby statements in the same PET or sub-theme on one sheet. Click a line to compare them, stack them or keep them separate.",
+  "themes.pair.menu_head": "Maximum gap",
   "themes.pair.apart_count": {
-    "one": "{n} pair marked Not the same",
-    "other": "{n} pairs marked Not the same"
+    "one": "{n} pair kept separate",
+    "other": "{n} pairs kept separate"
   },
   "themes.pair.show_again": "Show again",
   "themes.pair.at_of": "{at} of {n}",
@@ -120,8 +121,12 @@
   "themes.pair.stack_here": "Stack {name} under this one",
   "themes.pair.stack_this_under": "Stack this one under {name}",
   "themes.pair.stack_under": "Stack under {name}",
-  "themes.pair.not_same": "Not the same",
-  "themes.pair.not_same_sub": "Takes the line off this pair for good",
+  "themes.pair.keep_separate": "Keep separate",
+  "themes.pair.both_kept": "Both worth keeping",
+  "themes.pair.both_kept_sub": "Similar point, but both statements or quotes matter",
+  "themes.step.both_kept": "Both worth keeping",
+  "themes.pair.not_same": "Different points",
+  "themes.pair.not_same_sub": "Different aspects of the experience",
   "themes.pair.inspect_both": "Inspect both",
   "themes.inspector.no_quote": "No quote for this statement.",
   "themes.pair.stack_a_under_b": "Stack {a} under {b}",
@@ -199,7 +204,7 @@
   },
   "themes.step.unstacked": "Took a card out of its stack",
   "themes.step.on_top": "Put a card on top of its stack",
-  "themes.step.not_same": "Marked Not the same",
+  "themes.step.not_same": "Different points",
   "themes.step.pair_again": "Showed a pair again",
   "themes.step.aligned_left": "Aligned {n} left",
   "themes.step.aligned_centre": "Aligned {n} to the centre",

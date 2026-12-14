@@ -199,7 +199,7 @@ def test_momentum(scratch):
             "const $ = () => flash;\n"
             "const fired = []; const confetti = (level) => fired.push(level);\n"
             "const cheerOn = () => cheer;\n"
-            "const TH = { v: null };\n"
+            "const TH = { v: null, meta: {} };\n"
             + "\n".join(tpieces) + "\n"
             "const snap = (v) => JSON.parse(JSON.stringify(v));\n"
             "const cards = {}; for (const k of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) cards[k] = { x: 0, y: 0, text: k };\n"
@@ -223,6 +223,10 @@ def test_momentum(scratch):
             "fired.length = 0;\n"
             "out.last = act((v) => { v.groups[0].members.push('f', 'g'); });\n"
             "out.lastLine = set.has('line'); out.lastFired = fired.slice();\n"
+            "fired.length = 0; act(v => v.groups[0].members.pop()); TH.meta = snap(TH.meta);\n"
+            "out.again = act(v => v.groups[0].members.push('g'));\n"
+            "TH.meta = {}; act(v => v.groups[0].members.pop()); TH.meta = snap(TH.meta);\n"
+            "out.legacy = act(v => v.groups[0].members.push('g')); out.repeated = fired.slice();\n"
             "out.undo = (() => { const before = snap(TH.v); fired.length = 0; set.clear(); thMomentum(before); return [shown(), fired.length]; })();\n"
             "console.log(JSON.stringify(out));\n", encoding="utf-8")
         run = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8")
@@ -241,3 +245,5 @@ def test_momentum(scratch):
             check("160: in node, the last statement placed fires the third level of confetti with its one line",
                   p["beforeLast"] == 2 and p["last"] == "Every statement placed." and p["lastLine"] and p["lastFired"] == [3]
                   and p["undo"] == [None, 0], str(p))
+            check("160: moving the last card out and back on a just-finished or older complete board is quiet",
+                  p["again"] is None and p["legacy"] is None and p["repeated"] == [], str(p))

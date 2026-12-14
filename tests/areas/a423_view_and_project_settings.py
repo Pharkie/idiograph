@@ -360,6 +360,9 @@ def test_view_and_project_settings(scratch: Path):
         gone = [n for n in ("thViewMenu", "thViewChange", "trajViewMenu", "trajViewDraw") if f"function {n}(" in scripts]
         check("423: each View, Guidance and cycling function is declared once across the page's scripts, the boards' "
               "and Trajectories' View gone", not twice and not gone, str(twice + gone))
+        check("423: Off leaves the controls available to switch back to Auto",
+              ".th-map-off .th-zoomer .th-map-btn" not in support.text("apps/idiograph/static/themes.css")
+              and "#work:not(.minimap-on) #es-map-btn" not in support.text("apps/idiograph/static/distil.css"), "")
         # every button of more than two states goes through the one cycling code path
         traj = support.text("apps/idiograph/static/trajectories.js")
         distil = support.text("apps/idiograph/static/distil.js")

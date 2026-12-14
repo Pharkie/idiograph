@@ -387,7 +387,7 @@ button.demo-mark:hover { background: var(--paper-sunk); }
 .es-sbtn[aria-pressed="true"] { background: var(--paper-sunk); border-color: var(--rule-firm); color: var(--ink); }
 .es-help { font-weight: 600; }
 .es-sword { font-weight: 400; }
-#work:not(.minimap-on) #es-map-btn { display: none; }
+/* Off hides the map, leaving its status button available to return to Auto. */
 @media (min-width: 801px) {
   #work.cols-sized .reading { max-width: none; padding-left: var(--read-l, 24px); padding-right: var(--read-r, 24px); }
   #work.cols-sized .turn-text, #work.cols-sized .turn.current .turn-text { max-width: none; }
@@ -1058,13 +1058,27 @@ button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none;
   animation: fade .2s ease both; }
 /* a nudge's mark in the one warning tint, where it stood in the crux orange (17 October, later) */
 .nudge i { font-style: normal; color: var(--amber); flex: none; }
-.pair-body > .pair-take {
-  grid-column: 2; align-self: start; margin-top: 6px;
+.pair-capture { display: flex; min-width: 0; gap: 6px; }
+.pair-capture > .pair-take {
+  flex: none; align-self: start; margin-top: 6px;
   display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
   background: none; border: 1px solid transparent; border-radius: var(--r-control);
   color: var(--ink-faint); cursor: default; transition: color .14s, background .14s, border-color .14s;
 }
 .pair-take svg { width: 15px; height: 15px; }
+.pair-take[aria-disabled="false"] { color: var(--ink-soft); cursor: pointer; }
+.pair-take[aria-disabled="false"]:hover { color: var(--crux); background: var(--crux-wash); }
+@media (width > 600px) {
+  #work.quote-from-left .pair-capture { flex-direction: row-reverse; }
+  #work.quote-from-left .pair-take svg { transform: rotate(180deg); }
+}
+/* At phone width the transcript is above the statement regardless of column order. */
+@media (max-width: 600px) {
+  .pair-capture { flex-direction: column-reverse; gap: 0; }
+  .pair-capture > .pair-take { margin-top: 0; }
+  #work .pair-capture > .pair-quotation { flex: none; width: 100%; }
+  .pair-take svg { transform: rotate(-90deg); }
+}
 .pair-take.lit { color: var(--crux); border-color: var(--crux); background: var(--card); cursor: pointer; }
 .pair-take.lit:hover { background: var(--crux-wash); }
 .pair-take:focus-visible { outline: 0; box-shadow: var(--focus-small); }
@@ -1075,7 +1089,7 @@ button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none;
    the statements stand clear, and one opened alone (`kq-open`) shows whole. An empty quote is never folded
    or hidden, so its line and the arrow stay in reach. */
 /* The frame owns the punctuation, including while selecting or editing the quote. */
-.pair-body > .pair-quotation { grid-column: 1; position: relative; min-width: 0; }
+.pair-capture > .pair-quotation { flex: 1; position: relative; min-width: 0; }
 .pair-quotation .pair-kq { display: block; width: 100%; }
 #work.quotes-folded .pair.kq-filled:not(.kq-open) .pair-quotation { display: none; }
 .pair.kq-filled .pair-quotation .pair-kq,

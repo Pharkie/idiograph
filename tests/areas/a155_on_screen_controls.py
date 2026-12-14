@@ -28,7 +28,7 @@ def test_on_screen_controls(scratch):
     check("155: Key quote does what q and Quote do and Give to another speaker what c does, the press keeping the "
           "selection and the focus",
           "$('sel-quote').onclick = () => commitQuote();" in app and "$('sel-give').onclick = () => assignKey();" in app
-          and "else if (key === 'q' && !$('work').hidden) { e.preventDefault(); commitQuote(); }" in keydown
+          and "else if (key === 'q' && !$('work').hidden) { e.preventDefault(); commitQuote({ whole: true }); }" in keydown
           and "else if (key === 'c' && !$('work').hidden) { e.preventDefault(); assignKey(); }" in keydown
           # Quote under the fields went on 17 October (172), and Key quote does its work
           and "$('btn-quote')" not in app and 'id="btn-quote"' not in page

@@ -840,7 +840,8 @@
 .th-zoomer .th-help { font-weight: 600; }
 .th-help-word { font-weight: 400; }
 .th-stage:not(.th-status-on) .th-help-word, .th-stage.th-status-short .th-help-word,
-.th-stage.th-status-short .th-zoomer .th-fit-word { display: none; }
+.th-stage.th-status-short .th-zoomer .th-fit-word,
+.th-stage.th-status-short .th-close-word { display: none; }
 .th-stage.th-status-on .th-zoomer {
   left: 0; right: 0; bottom: 0; border-width: 1px 0 0; border-radius: 0; padding: 2px 10px 2px 14px; gap: 1px;
   background: var(--card); z-index: 6;
@@ -989,7 +990,7 @@
 }
 .th-map.shut { opacity: 0; visibility: hidden; pointer-events: none; }
 .th-stage.th-tighter .th-map { bottom: calc(var(--gutter) + var(--th-bin-up, 92px) + var(--th-zoom-up, 44px)); }
-.th-stage.th-map-off .th-map, .th-stage.th-map-off .th-zoomer .th-map-sep, .th-stage.th-map-off .th-zoomer .th-map-btn { display: none; }
+.th-stage.th-map-off .th-map { display: none; }
 .th-map-area {
   position: relative; width: 100%; height: 100%; overflow: hidden;
   cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none;
@@ -2195,6 +2196,9 @@ button.btn-out::before {
    at half strength, and strong while either card is hovered or selected, the line itself is under the
    pointer, or its pair is the one the status bar stepped to. A wide clear line under it takes the click. */
 .th-links { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+/* The upper line breaks the lower one at a crossing. Only dots join a line to a card. */
+.th-link-bridge { fill: none; stroke: var(--paper); stroke-width: 7; stroke-linejoin: round; pointer-events: none; }
+.th-link-number { font-size: 11px; text-anchor: middle; dominant-baseline: central; fill: var(--ink); pointer-events: none; }
 .th-link { fill: none; stroke: var(--amber); stroke-width: 2; stroke-dasharray: 5 3; stroke-opacity: .7;
   stroke-linejoin: round; transition: stroke-opacity var(--quick), stroke-width var(--quick); }
 .th-link-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
@@ -2233,6 +2237,8 @@ circle.th-link-hit { fill: transparent; stroke: none; pointer-events: fill; }
 .th-cpapart { display: flex; align-items: center; gap: 10px; padding: 2px 4px 2px 10px; font-size: 13px; color: var(--ink); }
 .th-cpapart-words { flex: 1 1 auto; white-space: nowrap; }
 /* the pair's menu: its gap at its head, and Not the same with a line under it */
+.th-pmenu { max-height: calc(100vh - 16px); overflow-y: auto; }
+.th-pmenu .th-pmenu-sub { white-space: normal; line-height: 1.35; }
 .th-pmenu-head { margin: 4px 10px 4px; font-size: 12px; color: var(--amber); font-weight: 600; }
 .th-pmenu .th-pmenu-two { flex-direction: column; align-items: flex-start; gap: 1px; }
 .th-pmenu-sub { font-size: 11.5px; color: var(--ink-faint); }

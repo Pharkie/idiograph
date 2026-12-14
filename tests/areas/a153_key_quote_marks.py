@@ -35,7 +35,7 @@ def test_key_quote_marks(scratch):
     letters = re.findall(r"else if \((?:e\.)?key === '([a-z])'", keydown)
     check("153: neither h nor s does anything on the statements screen now, and q is the one key for a key quote",
           "h" not in letters and "s" not in letters and letters.count("q") == 1
-          and "    else if (key === 'q' && !$('work').hidden) { e.preventDefault(); commitQuote(); }" in keydown
+          and "    else if (key === 'q' && !$('work').hidden) { e.preventDefault(); commitQuote({ whole: true }); }" in keydown
           and "$('sel-quote').onclick = () => commitQuote();" in app and "$('btn-quote')" not in app
           and "markCrux" not in app and "statementFromSelection" not in app, str(letters))
 
@@ -251,6 +251,7 @@ const current = () => ROWS[S.at];
 const rowByKey = (key) => ROWS.find((r) => r.key === key);
 const selectionInTurn = () => LIVE;
 const selectionElsewhere = () => ELSEWHERE;
+const window = { getSelection: () => ({ isCollapsed: true }) };
 const takeSelection = (add) => { if (!LIVE) return false; if (add) S.pending.push(LIVE); else S.pending = [LIVE]; return true; };
 const clearPending = () => { S.pending = []; };
 const anyOverlayOpen = () => OVERLAY;
@@ -309,7 +310,7 @@ const goTo = async (k) => {
                   line(app, "const pairsNow = "), line(app, "const pairEmpty = "), line(app, "const workingPlace = "),
                   line(app, "const pendingQuote = ")] + [whole(app, n) for n in (
                       "rowPairs", "pairHtml", "pairsDrawn", "drawPairs", "insertPair", "workingPair", "pairsChanged",
-                      "turnPlainText", "quotePut", "commitQuote", "statementPut", "undoPush", "undoStep")]
+                      "turnPlainText", "wholePassage", "quotePut", "commitQuote", "statementPut", "undoPush", "undoStep")]
         scenario = r"""
 (async () => {
 const kqs = () => box.list.map((p) => p.querySelector('.pair-kq').value);
@@ -356,9 +357,9 @@ fresh([{ es: 'Woken', kq: '"The bees woke me"' }]);
 on(0); select('before the alarm'); await commitQuote();
 out.never = { kqs: kqs(), n: box.list.length, caret: caret() };
 
-// nothing selected anywhere: the line, no pair, no entry
+// Q without a selection takes the current participant passage.
 fresh([{ es: 'Woken', kq: '' }]);
-on(0); await commitQuote();
+on(0); await commitQuote({ whole: true });
 out.none = { kqs: kqs(), n: box.list.length, said: last(), undos: S.undoStack.length };
 
 // words selected in another of her passages: the move goes there first, the passage left saved on the way,
@@ -391,7 +392,7 @@ out.note = { kept: NOTES_KEPT, open: S.note, kqs: kqs(), caret: caret() };
 NOTES_KEPT = 0;
 fresh([{ es: '', kq: '' }]);
 S.note = { key: 'Initial:2' };
-await commitQuote();
+await commitQuote({ whole: true });
 out.noteStays = { kept: NOTES_KEPT, open: !!S.note, kqs: kqs(), said: last() };
 
 out.target = [quoteTarget([{ es: '', kq: '' }], 0), quoteTarget([{ es: 'A', kq: '' }], 0),
@@ -433,9 +434,9 @@ console.log(JSON.stringify(out));
                   str([out["noQuote"], out["noQuoteBack"]]))
             check("153: in node, q never writes over a quote, a new pair takes the words",
                   out["never"] == {"kqs": [legacy, "before the alarm"], "n": 2, "caret": 1}, str(out["never"]))
-            check("153: in node, with nothing selected q says to select first and makes no pair and no entry",
-                  out["none"] == {"kqs": [""], "n": 1, "said": "Select the words inside the passage first, then press Q.",
-                                  "undos": 0}, str(out["none"]))
+            check("153: Q with no selection quotes just this passage in one undo step",
+                  out["none"]["kqs"] == ["The bees woke me before the alarm, and I went out in my socks to hear them, the hum was the whole morning"]
+                  and out["none"]["n"] == out["none"]["undos"] == 1, str(out["none"]))
             check("153: in node, words selected in another of her passages move there first, the passage left saved on "
                   "the way, and fill that passage's empty key quote, the caret in its statement, the entry its own",
                   out["elsewhere"] == {"at": 1, "gone": [1], "kqs": ["a cup going cold"], "ess": ["Watching them leave"],

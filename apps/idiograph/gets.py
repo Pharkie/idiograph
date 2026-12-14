@@ -1633,6 +1633,8 @@ def save(root: Path, books: list[dict], version: dict, revision=None) -> dict:
     if on_disk(disk, was):
         themes.refuse_stale(on_disk(disk, was), version.get("v"), themes.STALE_PAGE)
     kept = normal(version, data)
+    if was.get("placed_once") is True:
+        kept["placed_once"] = True
     # the cards a page open since before a recode drew under their old code, before the file's words go on them
     stale = codes_mod().stale_of(kept, data) if ta_now() else set()
     drawn_as = {k: str(kept["cards"][k].get("text") or "") for k in stale}
