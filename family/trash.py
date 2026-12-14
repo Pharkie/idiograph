@@ -20,7 +20,9 @@ import ctypes.util
 import json
 import os
 import sys
+import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -34,6 +36,13 @@ PLATFORM = sys.platform
 HOME_FOLDERS = ("Desktop", "Documents", "Downloads")
 # the record of removals beside the settings file, `config.removed.jsonl` beside config.json
 RECORD_SUFFIX = ".removed.jsonl"
+# where the last move put the folder in the Trash, "" where the system does not say (Windows) or a stand-in did not
+# set it: `server.trash_move` clears it before a move and `remove_project` reads it after
+LAST_PATH = ""
+# a removal by an agent shows on Home this many days, then only the record keeps it
+RECENT_DAYS = 30
+# held while a move to the Trash and the reading of where it went run, so two removals never swap their places
+MOVE_LOCK = threading.Lock()
 
 
 def where_key(platform: str | None = None) -> str:
@@ -175,9 +184,15 @@ def _mac(folder: Path) -> None:
         text = call(vp, ctypes.c_char_p)(cls(b"NSString"), sel(b"stringWithUTF8String:"), str(folder).encode("utf-8"))
         url = call(vp, vp)(cls(b"NSURL"), sel(b"fileURLWithPath:"), text)
         manager = call(vp)(cls(b"NSFileManager"), sel(b"defaultManager"))
-        error = vp(None)
-        ok = call(ctypes.c_bool, vp, vp, ctypes.POINTER(vp))(
-            manager, sel(b"trashItemAtURL:resultingItemURL:error:"), url, None, ctypes.byref(error))
+        error, result = vp(None), vp(None)
+        ok = call(ctypes.c_bool, vp, ctypes.POINTER(vp), ctypes.POINTER(vp))(
+            manager, sel(b"trashItemAtURL:resultingItemURL:error:"), url, ctypes.byref(result), ctypes.byref(error))
+        if ok and result.value:
+            # where the Finder put it, so Put back can bring it out again
+            path = call(vp)(result.value, sel(b"path"))
+            raw = call(ctypes.c_char_p)(path, sel(b"UTF8String")) if path else None
+            global LAST_PATH
+            LAST_PATH = raw.decode("utf-8", "replace") if raw else ""
         if not ok:
             why = ""
             if error.value:
@@ -256,6 +271,8 @@ def _freedesktop(folder: Path, home: Path | None = None) -> None:
     except OSError:
         os.unlink(info / f"{name}.trashinfo")
         raise
+    global LAST_PATH
+    LAST_PATH = str(files / name)
 
 
 # ------------------------------------------------------------------ the app's own record
@@ -266,17 +283,21 @@ def record_path(config: Path) -> Path:
     return config.with_name(config.stem + RECORD_SUFFIX)
 
 
-def record(config: Path, app: str, name: str, folder: Path, trashed: bool, by: str = "") -> None:
+def record(config: Path, app: str, name: str, folder: Path, trashed: bool, by: str = "", kept_at: str = "",
+           ident: dict | None = None) -> str:
     """A line in the app's own record of removals: when, the app, the project's name and folder, whether the
-    folder went to the Trash, and who asked, the app or an agent by its tool. Never in a project's folder, and a
-    record that cannot be written fails nothing."""
-    line = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "app": app, "name": name,
-            "folder": str(folder), "trash": bool(trashed), "by": by or "app"}
+    folder went to the Trash and where in it (`kept_at`, "" where the system does not say), and who asked, the app or
+    an agent by its tool (`agent`). Never in a project's folder, and a record that cannot be written fails nothing.
+    Answers the line's id, which Put back and the cross name it by."""
+    line = {"id": uuid.uuid4().hex[:12], "at": datetime.now().astimezone().isoformat(timespec="seconds"), "app": app,
+            "name": name, "folder": str(folder), "trash": bool(trashed), "by": by or "app", "agent": bool(by),
+            "kept_at": str(kept_at or ""), "ident": ident or {}}
     try:
         with open(record_path(config), "a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(line, ensure_ascii=False) + "\n")
     except OSError:
-        pass
+        return ""
+    return line["id"]
 
 
 def records(config: Path) -> list[dict]:
@@ -288,7 +309,138 @@ def records(config: Path) -> list[dict]:
         return out
     for raw in text.splitlines():
         try:
-            out.append(json.loads(raw))
+            got = json.loads(raw)
         except ValueError:
             continue
+        if isinstance(got, dict):
+            out.append(got)
     return out
+
+
+def identity(folder: Path, marker: str = "") -> dict:
+    """What says a folder is the one removed: its device and inode, which an in-volume move to the Trash keeps, and
+    the project file's name when it holds one. {} where it cannot be read."""
+    try:
+        st = Path(folder).stat()
+    except OSError:
+        return {}
+    out = {"dev": st.st_dev, "ino": st.st_ino}
+    if marker and (Path(folder) / marker).is_file():
+        out["marker"] = marker
+    return out
+
+
+def in_a_trash(path: Path) -> bool:
+    """Whether a path sits inside a Trash: the Mac's ~/.Trash or a volume's .Trashes, or the freedesktop Trash's files
+    folder or .Trash-<uid>'s. Resolved, so a link out of one is not."""
+    here = resolved(path)
+    if here is None:
+        return False
+    parts = here.parts
+    for i, part in enumerate(parts[:-1]):
+        if part in (".Trash", ".Trashes", "$Recycle.Bin") or part.startswith(".Trash-"):
+            return True
+        if part == "Trash" and i + 1 < len(parts) - 1 and parts[i + 1] == "files":
+            return True
+    return False
+
+
+def close(config: Path, rid: str, how: str, by: str = "") -> None:
+    """A removal's line closed, `how` "put back" or "dismissed", as a line of its own after it: the record is only
+    ever added to."""
+    line = {"closed": rid, "how": how, "by": by or "app", "at": datetime.now().astimezone().isoformat(timespec="seconds")}
+    try:
+        with open(record_path(config), "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(line) + "\n")
+    except OSError:
+        pass
+
+
+def agent_removals(config: Path, app: str = "", now: datetime | None = None) -> list[dict]:
+    """The removals by an agent in the last RECENT_DAYS days that have been neither put back nor dismissed, newest
+    first, for `app` when it is given. What Home shows, and what an agent lists."""
+    held = records(config)
+    closed = {r["closed"] for r in held if r.get("closed")}
+    now = now or datetime.now().astimezone()
+    out = []
+    for r in held:
+        if not r.get("agent") or not r.get("id") or r["id"] in closed or (app and r.get("app") != app):
+            continue
+        try:
+            when = datetime.fromisoformat(r["at"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if when.tzinfo is None or (now - when).days > RECENT_DAYS:
+            continue
+        out.append(r)
+    return out[::-1]
+
+
+def removal(config: Path, rid: str, app: str = "") -> dict:
+    """One open removal by an agent, by its id, or a plain refusal."""
+    for r in agent_removals(config, app):
+        if r["id"] == rid:
+            return r
+    raise refused(i18n.t("trash.removal_unknown"))
+
+
+def bring_back(r: dict, dry_run: bool = False) -> tuple[Path, bool]:
+    """The folder of a removal in its place again, once nothing refuses it, answering the folder and whether this
+    call moved it. A folder in the Trash goes back to the path it came from, refused plainly when the Trash no
+    longer holds it, what is there is not the project (a link, outside a Trash, another device or inode, or without
+    the project file recorded), or something stands at that path now; one left in place must still be there. A
+    folder already back where it was, put there by hand, is taken as it stands. `dry_run` checks and moves nothing."""
+    folder = Path(r["folder"])
+    held = Path(r["kept_at"]) if r.get("kept_at") else None
+    if r.get("trash") and not folder.exists():
+        if held is None:
+            raise refused(i18n.t("trash.put_back_by_hand", where=where(), name=r["name"]))
+        if not held.exists() and not held.is_symlink():
+            raise refused(i18n.t("trash.put_back_gone", where=where(), name=r["name"]))
+        ident = r.get("ident") or {}
+        mark = ident.get("marker")
+        try:
+            st = held.stat()
+            same = bool(ident.get("ino")) and st.st_ino == ident["ino"] and st.st_dev == ident.get("dev", st.st_dev)
+        except OSError:
+            same = False
+        if (held.is_symlink() or not held.is_dir() or not in_a_trash(held) or not same
+                or (mark and not (held / mark).is_file())):
+            raise refused(i18n.t("trash.put_back_not_it", where=where(), name=r["name"]))
+        if not folder.parent.is_dir():
+            raise refused(i18n.t("trash.put_back_parent", name=r["name"], folder=folder))
+        if not dry_run:
+            try:
+                os.rename(held, folder)
+            except OSError:
+                raise refused(i18n.t("trash.put_back_failed", where=where(), name=r["name"])) from None
+            return folder, True
+        return folder, False
+    if r.get("trash") and held is not None and held.exists():
+        raise refused(i18n.t("trash.put_back_taken", where=where(), name=r["name"], folder=folder))
+    if not folder.is_dir():
+        raise refused(i18n.t("trash.put_back_missing", name=r["name"], folder=folder))
+    return folder, False
+
+
+def release(r: dict) -> None:
+    """The freedesktop Trash's info file of a folder put back, taken away once the project is added again, so a
+    refused add leaves the folder restorable from the file manager."""
+    held = Path(r["kept_at"]) if r.get("kept_at") else None
+    if held is None or PLATFORM in ("darwin", "win32"):
+        return
+    try:
+        (held.parent.parent / "info" / (held.name + ".trashinfo")).unlink()
+    except OSError:
+        pass
+
+
+def undo_move(r: dict) -> None:
+    """A folder `bring_back` moved out of the Trash taken back to where it was, when what came after it refused.
+    Says so plainly when it cannot be taken back."""
+    folder, held = Path(r["folder"]), Path(r["kept_at"]) if r.get("kept_at") else None
+    if held is not None and folder.exists() and not held.exists():
+        try:
+            os.rename(folder, held)
+        except OSError:
+            raise refused(i18n.t("trash.put_back_stuck", name=r["name"], folder=folder)) from None

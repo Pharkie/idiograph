@@ -3344,6 +3344,13 @@ def project_folder(folder, cfg: dict) -> Path:
     if not chosen.is_dir():
         raise WorkbookError(i18n.t("server.folder_nothing_added"))
     chosen = chosen.resolve()                       # the real folder, past any symlink, /var to /private/var
+    project_overlap(chosen, cfg)
+    return chosen
+
+
+def project_overlap(chosen: Path, cfg: dict) -> None:
+    """The refusals of a folder that cannot be a project: the app's own, the demo's, one listed already, inside a
+    project or holding one. `chosen` need not exist yet, so Put back can foresee them before moving a folder."""
     if srv.inside(chosen, srv.DEMO_DIR) or srv.inside(srv.DEMO_DIR, chosen) or srv.inside(srv.HERE, chosen):
         raise WorkbookError(i18n.t("server.folder_holds_app_demo_cannot"))
     for root in srv.project_roots(cfg):
@@ -3354,7 +3361,6 @@ def project_folder(folder, cfg: dict) -> Path:
             raise WorkbookError(i18n.t("server.folder_inside_project_already", name=name))
         if srv.inside(root, chosen):
             raise WorkbookError(i18n.t("server.folder_holds_project_already", name=name))
-    return chosen
 
 
 def add_project(folder) -> dict:
@@ -3387,22 +3393,98 @@ def remove_project(value, trash: bool = False, page: str = "", dry_run: bool = F
     if srv.is_demo_root(root):
         raise WorkbookError(i18n.t("server.demo_stays_nothing_removed"))
     name = read_project(root)["name"]
-    where = ""
+    where, kept_at, ident, folder = "", "", {}, root
     if trash:
         folder = srv.trash_guard(root, name, lambda at: srv.same_folder(srv.project_named(at), root),
                                  page)
         if dry_run:
             return {"removed": False, "dry_run": True, "name": name, "trash": True, "folder": str(folder),
                     "where": trash_mod.where()}
-        where = srv.trash_move(folder, name)
+        # what the folder is, before it moves, and where the Trash puts it, read under a lock of its own so another
+        # removal on another thread never swaps the places
+        ident = trash_mod.identity(folder, srv.PROJECT_FILE)
+        with trash_mod.MOVE_LOCK:
+            where = srv.trash_move(folder, name)
+            kept_at = trash_mod.LAST_PATH
     elif dry_run:
         return {"removed": False, "dry_run": True, "name": name, "trash": False, "folder": str(root)}
     with srv._lock:
         cfg = srv.merge_config(srv.saved_config())
         srv.write_config_keys({"projects": [entry for entry in cfg["projects"]
                                         if not srv.same_folder(srv.configured(entry["root"]) or Path(entry["root"]), root)]})
-    srv.record_removal(name, root, bool(trash), by)
+    srv.record_removal(name, folder if trash else root, bool(trash), by, kept_at, ident)
     return {"removed": True, "name": name, "trash": bool(trash), "folder": str(root), "where": where}
+
+
+def removal_view(r: dict) -> dict:
+    """One removal by an agent as Home and `project removed` show it: its id, when, who, the project's name and
+    folder, whether its folder is in the Trash (`where` its name) or was left in place, and `back`, whether the
+    folder is on Idiograph's list again already, when Put back has nothing to do and only the cross is offered."""
+    folder = Path(r.get("folder") or "")
+    back = any(srv.same_folder(folder, root) for root in srv.project_roots())
+    return {"id": r["id"], "at": r.get("at") or "", "by": r.get("by") or "", "name": r.get("name") or "",
+            "folder": r.get("folder") or "", "trash": bool(r.get("trash")), "back": back,
+            "where": trash_mod.where() if r.get("trash") else ""}
+
+
+def removals_view() -> list[dict]:
+    """The recent removals of projects by agents, newest first, that nobody has put back or cleared: the line Home
+    shows for each. Reads the app's record beside the settings and writes nothing."""
+    return [removal_view(r) for r in trash_mod.agent_removals(srv.CONFIG_PATH, srv.APP)]
+
+
+PUT_BACK_LOCK = threading.Lock()
+
+
+def put_back_project(rid: str, dry_run: bool = False, by: str = "") -> dict:
+    """Put back on Home's line for an agent's removal, and `project put-back`: the project in Home again, its folder
+    first moved back from the Trash to where it came from when it went there. Refused plainly, nothing moved, when
+    the Trash no longer holds the project's folder (what is there must be it: not a link, inside a Trash, the same
+    device and inode, with its project file), something stands where it was, or the project cannot be added
+    again, which the dry run foresees too. One Put back runs at a time, so Home and an agent never race, and a move
+    is undone only when this call made it. A removal put back is closed, so its line goes, `by` who did it.
+    `dry_run` checks all and changes nothing."""
+    if srv.ROOT_OVERRIDE:
+        raise WorkbookError(i18n.t("server.run_one_project_named_root"))
+    with PUT_BACK_LOCK:
+        r = trash_mod.removal(srv.CONFIG_PATH, str(rid or ""), srv.APP)
+        shown = {"id": r["id"], "name": r["name"], "trash": bool(r.get("trash")),
+                 "where": trash_mod.where() if r.get("trash") else ""}
+        if any(srv.same_folder(Path(r["folder"]), root) for root in srv.project_roots()):
+            raise WorkbookError(i18n.t("trash.put_back_listed", name=r["name"]))
+        folder, _ = trash_mod.bring_back(r, dry_run=True)
+        # the folder's place checked as a project's before anything moves, there or not yet
+        project_overlap(folder.parent.resolve() / folder.name, srv.merge_config(srv.saved_config()))
+        if dry_run:
+            return dict(shown, put_back=False, dry_run=True, folder=str(folder))
+        folder, moved = trash_mod.bring_back(r)
+        try:
+            add_project(folder)
+        except BaseException:
+            if moved:
+                trash_mod.undo_move(r)
+            raise
+        if moved:
+            trash_mod.release(r)
+        trash_mod.close(srv.CONFIG_PATH, r["id"], "put back", by)
+    return dict(shown, put_back=True, folder=str(folder))
+
+
+def api_removals(body: dict) -> dict:
+    """Home's line for each recent removal of a project by an agent (idg-6r6, 14 December 2026, Adam: "Home shows it,
+    with Put back"), `op` `list`, the default, `put-back` with the removal's `id` (and `dry_run`) or `dismiss`, which
+    clears the line and puts nothing back. Each answers the removals still open (see `removals_view`)."""
+    op = str(body.get("op") or "list")
+    if op == "list":
+        return {"removals": removals_view()}
+    if op == "put-back":
+        done = put_back_project(body.get("id"), dry_run=body.get("dry_run") is True, by=str(body.get("by") or ""))
+        return dict(done, removals=removals_view())
+    if op == "dismiss":
+        r = trash_mod.removal(srv.CONFIG_PATH, str(body.get("id") or ""), srv.APP)
+        trash_mod.close(srv.CONFIG_PATH, r["id"], "dismissed", str(body.get("by") or ""))
+        return {"dismissed": True, "id": r["id"], "removals": removals_view()}
+    raise WorkbookError(i18n.t("server.op_list_put_back_dismiss"))
 
 
 def api_projects(body: dict) -> dict:
@@ -12316,7 +12398,7 @@ def passage_follow(path: Path, sheet: str, row: int, old: list[str], new: list[s
     # a thematic analysis project's GETs gather a code's extracts by the code list, which keeps them (see `codes`)
     if root is None or read_project(root).get("method") == "ta":
         return {}
-    out, failed = {}, []
+    out, failed, unadded = {}, [], []
     # and a statement the write adds joins every copy that holds its timepoint, unplaced (copiesadd, 16 November)
     added = gets_mod.passage_added(sheet, int(row), new, lines)
     # the keys the copies hold once the write's statements have moved, for the dry run, and the LPETs' additions,
@@ -12344,6 +12426,7 @@ def passage_follow(path: Path, sheet: str, row: int, old: list[str], new: list[s
                                                  row_now=row_now, also=would if kind == "lgets" else None)
             except (WorkbookError, OSError) as exc:
                 failed.append(i18n.t("server.passage_copy_unadded", name=COPY_NAMES[kind], exc=copy_exc(exc)))
+                unadded.append(kind)
         if kind == "lpets":
             would = [k for t in took for k in t["keys"]]
         if took:
@@ -12354,7 +12437,34 @@ def passage_follow(path: Path, sheet: str, row: int, old: list[str], new: list[s
             out[kind] = done
     if failed:
         out["failed"] = failed
+    # the files that could not take the new statement, for the save's line to offer Refresh copies (agentonly)
+    if unadded:
+        out["unadded"] = unadded
     return out
+
+
+def api_copies_refresh(body: dict) -> dict:
+    """The copies of one participant's statements brought in line with their workbook, the route behind the save line's
+    Refresh copies (agentonly, 14 December 2026): the same `refresh_copies` the command line's `copies refresh` runs
+    for `--case`, with no request and no mark of an agent's, the page's own act. Answers `added`, the statements the
+    copies took unplaced, `changed`, whether anything else was brought in line, `failed`, a line for each file that
+    could not be read, and `said`, the line for the screen."""
+    path = case_path(body["path"])
+    root = project_root(path)
+    with writing(path, root=root):
+        done = refresh_copies(path)
+    added = sorted({k for x in done["copies"].values() for a in x.get("added") or [] for k in a["keys"]})
+    changed = bool(done["pets"]) or any(x.get("statements") or x.get("quotes") or x.get("boards")
+                                        for x in done["copies"].values())
+    # a copy that holds keys the workbook lost takes nothing, so the line never says the copies are whole then
+    notice = copies_blocked_notice(done["copies"])
+    if added:
+        said = i18n.t("server.copies_refreshed_added", statements=i18n.t("cli.n.statement", n=len(added)))
+    elif notice or done["failed"]:
+        said = ""
+    else:
+        said = i18n.t("server.copies_refreshed_nothing")
+    return {"added": added, "changed": changed, "failed": done["failed"], "notice": notice, "said": said}
 
 
 def copies_blocked_notice(copies: dict) -> list[str]:
@@ -13858,6 +13968,8 @@ ROUTES = {
     # the demo's recordings, downloaded the first time one is played (recdemand, 13 November 2026)
     "/api/demo-recordings": api_demo_recordings,
     "/api/quote-heading": api_quote_heading,
+    # Refresh copies on the save line, one participant's copies brought in line (agentonly, 14 December 2026)
+    "/api/copies-refresh": api_copies_refresh,
     # bold and font colours out of a whole project (clearformat, 13 November 2026)
     "/api/clear-formatting": api_clear_formatting,
     # the notes of an agent's making off its boards (sidebarcopy, 16 November 2026)
@@ -13935,6 +14047,7 @@ ROUTES = {
     # Project history's By an agent and Home's line of agents' changes (agentreview2, 13 November 2026)
     "/api/agent-changes": api_agent_changes,
     "/api/agent-unseen": api_agent_unseen,
+    "/api/removals": api_removals,
     "/api/team": api_team,
     "/api/team-board": api_team_board,
     # Working together's comments and review (wtreview, 8 November 2026, see review.py)
@@ -13951,7 +14064,7 @@ srv.register("idiograph", routes=ROUTES,
                         "/api/open-sent", "/api/send-project", "/api/qdpx-export", "/api/reveal", "/api/boards-in", "/api/order", "/api/rename",
                         "/api/participant", "/api/demographics",
                         "/api/mcp", "/api/updates", "/api/quote-heading", "/api/clear-formatting", "/api/clear-made-notes", "/api/skip", "/api/shift-times", "/api/team",
-                        "/api/team-board", "/api/team-review"),
+                        "/api/team-board", "/api/team-review", "/api/copies-refresh"),
              own_page=("/api/mcp",),
              # what governs agents, from the app's own window alone, never a program on this machine (agentlock,
              # 2 November 2026): adding to Claude Desktop, writing AGENTS.md and a project's "Allow AI agents to read

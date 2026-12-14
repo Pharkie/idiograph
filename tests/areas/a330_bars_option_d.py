@@ -806,7 +806,7 @@ def _remove_to_trash(scratch):
         check("330: the app's own record beside its settings notes each removal, the project, its folder and whether "
               "the folder went to the Trash, and nothing of it is written in a project",
               [(r["name"], r["trash"], r["by"]) for r in record] == [("Keeping bees", True, "app"), ("Swarm season", False, "app")]
-              and Path(record[0]["folder"]) == bees and trash.record_path(config_file).parent == base
+              and Path(record[0]["folder"]) == bees.resolve() and trash.record_path(config_file).parent == base
               and not any(p.name.endswith(trash.RECORD_SUFFIX) for p in bin_dir.rglob("*")), str(record)[:300])
 
         # each guard of the folder, in one line, nothing moved

@@ -1223,6 +1223,18 @@ TOOLS = [
          {"trash": {"type": "boolean", "description": "True moves the project's folder to the system's Trash too. "
                                                       "Left out, the folder stays as it is."}},
          [], writes="changes"),
+    mcp.tool("project_removed", "Projects an agent removed lately", ("project", "removed"),
+         "The recent removals of projects by agents that nobody has put back or cleared, as Home lists them with "
+         "Put back: each one's id, who asked, when, the project's name and folder, and whether its folder is in the "
+         "system's Trash or was left where it was. It needs no project and writes nothing.", {}, []),
+    mcp.tool("project_put_back", "Put back a project an agent removed", ("project", "put-back"),
+         "A project that was removed from Idiograph put back in its list, as Put back on Home's line for it does: "
+         "its folder first moved back from the Trash to where it came from when it went there. Refused plainly, "
+         "with nothing moved, when the Trash no longer holds the folder, something stands where it was or the project "
+         "cannot be added again. Read project_removed for the id. Run dry_run first and put it back only on the "
+         "researcher's word.",
+         {"id": dict(mcp.TEXT, description="The removal's id, as project_removed gave it.")}, ["id"],
+         writes="changes"),
     mcp.tool("project_show", "The project's settings", ("project", "show"),
          "The project's settings as Project settings shows them: its name, its research question, its method, "
          "how the exports label its PETs, how its timecodes are written, a longitudinal project's timepoints, its "
@@ -2093,6 +2105,8 @@ def arguments(t: dict, given: dict, args):
         args.timepoint = [x for x in given.get("timepoints") or [] if isinstance(x, dict)] or None
         # Remove from Idiograph, its folder to the Trash only when asked (removetrash, 10 November 2026)
         args.trash = given.get("trash") is True
+        # a removal by an agent put back (idg-6r6)
+        args.removal = given.get("id")
         listed = [x for x in given.get("transcripts") or [] if isinstance(x, dict)]
         args.transcript = [x.get("file") for x in listed] or None
         args.pseudonym = [x.get("pseudonym") for x in listed] or None

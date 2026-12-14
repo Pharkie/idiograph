@@ -4598,7 +4598,7 @@ added with `turn write` never reached the LPETs, so Trajectories refused its quo
 its participant at its timepoint, placed or not (`snapshot`), so `gets.passage_added` names the keys of the new
 statements no old one became (`themes.passage_lines`), and `routes.passage_follow` runs `gets.copies_added` with
 them after `passage_followed` on each file of `statement_copies`, in a `try` of its own so a failed read leaves the
-moves written and said and reports the addition alone (`server.passage_copy_unadded`). Each case whose timepoint
+moves written and said and reports the addition alone (`server.passage_copy_unadded`), and the page's save line then carries a Refresh copies button (`data.copies.unadded`, `refreshCopies` in distil.js) that posts `/api/copies-refresh`, `routes.api_copies_refresh` running `refresh_copies` for that participant. Each case whose timepoint
 holds the sheet (`holds_sheet`) takes the line from its row alone (`row_lines`, one read-only row, held in
 `ROWS_HELD` for the next file while the workbook is unchanged), `pet` None, `discarded` false, no `stacked`, so it
 stands unplaced and no board gets a card. A quote that may take in the speaker's passages beside its own

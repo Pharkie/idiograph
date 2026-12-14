@@ -18,5 +18,15 @@
   "trash.busy": "{name} is being saved right now, so nothing was moved to the {where} or removed. Try again in a moment.",
   "trash.open": "{name} is open in another window, so nothing was moved to the {where} or removed. Close it there and try again.",
   "trash.no_bin": "Its folder is on a drive with no {where}, so nothing was moved or removed.",
-  "trash.failed": "Its folder could not be moved to the {where}, so {name} stays in the list."
+  "trash.failed": "Its folder could not be moved to the {where}, so {name} stays in the list.",
+  "trash.removal_unknown": "That removal is not on the list of recent removals by an agent, so nothing was put back.",
+  "trash.put_back_by_hand": "{name}'s folder is in the {where}, but the system does not say where, so nothing was put back. Take it out of the {where} yourself, then add the project again.",
+  "trash.put_back_gone": "The {where} no longer holds {name}'s folder, so nothing was put back.",
+  "trash.put_back_parent": "The folder {name} came from, {folder}, is not there any more, so nothing was put back.",
+  "trash.put_back_failed": "{name}'s folder could not be moved out of the {where}, so nothing was put back.",
+  "trash.put_back_taken": "Something stands at {folder} now, where {name} was, so nothing was put back. Its folder is still in the {where}.",
+  "trash.put_back_missing": "{name}'s folder, {folder}, is not there any more, so nothing was put back.",
+  "trash.put_back_not_it": "What the {where} holds under {name}'s name is not that project's folder, so nothing was put back.",
+  "trash.put_back_stuck": "{name} could not be added again, and its folder could not be moved back into the Trash, so it stays at {folder}.",
+  "trash.put_back_listed": "{name} is on Idiograph's list already, so there is nothing to put back."
 }

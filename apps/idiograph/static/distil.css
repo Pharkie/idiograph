@@ -1927,6 +1927,16 @@ button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none;
   border-top: 1px solid var(--rule); border-radius: 0 0 4px 4px; background: var(--paper-sunk); font-size: 12.5px;
   cursor: default; }
 .hc-card .hc-agents-said { flex: 1 1 auto; }
+/* the line for a project an agent removed, standing alone above the cards (idg-6r6), the look of the card's bar */
+.hc-removed { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; }
+.hc-removed[hidden] { display: none; }
+.hc-removed .hc-agents { position: static; display: flex; align-items: center; gap: 10px; margin: 0; padding: 7px 10px 7px 16px;
+  border: 1px solid var(--rule); border-radius: 4px; background: var(--paper-sunk); font-size: 12.5px; cursor: default; }
+.hc-removed .hc-agents-said { flex: 1 1 auto; white-space: normal; }
+.hc-removed .hc-review { padding: 2px 9px; border: 1px solid var(--rule-firm); border-radius: var(--r-control); background: var(--card);
+  text-decoration: none; font-size: 12px; }
+.hc-removed .hc-review:hover { background: var(--paper); }
+.hc-removed .hc-review:disabled { opacity: .5; cursor: default; }
 .hc-card .hc-review { padding: 2px 9px; border: 1px solid var(--rule-firm); border-radius: var(--r-control); background: var(--card);
   text-decoration: none; font-size: 12px; }
 .hc-card .hc-review:hover { background: var(--paper); }

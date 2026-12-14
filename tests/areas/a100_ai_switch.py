@@ -221,6 +221,8 @@ def test_ai_switch(scratch):
         # shown whatever the switch, since an agent works without the app's own AI (agentreview2, 13 November 2026)
         "arHead": "provenance", "arWhy": "provenance", "arChange": "provenance", "arRun": "provenance", "arDraw": "provenance",
         "arMore": "provenance", "arUndo": "provenance", "homeAgentLines": "provenance", "homeAgentsSeen": "provenance",
+        # and Home's line for a project an agent removed, with Put back (removeback, 14 December 2026)
+        "homeRemovals": "provenance",
         # a demo's card line and note say the demo was made with AI, a record of how it was made, shown
         # whatever the switch, no feature (demowarn, 12 November 2026)
         "demoWords": "provenance",

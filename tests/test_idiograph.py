@@ -502,6 +502,8 @@ AREAS = {
     "a476_archive_search": "idiograph",
     "a477_stack_quote": "idiograph",
     "a479_corner_nudge": "idiograph",
+    "a480_removed_by_agent": "idiograph",
+    "a481_refresh_copies_toast": "idiograph",
 }
 
 
@@ -593,6 +595,10 @@ def run_all(scratch: Path, only=None):
     for name in AREAS if only is None else only:
         began, counted = time.monotonic(), len(PASSED) + len(FAILED) + len(SKIPPED)
         area(name, scratch)
+        if not isinstance(server_mod.CONFIG_PATH, Path):
+            # named for idg-20h, so the next full gate shows which area leaks it, without failing
+            print(f"  note  {name} left server.CONFIG_PATH a {type(server_mod.CONFIG_PATH).__name__}; set back to a Path")
+            server_mod.CONFIG_PATH = Path(server_mod.CONFIG_PATH)
         TIMINGS.append((name, time.monotonic() - began, len(PASSED) + len(FAILED) + len(SKIPPED) - counted))
     left = server_mod.STATE_PATH
     server_mod.STATE_PATH = real_state

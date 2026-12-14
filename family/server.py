@@ -2397,6 +2397,7 @@ def trash_move(folder: Path, name: str) -> str:
     A move the system refuses is a plain line of its own, the folder left where it was, and the system's own words
     go to the server's log alone."""
     import trash
+    trash.LAST_PATH = ""
     try:
         return trash.TRASH(Path(folder))
     except WorkbookError:
@@ -2407,10 +2408,11 @@ def trash_move(folder: Path, name: str) -> str:
         raise trash.refused(i18n.t("trash.failed", where=trash.where(), name=name)) from None
 
 
-def record_removal(name: str, folder: Path, trashed: bool, by: str = "") -> None:
-    """A line in the app's own record of removals, beside its settings (`trash.record`)."""
+def record_removal(name: str, folder: Path, trashed: bool, by: str = "", kept_at: str = "", ident: dict | None = None) -> str:
+    """A line in the app's own record of removals, beside its settings (`trash.record`), `kept_at` where in the Trash
+    the folder went. Answers the line's id."""
     import trash
-    trash.record(CONFIG_PATH, APP, name, Path(folder), trashed, by)
+    return trash.record(CONFIG_PATH, APP, name, Path(folder), trashed, by, kept_at, ident)
 
 
 def beating(page: str) -> str:

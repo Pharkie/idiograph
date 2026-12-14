@@ -1823,6 +1823,60 @@ def cmd_project_remove(p: Project, args) -> tuple:
     return answer, lines
 
 
+def removal_line(r: dict) -> str:
+    """One recent removal by an agent as a plain line: its id, who, when, the project and where its folder went."""
+    return i18n.t("cli.project_removed.line", id=r["id"], name=r["name"], by=r["by"], when=cli.when_said(r["at"]),
+                  folder=r["folder"], where=(i18n.t("cli.project_removed.in_trash", where=r["where"]) if r["trash"]
+                                             else i18n.t("cli.project_removed.in_place")))
+
+
+def cmd_project_removed(args) -> tuple:
+    """`project removed`: the recent removals of projects by agents that nobody has put back or cleared, as Home
+    lists them (idg-6r6, 14 December 2026): each one's id, who asked, when, the project and where its folder went.
+    It needs no project and writes nothing."""
+    kept = (srv.CONFIG_PATH, srv.STATE_MEMORY)
+    try:
+        if getattr(args, "config", None):
+            srv.CONFIG_PATH = Path(args.config).expanduser().resolve()
+        srv.STATE_MEMORY = {"recent": []}
+        got = routes.api_removals({"op": "list"})["removals"]
+    finally:
+        srv.CONFIG_PATH, srv.STATE_MEMORY = kept
+    lines = [removal_line(r) for r in got] or [i18n.t("cli.project_removed.none")]
+    return {"removals": got}, lines
+
+
+def cmd_project_put_back(args) -> tuple:
+    """`project put-back <id>`: a project an agent removed put back in Idiograph's list, as Put back on Home's line
+    for it does: its folder first moved back from the Trash to where it came from when it went there. Refused
+    plainly, nothing moved, when the Trash no longer holds it or something stands where it was. The dry run checks
+    and writes nothing."""
+    if not themes_ai.one_line(args.note) and not args.dry_run:
+        raise cli.Refused(_w("NO_PROJECT_REQUEST"))
+    kept = (srv.CONFIG_PATH, srv.STATE_MEMORY)
+    try:
+        if getattr(args, "config", None):
+            srv.CONFIG_PATH = Path(args.config).expanduser().resolve()
+        srv.STATE_MEMORY = {"recent": []}
+        try:
+            done = routes.api_removals({"op": "put-back", "id": getattr(args, "removal", None) or "",
+                                        "dry_run": bool(args.dry_run),
+                                        "by": asked_by(args)["tool"]})
+        except (WorkbookError, srv.OutsideRoot) as exc:
+            raise cli.Refused(str(exc)) from None
+    finally:
+        srv.CONFIG_PATH, srv.STATE_MEMORY = kept
+    name, folder = done["name"], done["folder"]
+    if args.dry_run:
+        lines = [i18n.t("cli.said.dry_run_nothing_was_written"),
+                 i18n.t("cli.project_put_back.would_trash", name=name, where=done["where"], folder=folder) if done["trash"]
+                 else i18n.t("cli.project_put_back.would_keep", name=name, folder=folder)]
+    else:
+        lines = [i18n.t("cli.project_put_back.done", name=name, folder=folder)]
+    return {"id": done["id"], "name": name, "folder": folder, "trash": done["trash"],
+            "put_back": bool(done.get("put_back")), "dry_run": bool(args.dry_run)}, lines
+
+
 def rounds_line(got: dict) -> str:
     """The project's rounds in one line, as the statements screen's View holds them (viewfix)."""
     if not got.get("work_in_rounds"):
@@ -7354,7 +7408,7 @@ def turn_write(p: Project, args) -> tuple:
         lines = ([text] + span_lines(spans, args.sheet, True) + added_lines(added, turn["notes"], True)
                  + card_lines(boards, True)
                  + effect_lines(kept_lone, written_lone, effects["picks"], True, gone) + history_line(boards, True) + failed
-                 + copy_lines(copies, history, True) + followed_copy_lines(followed, True)
+                 + copy_lines(copies, history, True) + followed_copy_lines(followed, True, b["case"])
                  + themes_taken_lines({"dry_run": True, "themes": recoded}, b["case"], history))
         taken = (recoded or {}).get("gets")
         return {"dry_run": True, "case": b["case"], "before": before, "after": {**before, **changing}, "said": text,
@@ -7419,7 +7473,7 @@ def turn_write(p: Project, args) -> tuple:
     if boards:
         lines += history_line(boards, False)
         lines.append(i18n.t("cli.turn_write.each_is_marked_as_changed_in"))
-    lines += failed + copy_lines(copies, history, False) + followed_copy_lines(followed, False)
+    lines += failed + copy_lines(copies, history, False) + followed_copy_lines(followed, False, b["case"])
     taken = (recoded or {}).get("gets")
     lines += themes_taken_lines({"themes": recoded}, b["case"], history)
     return {"case": b["case"], "sheet": args.sheet, "row": first, "written": changing, "backup": backup.name,
@@ -7428,7 +7482,7 @@ def turn_write(p: Project, args) -> tuple:
                if taken else {}), **effects}, lines
 
 
-def followed_copy_lines(followed: dict, dry: bool) -> list[str]:
+def followed_copy_lines(followed: dict, dry: bool, case: str = "") -> list[str]:
     """What a write's removed, merged and moved statements do to the copies of the participant (see
     `routes.passage_follow`), a line for each file of copies, keys alone, and the line of a file that could not be
     read."""
@@ -7454,6 +7508,10 @@ def followed_copy_lines(followed: dict, dry: bool) -> list[str]:
                 out.append(i18n.t("cli.copies_followed.rekey_dry", **rekey_args))
             else:
                 out.append(i18n.t("cli.copies_followed.rekey", **rekey_args))
+    # the page's save line has a Refresh copies button for a copy that could not take the new statement, and an agent
+    # has none, so its output names the op (agentonly, 14 December 2026)
+    for kind in followed.get("unadded") or []:
+        out.append(i18n.t("cli.copies_followed.unadded", name=routes.COPY_NAMES[kind], case=case))
     return out + list(followed.get("failed") or [])
 
 
@@ -9568,6 +9626,8 @@ COMMANDS = {("cases", None): cmd_cases, ("statements", None): cmd_statements,
             ("project", "set"): cmd_project_set,
             ("project", "show"): cmd_project_show,
             ("project", "remove"): cmd_project_remove,
+            ("project", "removed"): lambda p, args: cmd_project_removed(args),
+            ("project", "put-back"): lambda p, args: cmd_project_put_back(args),
             ("project", "history"): cmd_project_history,
             ("team", "show"): cmd_team_show, ("team", "on"): cmd_team_on, ("team", "set"): cmd_team_set,
             ("team", "invite"): cmd_team_invite, ("team", "answers"): cmd_team_answers, ("team", "admit"): cmd_team_admit,
@@ -10388,8 +10448,15 @@ def arguments(sub, common, writes) -> None:
                       help="the project taken out of Idiograph's list, as Remove from Idiograph on its menu takes it, "
                            "its folder and files left as they are")
     x.add_argument("--trash", action="store_true",
-                   help="move the project's folder to the system's Trash as well, never a delete, which waits for the "
-                        "researcher's yes in the app")
+                   help="move the project's folder to the system's Trash as well, never a delete. Home shows the "
+                        "removal to the researcher with Put back, and `project put-back` undoes it")
+    pj.add_parser("removed", parents=[common],
+                  help="the recent removals of projects by agents that nobody has put back, each with its id, who "
+                       "asked, when and where the folder went, as Home lists them")
+    x = pj.add_parser("put-back", parents=[common, writes],
+                      help="a project an agent removed put back in Idiograph's list, its folder first moved back from "
+                           "the Trash when it went there, as Put back on Home does")
+    x.add_argument("removal", help="the removal's id, from `project removed`")
     x = pj.add_parser("history", parents=[common],
                       help="the project's own History, newest first: its settings, timepoints and statement length, the "
                            "GETs settings, and each participant renamed or marked complete, who asked and what changed")
@@ -10593,6 +10660,9 @@ def perform(args) -> tuple[dict, list[str]]:
     if (args.command, getattr(args, "act", None)) == ("agents", "log"):
         # the agent log, the app's own and no project's (agent_log.py)
         return cmd_agents_log(args)
+    if (args.command, getattr(args, "act", None)) in (("project", "removed"), ("project", "put-back")):
+        # the removals are this computer's, the project is gone from the list: no project is opened
+        return cmd_project_removed(args) if args.act == "removed" else cmd_project_put_back(args)
     if (args.command, getattr(args, "act", None)) in (("project", "open-copy"), ("project", "new")):
         # a sent file, or a folder made a new project, needs no project of Distil's, and adds one to the
         # settings `--config` names

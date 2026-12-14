@@ -1176,6 +1176,7 @@
   "cli.copies_refresh.at": " at {timepoint}",
   "cli.copies_refresh.rekey_part": "nothing added{at}, as the copy holds {statements} at keys the workbook no longer holds ({keys})",
   "cli.copies_refresh.rekey_first": "A copy that holds statements at keys the workbook no longer holds does not take the statements it lacks. Run copies rekey, then copies prune, then copies refresh.",
+  "cli.copies_followed.unadded": "The new statement is not in the {name}' copy yet. Run copies refresh --case \"{case}\" to bring the copies in line.",
   "cli.copies_followed.rekey": "The {name}' copy of the participant did not take the new statement, as it holds {statements} at keys the workbook no longer holds ({keys}). Run copies rekey, then copies prune, then copies refresh.",
   "cli.copies_followed.rekey_dry": "The {name}' copy of the participant would not take the new statement, as it holds {statements} at keys the workbook no longer holds ({keys}). Run copies rekey, then copies prune, then copies refresh.",
   "cli.copies_rekey.offset_both": "--from-row and --shift go together. Nothing was written.",
@@ -1261,5 +1262,12 @@
     "one": "{n} timecode crossed the hour. It is written the way the sheet's timecodes are written on its new side.",
     "other": "{n} timecodes crossed the hour. Each is written the way the sheet's timecodes are written on its new side."
   },
-  "cli.turn_shift_times.copy_kept": "A copy of the workbook as it was is in _Archive, {name}, and the run's undo puts it back."
+  "cli.turn_shift_times.copy_kept": "A copy of the workbook as it was is in _Archive, {name}, and the run's undo puts it back.",
+  "cli.project_removed.line": "{id}: {name} was removed by {by} on {when} ({where}). Its folder is {folder}.",
+  "cli.project_removed.in_trash": "its folder went to the {where}",
+  "cli.project_removed.in_place": "its folder was left where it is",
+  "cli.project_removed.none": "No project has been removed by an agent lately.",
+  "cli.project_put_back.would_trash": "It would move {name}'s folder out of the {where} to {folder} and put {name} back on Idiograph's list.",
+  "cli.project_put_back.would_keep": "It would put {name} back on Idiograph's list. Its folder, {folder}, never left its place.",
+  "cli.project_put_back.done": "{name} is back on Idiograph's list, its folder {folder}."
 }

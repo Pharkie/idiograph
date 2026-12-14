@@ -170,7 +170,7 @@ does.
 
 The tools are `cases`, `search`, `statements`, `board_list`, `board_show`, `board_drawn_on`, `board_compare`, `board_new`,
 `board_apply`, `board_current`, `board_canvas`, `board_rename`, `board_duplicate`, `board_archive`, `board_unarchive`, `board_delete`,
-`board_export`, `gets_export`, `trajectories_export`, `transcript_export`, `codes_export`, `gets_show`, `gets_apply`, `gets_take`, `gets_colour`, `turn_show`, `turn_write`, `turn_edit`, `turn_interviewer_note`, `turn_assign`, `turn_assign_undo`, `turn_trim`, `turn_trim_undo`, `import`, `audio_offset`, `audio_attach`, `quote_heading`, `transcript_replace`, `transcript_replace_undo`, `validate`, `hold`, `hold_show`, `agent_log`, `project_send`, `project_send_list`, `project_export_qdpx`, `project_open_copy`, `project_add_transcripts`, `project_boards_in`, `project_set`, `project_show`, `project_history`, `names_list`, `names_check`, `names_replace`, `names_remove`, `names_add`, `names_set`, `project_new`, `participant_rename`, `participant_complete` `participant_export`, `participant_set`, `participant_show`, `demographics_show`, `demographics_apply`, `demographics_move_tags`,
+`board_export`, `gets_export`, `trajectories_export`, `transcript_export`, `codes_export`, `gets_show`, `gets_apply`, `gets_take`, `gets_colour`, `turn_show`, `turn_write`, `turn_edit`, `turn_interviewer_note`, `turn_assign`, `turn_assign_undo`, `turn_trim`, `turn_trim_undo`, `import`, `audio_offset`, `audio_attach`, `quote_heading`, `transcript_replace`, `transcript_replace_undo`, `validate`, `hold`, `hold_show`, `agent_log`, `project_send`, `project_send_list`, `project_export_qdpx`, `project_open_copy`, `project_removed`, `project_put_back`, `project_add_transcripts`, `project_boards_in`, `project_set`, `project_show`, `project_history`, `names_list`, `names_check`, `names_replace`, `names_remove`, `names_add`, `names_set`, `project_new`, `participant_rename`, `participant_complete` `participant_export`, `participant_set`, `participant_show`, `demographics_show`, `demographics_apply`, `demographics_move_tags`,
 `board_note`, `board_history`, `board_revision`, `board_restore`, `board_copy`, `board_complete`, `gets_fresh`, `gets_duplicate`,
 `gets_rename`, `gets_note`, `gets_canvas`, `gets_current`, `gets_archive`, `gets_unarchive`, `gets_delete`, `gets_complete`, `gets_history`,
 `gets_revision`, `gets_restore`, `gets_subs`, `gets_settings` and `gets_settings_set`,
@@ -1541,6 +1541,25 @@ its settings, keeps a line for each, its folder, whether it went to the Trash an
 ```
 idiograph project remove --project "Keeping bees" --trash --dry-run
 idiograph project remove --project "Keeping bees" --trash --note "their words" --tool "Claude Code"
+```
+
+An agent's removal stays an agent's, and it shows (idg-6r6, 14 December 2026, Adam: "Home shows it, with Put back").
+Its line goes into the app's record of removals beside the settings, never in the folder that has just left Home: the
+agent's tool, when, the project's name and folder, and where the folder went (its place in the Trash, or left in
+place). Home shows each recent one for 30 days as "An agent removed Keeping bees (moved to the Bin)." or "(left in its
+folder)." above the project cards, with Put back, which moves the folder out of the Trash first when it went there and
+adds the project again, and a cross, which clears the line and puts nothing back. A removal by the person on screen
+shows no line. `project removed` (MCP `project_removed`) lists the lines still open, each with its `id`, and
+`project put-back <id>` (MCP `project_put_back` with `id`) does what Put back does, on the researcher's word, with a
+`--dry-run` that checks and moves nothing. Neither needs a project. It is refused plainly, with nothing moved, when the
+Trash no longer holds the folder, when something stands where it was, or when the project cannot be added again; the
+Windows Recycle Bin does not say where it put a folder, so there the folder is taken out by hand first and Put back
+then adds it.
+
+```
+idiograph project removed
+idiograph project put-back 3f9c0a12b4de --dry-run
+idiograph project put-back 3f9c0a12b4de --note "their words" --tool "Claude Code"
 ```
 
 `project new` makes a folder of theirs, there already, a new project, as New project on Home does
@@ -2982,7 +3001,27 @@ nothing waiting, and its dry run still answers:
 The API key and the AI features switch have no op at all, and nor has the demo's recordings' download (recdemand,
 13 November 2026): the demo's player fetches them from GitHub the first time one is played, from the app's own window
 alone, and an agent reads the demo's text as it always did. `project remove` stays yours: its folder stays as it is,
-or with `--trash` goes whole to the system's Trash, never deleted.
+or with `--trash` goes whole to the system's Trash, never deleted, and Home shows it with Put back.
+
+**The agents' alone (14 December 2026, Adam: "Agent-only; toast gets a button").** Repairs and ops a person
+rarely needs, which stay yours alone with no control of their own on a screen, apart from the one noted, each named
+here so none is a gap (an undo reaches them, except the page's Refresh copies, which has no Undo):
+
+| Op | What it is for | Why it has no control on a screen |
+|---|---|---|
+| `clear-formatting` | takes every bold and font colour out of the project's workbooks, the words as they were | a one-off clean-up of files from before, which a person rarely needs twice |
+| `clear-made-notes` | takes the notes of how an agent's boards were made off every board | a one-off tidy of notes an agent wrote, which a person rarely needs |
+| `quote-heading` | renames the old heading of the quotes column to Quote on every annotation sheet | a repair for workbooks from before the heading changed, which a person rarely meets |
+| `copies refresh` | brings every copy of the statements in line with the workbook | a repair after a write left a copy behind; the one screen control is Refresh copies on the save line, for the participant just saved and only when a copy could not take its new statement, and the toast has no Undo for it |
+| `copies rekey` | gives a copy back its keys after a row op left them behind | a repair for a copy that holds statements the workbook no longer has, which a person rarely meets |
+| `copies prune` | takes from a copy the statements the workbook no longer holds | the same repair's second step, which a person rarely needs |
+| `audio attach` | attaches a recording to a participant | a person attaches one when importing |
+| `turn shift-times` | moves every timecode of a sheet later or earlier | agents only, by ruling of 16 November 2026 |
+| `turn skip` | skips passages | the page's Skip is the passage's save with no field |
+| `codes add` | puts an extract under a code, or takes it off with `codes remove` | the Coding screen does it through the passage's save |
+| `codes apply-last` | applies the last code again, or draws one in vivo | the Coding screen's quick keys draw through the passage's save |
+
+An agent runs them with `--dry-run` first and on their word, as everything above.
 
 An action that waited for their yes in a project before this is dropped the first time the project opens, never
 applied, and its count noted once in the agent log.

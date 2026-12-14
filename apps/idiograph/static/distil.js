@@ -946,6 +946,7 @@ let homeAgentsAsk = 0;
 async function homeAgentLines() {
   const list = $('projects');
   if (!list || $('home-pick').hidden) return;
+  homeRemovals();
   const ask = ++homeAgentsAsk;
   let data = null;
   try {
@@ -978,6 +979,71 @@ async function homeAgentLines() {
     }
     line.querySelector('.hc-agents-said').textContent = t('distil.agent_review.home_line', { n });
   }
+}
+
+/* A line for each project an agent removed lately (idg-6r6, 14 December 2026, Adam: "Home shows it, with Put back"):
+   "An agent removed Keeping bees (moved to the Trash). Put back", or "(left in its folder)", in the look of the card's
+   bar of agents' changes, above the cards since the project's own card is gone. Put back brings the folder out of the
+   Trash first when it went there and adds the project again, the line going with it, and the cross clears the line
+   and puts nothing back. A refusal is said at the foot and the line stays. Home asks /api/removals each time it is
+   drawn, which reads the app's own record beside the settings. */
+let homeRemovalsAsk = 0;
+
+async function homeRemovals() {
+  const box = $('removed-agent');
+  if (!box) return;
+  const ask = ++homeRemovalsAsk;
+  let data = null;
+  try {
+    data = await api('/api/removals', { op: 'list' });
+  } catch (err) {
+    return;
+  }
+  if (ask !== homeRemovalsAsk || !data) return;
+  const rows = data.removals || [];
+  box.hidden = !rows.length;
+  box.innerHTML = rows.map((r) => {
+    const said = r.back ? t('distil.home.agent_removed_back', { name: r.name }) : r.trash ? t('distil.home.agent_removed_trash', { name: r.name, where: r.where })
+      : t('distil.home.agent_removed_kept', { name: r.name });
+    return `<div class="hc-agents hc-removal" data-id="${escAttr(r.id)}"><span class="hc-agents-said">${esc(said)}</span>`
+      + (r.back ? '' : `<button type="button" class="hc-review hc-putback">${esc(t('distil.home.put_back'))}</button>`)
+      + `<button type="button" class="hc-seen" title="${escAttr(t('distil.home.removal_clear'))}" aria-label="${escAttr(t('distil.home.removal_clear'))}">`
+      + '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>';
+  }).join('');
+  for (const row of box.querySelectorAll('.hc-removal')) {
+    const put = row.querySelector('.hc-putback');
+    if (put) put.onclick = () => homePutBack(row.dataset.id, row);
+    row.querySelector('.hc-seen').onclick = () => homeRemovalClear(row.dataset.id, row);
+  }
+}
+
+async function homePutBack(id, row) {
+  const btn = row.querySelector('.hc-putback');
+  btn.disabled = true;
+  let got;
+  try {
+    got = await api('/api/removals', { op: 'put-back', id });
+  } catch (err) {
+    btn.disabled = false;
+    say(needsRestart(err) ? RESTART_LINE : err.message, 9000);
+    return;
+  }
+  say(t('distil.home.put_back_said', { name: got.name }), 6000);
+  homeRemovals();
+  loadLibrary().catch((err) => say(err.message, 9000));
+}
+
+async function homeRemovalClear(id, row) {
+  try {
+    await api('/api/removals', { op: 'dismiss', id });
+  } catch (err) {
+    say(needsRestart(err) ? RESTART_LINE : err.message, 9000);
+    return;
+  }
+  await homeRemovals();
+  // the line the focus was on is gone: it goes to the next line's button, or the section's heading
+  const next = $('removed-agent').querySelector('.hc-seen');
+  (next || $('analysis-head')).focus({ preventScroll: true });
 }
 
 /* The cross on a card's bar of agents' changes: every change so far marked seen through the one route (`agents seen`),
@@ -9646,7 +9712,13 @@ async function commit(row, advance) {
     // and a copy that holds a statement the workbook has lost takes no new one, which the server says in a line of its own
     // (codescards)
     if (Array.isArray(data.notice)) failed.push(...data.notice);
-    if (failed.length) say(failed.join(' '), 9000);
+    // a copy that could not take the new statement is brought in line by Refresh copies, on the line itself (agentonly)
+    const unadded = data.copies && Array.isArray(data.copies.unadded) && data.copies.unadded.length;
+    // the participant is the one saved, not whichever is open when the button is pressed
+    const savedPath = S.data.path;
+    pendingRefresh = failed.length && unadded ? savedPath : null;
+    if (pendingRefresh) say(failed.join(' '), 12000, () => refreshCopies(savedPath), t('distil.save.refresh_copies'));
+    else if (failed.length) say(failed.join(' '), 9000);
     drawProgress();
     drawAct();
     drawStep();
@@ -9656,6 +9728,20 @@ async function commit(row, advance) {
   } catch (err) {
     if (err.data && err.data.stale && row === current()) showStale(row, err.data.stale);
     else say(err.message, 9000);
+  }
+}
+
+/* The save line's Refresh copies: the participant's copies read against the workbook and brought in line, the
+   statements they lacked added unplaced, and the line says what was done (agentonly, 14 December 2026). */
+let pendingRefresh = null;
+async function refreshCopies(path) {
+  pendingRefresh = null;
+  try {
+    const data = await api('/api/copies-refresh', { path });
+    // what was done as well as what failed or is blocked
+    say([data.said, ...(data.failed || []), ...(data.notice || [])].filter(Boolean).join(' '), 7000);
+  } catch (err) {
+    say(err.message, 9000);
   }
 }
 
@@ -9841,6 +9927,7 @@ function afterCommit(row) {
   let ahead = S.at + 1;
   while (ahead < S.stops.length && S.flat[S.stops[ahead]].other) ahead += 1;
   if (ahead < S.stops.length) { S.at = ahead; drawTurn(); flashCount(); }
+  else if (pendingRefresh) { const p = pendingRefresh; say(t('distil.move.was_last'), 12000, () => refreshCopies(p), t('distil.save.refresh_copies')); }
   else say(t('distil.move.was_last'));
   closeLeftRounds();
 }

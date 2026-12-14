@@ -209,6 +209,10 @@ AGENT_OPS = {
     # Remove from Idiograph, its folder to the Trash with his tick (removetrash, 10 November 2026). Add project and
     # Show in Finder stay the page's: an agent makes a project with project new
     "/api/projects": [("project", "remove")],
+    # a project an agent removed, Home's line for it with Put back and its cross (removeback, 14 December 2026, idg-6r6):
+    # an agent lists the removals still open and puts one back. The cross, `dismiss`, clears the line on the page
+    # alone, the stated exception to parity: an agent's own removal is never its to hide
+    "/api/removals": [("project", "removed"), ("project", "put-back")],
     "/api/project-history": [("project", "history")],
     # Working together's comments and review (wtreview, 8 November 2026)
     "/api/team-review": [("team", "review"), ("team", "ask"), ("team", "comment"), ("team", "review-send"),
@@ -224,6 +228,8 @@ AGENT_OPS = {
     "/api/themes-boards": [("board", "note"), ("board", "history"), ("board", "revision"), ("board", "restore"),
                            ("board", "copy")],
     "/api/themes-export": [("board", "export")],
+    # Refresh copies on the save line, for the participant just saved (agentonly, 14 December 2026)
+    "/api/copies-refresh": [("copies", "refresh")],
     "/api/gets-ops": [("gets", "fresh"), ("gets", "duplicate"), ("gets", "rename"), ("gets", "note"),
                       ("gets", "canvas"), ("gets", "current"), ("gets", "delete"), ("gets", "complete"),
                       ("gets", "subs")],
@@ -240,6 +246,60 @@ AGENT_OPS = {
     # a reviewer's board sent straight in (wtboard, 9 November 2026)
     "/api/team-board": [("team", "boards"), ("team", "board-send"), ("team", "board-take"), ("team", "board-answer")],
 }
+
+# The ops only an agent runs, no control on a screen by choice (agentonly, 14 December 2026, Adam: "Agent-only; toast gets
+# a button", idg-6rg), each with the route behind it that the page never calls (None where the op has no route of its
+# own: `copies refresh` is the page's Refresh copies, for the participant just saved, `/api/copies-refresh`, and `copies
+# rekey` and `copies prune` run on the command line and MCP alone), its op as the command line and MCP name it, and why
+# it has no screen control. docs/agents.md, "The agents' alone", names them all
+AGENT_ONLY = {
+    "clear-formatting": ("/api/clear-formatting", ("clear-formatting", None),
+                         "a one-off clean-up of files from before, which a person rarely needs twice"),
+    "clear-made-notes": ("/api/clear-made-notes", ("clear-made-notes", None),
+                         "a one-off tidy of notes an agent wrote, which a person rarely needs"),
+    "quote-heading": ("/api/quote-heading", ("quote-heading", None),
+                      "a repair for workbooks from before the heading changed, which a person rarely meets"),
+    "copies refresh": (None, ("copies", "refresh"),
+                       "a repair after a write left a copy behind: the app's one control is Refresh copies on the save line"),
+    "copies rekey": (None, ("copies", "rekey"),
+                     "a repair for a copy holding statements the workbook no longer has, which a person rarely meets"),
+    "copies prune": (None, ("copies", "prune"), "the same repair's second step, which a person rarely needs"),
+    # five more an agent runs that no screen calls (found in passing by agentonly, named here at the orchestrator's word)
+    "audio attach": ("/api/audio-attach", ("audio", "attach"),
+                     "a person attaches a recording when importing, so it has no control of its own"),
+    "turn shift-times": ("/api/shift-times", ("turn", "shift-times"),
+                         "agents only by ruling (timeshift, 16 November 2026)"),
+    "turn skip": ("/api/skip", ("turn", "skip"), "the page's Skip is the passage's save with no field"),
+    "codes add": ("/api/codes-extract", ("codes", "add"),
+                  "the Coding screen does it through the passage's save"),
+    "codes apply-last": ("/api/codes-quick", ("codes", "apply-last"),
+                         "the Coding screen's quick keys draw through the passage's save"),
+}
+
+# The routes the server answers that no page script calls and that are not agent-only, each with why: an agent's op
+# for work a person does through a screen's own save (found in passing by agentonly, not part of Adam's ruling), or a
+# name kept for a page from before
+UNCALLED = {
+    "/api/crux": (None, "the first version's highlight route, kept working for a page from before"),
+    "/api/haiku": (None, "the name /api/suggest had before, kept working"),
+    "/api/choose-root": (None, "Choose folder as a page from before the projects asks it"),
+}
+
+
+def agent_only_gaps(table: dict, server_routes: set[str], called: set[str], commands: dict, tools: list,
+                    guide: str) -> dict:
+    """The reverse of the parity check: every route the server answers that the page never calls is named, in
+    `table` (the six, agent-only) or in `UNCALLED`, and what is named is real: its route there and still uncalled,
+    its op in the command line and MCP, and the six in the guide's table by their op."""
+    by_command = {tuple(t["command"]) for t in tools}
+    named = {route for route, _, _ in table.values() if route} | set(UNCALLED)
+    unnamed = sorted(r for r in server_routes if r not in called and r not in named)
+    gone = sorted(r for r in named if r not in server_routes)
+    called_now = sorted(r for r in named if r in called)
+    no_op = sorted(name for name, (_, op, _) in table.items() if op not in commands or op not in by_command)
+    unwritten = sorted(name for name in table if f"| `{name}` |" not in guide)
+    return {"unnamed": unnamed, "gone": gone, "called": called_now, "no_op": no_op, "unwritten": unwritten}
+
 
 # The routes with no op for an agent today, each a next build for the orchestrator. A gap
 # closed comes off this list, and the check fails while one closed is still on it.
@@ -506,6 +566,24 @@ def test_passage_replace(scratch):
           called and not any(gaps.values()), json.dumps(gaps))
     check("261: every route the page's own and every queued gap carries its one line",
           all(isinstance(v, str) and v.strip() for v in [w for _, w in PAGE_ONLY.values()] + list(KNOWN_GAPS.values())))
+
+    # 7b. the reverse: every route the server answers that the page never calls is named agent-only, or is one of the
+    # few kept for a page from before (agentonly, 14 December 2026)
+    guide_text = support.source("docs/agents.md").read_text(encoding="utf-8")
+    server_routes = set(routes.ROUTES)
+    reverse = agent_only_gaps(AGENT_ONLY, server_routes, called, idiograph_cli.COMMANDS,
+                              mcp_server.tools_for("idiograph"), guide_text)
+    check("261: every route the server answers that the page never calls is named in AGENT_ONLY or UNCALLED, each "
+          "named op is on the command line and in MCP, and the six are in the guide's agents' alone table",
+          called and not any(reverse.values()), json.dumps(reverse))
+    one = dict(AGENT_ONLY)
+    dropped = one.pop("quote-heading")
+    sabotaged = agent_only_gaps(one, server_routes, called, idiograph_cli.COMMANDS,
+                                mcp_server.tools_for("idiograph"), guide_text)
+    check("261: a route the page never calls with no name in AGENT_ONLY fails the reverse check, so an op added "
+          "without one is caught", sabotaged["unnamed"] == [dropped[0]] and sabotaged["unwritten"] == [], json.dumps(sabotaged))
+    check("261: every agent-only op and every uncalled route carries its one line",
+          all(w.strip() for _, _, w in AGENT_ONLY.values()) and all(w.strip() for _, w in UNCALLED.values()))
 
     # 8. each route the page's own names its risk, and an agent's words as the app quotes them are cleaned
     # (agentholds, Adam, 2 November 2026, by dialog, the holds gone on 13 November, noholds, the risks staying)

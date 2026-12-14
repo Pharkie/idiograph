@@ -263,11 +263,12 @@ let toastUndo = null;
    inside the status that is already there, which a screen reader says. Orca on Linux said nothing of words that came
    with the line itself (linuxfix, 9 November 2026), and VoiceOver and NVDA hear the same words either way. A line
    that stands already takes the new words at once. */
-function say(message, ms = 4200, undo = null) {
+function say(message, ms = 4200, undo = null, label = '') {
   const el = $('toast');
   const standing = !el.hidden;
   toastWords = message;
-  toastUndo = typeof undo === 'function' ? { message, run: undo } : null;
+  // `label` names the button when it is not Undo: the line's one action, as Refresh copies is the copies' (agentonly)
+  toastUndo = typeof undo === 'function' ? { message, run: undo, label } : null;
   // each line at the foot's own place, whatever place a renamed row gave the one before (see rnShowRow)
   el.style.bottom = '';
   clearTimeout(toastTimer);
@@ -322,11 +323,11 @@ function unsayUndo() {
 /* its button put after the words, once */
 function toastUndoPut(el) {
   if (!toastUndo || toastUndo.message !== toastWords || el.querySelector('.toast-undo')) return;
-  const { run } = toastUndo;
+  const { run, label } = toastUndo;
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'ghost small toast-undo';
-  button.textContent = t('shell.notice_undo');
+  button.textContent = label || t('shell.notice_undo');
   button.onclick = () => {
     toastUndo = null;
     clearTimeout(toastTimer);
