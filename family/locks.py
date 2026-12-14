@@ -154,7 +154,7 @@ def replace(source: Path, target: Path, wait: float = 2.0) -> None:
             time.sleep(0.1)
 
 
-def write_over(target: Path, data: bytes, wait: float = 2.0) -> None:
+def write_over(target: Path, data: bytes, wait: float = 2.0, guard=None) -> None:
     """`data` written into `target` in place, the same file kept, its bytes made whole before a byte of the file
     changes, then flushed to the disk, so a folder a sync app keeps sees the file it knows changed and never one
     taken away and another put at its name. A file put at a name while the sync app still holds the old one is
@@ -163,7 +163,8 @@ def write_over(target: Path, data: bytes, wait: float = 2.0) -> None:
     Finder tags and other attributes too, which a replace dropped. A write that fails part way puts the old bytes
     back and raises. A target that is not there yet is made whole beside it and put in place (`new_tmp`,
     `replace`). Opening it is tried again for `wait` seconds when it is refused, as `replace` is, for a reader on
-    Windows holding it a moment."""
+    Windows holding it a moment. `guard`, when given, is called when the name turns out to be empty, before a fresh
+    file is put there, so a refusal made while the file stood still holds if it went in between (icloudsafe)."""
     target = Path(target)
     until = time.time() + wait
     while True:
@@ -178,6 +179,8 @@ def write_over(target: Path, data: bytes, wait: float = 2.0) -> None:
                 raise
             time.sleep(0.1)
     if fh is None:
+        if guard is not None:
+            guard()
         tmp = new_tmp(target)
         try:
             with open(tmp, "wb") as out:
@@ -221,6 +224,21 @@ def read_json(path: Path):
             if attempt + 1 < READ_TRIES:
                 time.sleep(READ_PAUSE)
     raise WorkbookError(i18n.t("errors.another_write_these_files_under"), code="busy")
+
+
+def read_whole(path: Path):
+    """A board file's JSON read where a writer may be writing it in place (`write_over`): bytes that do not parse
+    are read again a few times, a short pause between, so a reader never takes a file half written for a file it
+    cannot read, and the error is raised only when they still do not parse. A file that is not there, or cannot be
+    opened, raises as `open` does (icloudsafe, 14 December 2026)."""
+    path = Path(path)
+    for attempt in range(READ_TRIES):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            if attempt + 1 >= READ_TRIES:
+                raise
+            time.sleep(READ_PAUSE)
 
 
 def new_tmp(target: Path) -> Path:

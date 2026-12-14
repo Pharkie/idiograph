@@ -520,9 +520,10 @@ def read_file(path: Path, move: bool = True) -> dict | None:
     and the participant is this install's to write (`board_history.move_on_open`), and read as it is otherwise."""
     path = Path(path)
     if not path.exists():
+        board_history.guard_place(path)
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = locks.read_whole(path)
     except (OSError, ValueError):
         raise WorkbookError(i18n.t("server.could_read_canvas_left_nothing", name=path.name))
     if not isinstance(data, dict):
@@ -646,13 +647,14 @@ def write(workbook: Path, data: dict) -> Path:
 
 def write_path(path: Path, data: dict) -> Path:
     """A board file written: each board's History to its chunks first (`board_history.out_of`), then the file
-    through a temporary file moved over it, then the chunks of boards it no longer holds taken away."""
+    in place (`locks.write_over`), then the chunks of boards it no longer holds taken away."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    board_history.guard_place(path)
+    known = board_history.chunk_names(path)
     kept, finish = board_history.out_of(path, data)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(render(kept) + "\n", encoding="utf-8", newline="\n")
-    locks.replace(tmp, path)
+    # written into the same file in place, never a file put over the name, which iCloud Drive keeps apart (icloudsafe)
+    board_history.write_file(path, (render(kept) + "\n").encode("utf-8"), known)
     note_written(path)
     finish()
     return path

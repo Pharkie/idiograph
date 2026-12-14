@@ -403,20 +403,20 @@ def test_history_chunks(scratch: Path):
         # ── 3d. a crash part way: the chunks written, the board file not; the files it names are whole
         census_mid = hc.census(root)
         named_mid = boards_files(root)
-        real_replace = themes.os.replace
+        real_replace = themes.locks.write_over
 
-        def crash(src, dst):
-            if str(dst).endswith(".themes.json"):
+        def crash(target, data, wait=2.0, guard=None):
+            if str(target).endswith(".themes.json"):
                 raise OSError("power cut")
-            return real_replace(src, dst)
-        themes.os.replace = crash
+            return real_replace(target, data, wait, guard)
+        themes.locks.write_over = crash
         try:
             themes.board_op(juno, "revision", {"id": "v1", "name": "lost to the crash"}, "Juno")
             code = "written"
         except OSError:
             code = "crashed"
         finally:
-            themes.os.replace = real_replace
+            themes.locks.write_over = real_replace
         with contextlib.suppress(OSError):
             tf.with_name(tf.name + ".tmp").unlink()
         left = {k: v for k, v in boards_files(root).items() if k in named_mid}
@@ -1470,20 +1470,20 @@ def test_history_chunks(scratch: Path):
             # crashes: after a plain append's chunk and before the board file; and inside a fold, before the file
             named_mid = boards_files(root)
             files_mid = chunk_set()
-            real_replace = themes.os.replace
+            real_replace = themes.locks.write_over
 
-            def crash(src, dst):
-                if str(dst).endswith(".themes.json"):
+            def crash(target, data, wait=2.0, guard=None):
+                if str(target).endswith(".themes.json"):
                     raise OSError("power cut")
-                return real_replace(src, dst)
-            themes.os.replace = crash
+                return real_replace(target, data, wait, guard)
+            themes.locks.write_over = crash
             try:
                 keep("lost to the crash")
                 code = "written"
             except OSError:
                 code = "crashed"
             finally:
-                themes.os.replace = real_replace
+                themes.locks.write_over = real_replace
             with contextlib.suppress(OSError):
                 tf.with_name(tf.name + ".tmp").unlink()
             orphan = sorted(chunk_set() - files_mid)

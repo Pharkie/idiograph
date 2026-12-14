@@ -134,6 +134,87 @@ def folder_of(path: Path) -> Path:
     return path.with_name(name + TAIL)
 
 
+def numbered_copies(path: Path) -> list[str]:
+    """The names beside a board file that are it with a number after a space, `P1 - EN.themes 2.json` of
+    `P1 - EN.themes.json`: what iCloud Drive names a second file put at a name it still holds (icloudsafe)."""
+    path = Path(path)
+    base = path.name[:-len(".json")] if path.name.endswith(".json") else path.name
+    pattern = re.compile(re.escape(base) + r" \d+" + re.escape(path.name[len(base):]))
+    try:
+        return sorted(n for n in os.listdir(path.parent) if pattern.fullmatch(n))
+    except OSError:
+        return []
+
+
+def displaced(path: Path, ignore: set[str] = frozenset()) -> dict | None:
+    """Whether a board file (a PETs, GETs, LGETs, LPETs or Trajectories file, or a progress file) is missing from
+    where it was kept while a copy of it a sync app numbered stands beside it, or its History folder still holds the
+    chunks of boards (icloudsafe, 14 December 2026, as `workbook.displaced` is for a workbook). iCloud Drive keeps a
+    file that was replaced by rename apart as `<name> 2` and leaves the name empty, and a read that took the empty
+    name for no boards, and the next save that started a fresh file, lost every other board from view. None when
+    the file is there, or nothing says it was. Else `name`, `found`, the copies' names, and `history`, whether the
+    History folder holds boards. `ignore` names chunks the write in hand has just made, which are no sign of a file
+    lost. Only reads the names in two folders."""
+    path = Path(path)
+    if path.exists():
+        return None
+    copies = numbered_copies(path)
+    held = False
+    if not path.name.endswith(".progress.json"):
+        try:
+            held = any(CHUNK_NAME.match(n) and n not in ignore for n in os.listdir(folder_of(path)))
+        except OSError:
+            held = False
+    if not copies and not held:
+        return None
+    return {"name": path.name, "found": copies, "history": held}
+
+
+def chunk_names(path: Path) -> set[str]:
+    """The names of the chunks in a board file's History folder now."""
+    try:
+        return {n for n in os.listdir(folder_of(path)) if CHUNK_NAME.match(n)}
+    except OSError:
+        return set()
+
+
+def write_file(path: Path, data: bytes, known: set[str]) -> None:
+    """A board file written in place (`locks.write_over`), refused again if its name emptied since the guard looked.
+    When the file was not there and the write fails, the chunks `out_of` wrote for it since `known` are taken
+    away, so a first save that fails leaves no History without a file to refuse every later read and write."""
+    path = Path(path)
+    chunks = chunk_names(path) - known
+    first = not path.exists()
+    try:
+        locks.write_over(path, data, guard=lambda: guard_place(path, set(chunks)))
+    except BaseException:
+        if first and not path.exists():
+            folder = folder_of(path)
+            for name in chunk_names(path) - known:
+                with contextlib.suppress(OSError):
+                    (folder / name).unlink()
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+        raise
+
+
+def displaced_said(found: dict) -> str:
+    """The refusal `displaced` gives, in one plain line."""
+    import formats
+    if found["found"]:
+        return i18n.t("server.board_file_missing_copies", name=found["name"], found=formats.list_words(found["found"]))
+    return i18n.t("server.board_file_missing_history", name=found["name"],
+                  folder=folder_of(Path(found["name"])).name)
+
+
+def guard_place(path: Path, ignore: set[str] = frozenset()) -> None:
+    """Refused in one line where a board file is missing and a numbered copy or its History says it was there (see
+    `displaced`), so nothing is read as no boards and nothing is written as a fresh file."""
+    found = displaced(path, ignore)
+    if found is not None:
+        raise WorkbookError(displaced_said(found))
+
+
 def file_of(folder: Path) -> Path:
     folder = Path(folder)
     return folder.with_name(folder.name[:-len(TAIL)] + ".json")
@@ -1275,9 +1356,7 @@ def move_on_open(path: Path, data: dict, write, reread, guard=None) -> dict:
                 same(after)
             except Exception:
                 # the file put back as it was, its History inside; the chunks it named are swept in time
-                tmp = locks.new_tmp(path)
-                tmp.write_bytes(raw)
-                locks.replace(tmp, path)
+                locks.write_over(path, raw)
                 raise
             return after
     except Exception:  # noqa: BLE001 (a move that cannot be made never stops the boards opening)

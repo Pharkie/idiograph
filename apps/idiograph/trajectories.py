@@ -54,6 +54,7 @@ import threading
 import zlib
 from pathlib import Path
 
+import board_history
 import formats
 import i18n
 import themes
@@ -152,9 +153,10 @@ def load(root: Path) -> dict | None:
     read is refused, so nothing is ever written over a file that can be recovered."""
     path = path_of(root)
     if not path.exists():
+        board_history.guard_place(path)
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = locks.read_whole(path)
     except (OSError, ValueError):
         raise WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
     if not isinstance(data, dict):
@@ -265,11 +267,11 @@ def picture_kept(given) -> str:
 
 
 def write(root: Path, data: dict) -> Path:
-    """Written to a temporary file beside it and moved over the old one, as the GETs file is."""
+    """Written into the same file in place, as the GETs file is (icloudsafe), refused where its name is empty and a
+    numbered copy stands."""
     path = path_of(root)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(themes.render(data) + "\n", encoding="utf-8", newline="\n")
-    locks.replace(tmp, path)
+    board_history.guard_place(path)
+    locks.write_over(path, (themes.render(data) + "\n").encode("utf-8"), guard=lambda: board_history.guard_place(path))
     # kept as this process wrote it, so the stamp tells another window's change from an agent's (sameux2)
     note_written(path)
     return path

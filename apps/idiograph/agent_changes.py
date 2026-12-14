@@ -1744,7 +1744,17 @@ def carry_out(root, draft: dict, gone: list, back: list, clear: list, names: dic
                 # this one finds its files as its last write left them
                 if isinstance(stamp_ns, int):
                     os.utime(tmp, ns=(stamp_ns, stamp_ns))
-                locks.replace(tmp, target)
+                if target.suffix == ".json" and target.is_file():
+                    # a board file or other small file of the project's is written into the same file, never put over
+                    # its name, which iCloud Drive keeps apart (icloudsafe)
+                    try:
+                        locks.write_over(target, tmp.read_bytes())
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                    if isinstance(stamp_ns, int):
+                        os.utime(target, ns=(stamp_ns, stamp_ns))
+                else:
+                    locks.replace(tmp, target)
             for rels, then in clear:
                 clear_folders(root, rels, then)
         finally:

@@ -378,6 +378,8 @@
   "server.source_left_out_kind": "{name} is {kind}, so it is left out.",
   "server.folder_named_already_nothing_changed": "A folder named {name} is there already, so nothing was changed.",
   "server.open_excel_close_excel_first_2": "{name} is open in Excel. Close it in Excel first, then try again.",
+  "server.board_file_missing_copies": "The board file {name} is missing from its folder. In its place the folder holds {found}. A sync app such as iCloud Drive made and named these copies. Idiograph never starts a new file over boards it cannot see, so nothing was read or written. Rename the right copy back to {name}, then try again.",
+  "server.board_file_missing_history": "The board file {name} is missing from its folder, though the History kept beside it still holds boards. Idiograph never starts a new file over boards it cannot see, so nothing was read or written. Put the file back as {name}, then try again. If it was taken away on purpose, move the folder {folder} out of the way to start afresh.",
   "server.workbook_missing_copies": "The workbook {name} is missing from the folder {folder}. In its place the folder holds {found}. A sync app such as iCloud Drive made and named these copies. Idiograph never picks one of them, so nothing was read or written. Rename the right copy back to {name}, then try again.",
   "server.workbook_missing_other": "The workbook {name} is missing from the folder {folder}. In its place the folder holds {found}. Idiograph never takes another workbook in its place, so nothing was read or written. Rename the workbook back to {name}, then try again.",
   "server.would_share_folder_nothing_sent": "{label} and {other} would share a folder, so nothing was sent.",

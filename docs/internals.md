@@ -2199,6 +2199,21 @@ and write of it refuses. `card_of` gives the row `missing`, the line, and no hal
 the participant `missing` and its line, and `validate` counts it a problem. Stems named only by later
 timepoints' boards or the LPETs are left out, since a rename before renamefix left those behind.
 
+**Board files kept apart** (icloudsafe, 14 December 2026). Every board file (a participant's PETs, LPETs and
+progress files, the project's GETs, LGETs and Trajectories files) is written in place (`locks.write_over`), the
+same file kept, where it was written to a temporary file and renamed over the old one, the step iCloud Drive
+keeps apart as `<name> 2` with the name left empty. `board_history.guard_place(path)` runs before every read
+and write of one: when the file is missing while a copy numbered `<name> N.json` stands beside it, or (all but the
+progress file) its `.history` folder still holds boards' chunks, it refuses in one line
+(`server.board_file_missing_copies`, `server.board_file_missing_history`) and nothing is read as no boards or written
+as a fresh file. A participant who has never had a board has no copy and no History, and still gets a fresh file.
+Where a first write fails after its chunks are made, `board_history.write_file` takes those chunks away again, and
+the write's own chunks are never a sign of a lost file. A reader that meets a file half written reads it again a few
+times (`locks.read_whole`) and a progress file that will not read is refused, never taken for empty (idg-a4v). The agent
+undo, Working together's incoming files, Clear made notes, the clear-format and move-on-open rollbacks, a failed
+rename's put-back and the thematic analysis codes file write a board file in place too. Home shows a participant
+whose progress file is kept apart with no counts; their own screens refuse with the line.
+
 **What a save costs** (savespeed, 11 November 2026). `/api/commit` answers the page's counts from the
 workbook it has just saved, `save_turn(..., outline=True)` handing `workbook.outline_of` of it to
 `refresh_summary`, each passage's sheet, row, speaker, seconds, statements and other speaker's mark read as

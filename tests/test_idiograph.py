@@ -495,6 +495,7 @@ AREAS = {
     "a468_spaces": "idiograph",
     "a469_save_safe": "idiograph",
     "a470_board_find": "idiograph",
+    "a471_icloud_safe": "idiograph",
 }
 
 

@@ -97,15 +97,11 @@ def file_plan(path: Path) -> tuple[dict | None, dict]:
 
 
 def write_file(path: Path, data: dict) -> None:
-    """A board file written as the app writes it, through a temporary file moved over it."""
+    """A board file written as the app writes it, into the same file in place (icloudsafe)."""
+    import locks
     import themes
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        tmp.write_text(themes.render(data) + "\n", encoding="utf-8", newline="\n")
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    locks.write_over(path, (themes.render(data) + "\n").encode("utf-8"))
     wb_mod.note_written(path)
 
 
@@ -167,15 +163,12 @@ def clear(root: Path, books: list[dict]) -> dict:
                 row[kind] = row.get(kind, 0) + n
     except BaseException:
         for path, old in reversed(written):
-            tmp = path.with_name(path.name + ".tmp")
             try:
-                tmp.write_bytes(old)
-                os.replace(tmp, path)
+                import locks
+                locks.write_over(path, old)
                 wb_mod.note_written(path)
             except OSError:
                 pass
-            finally:
-                tmp.unlink(missing_ok=True)
         for kept in archived:
             try:
                 kept.unlink()

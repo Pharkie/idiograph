@@ -34,7 +34,9 @@ import os
 import uuid
 from pathlib import Path
 
+import board_history
 import i18n
+from errors import WorkbookError
 
 UNVISITED = "unvisited"
 REVIEWED_EMPTY = "reviewed-empty"
@@ -116,11 +118,14 @@ def progress_path(workbook: Path) -> Path:
 
 def load_progress(workbook: Path) -> dict:
     path = progress_path(workbook)
+    if not path.exists():
+        board_history.guard_place(path)
     if path.exists():
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = locks.read_whole(path)
         except (ValueError, OSError):
-            data = {}
+            # a file that is there and will not read is refused, never taken for an empty one (idg-a4v)
+            raise WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
     else:
         data = {}
     data.setdefault("version", 1)
@@ -144,6 +149,7 @@ def save_progress(workbook: Path, data: dict) -> None:
     wb_mod.boards_pass_check(workbook)
     path = progress_path(workbook)
     path.parent.mkdir(parents=True, exist_ok=True)
+    board_history.guard_place(path)
     text = json.dumps(data, indent=1, ensure_ascii=False)
     # a file that already holds these very words is left as it is, so a save that changes nothing writes nothing
     # (perfgets, 22 November 2026: every passage saved rewrote the whole file, 177 KB on a long study)
@@ -152,9 +158,8 @@ def save_progress(workbook: Path, data: dict) -> None:
             return
     except OSError:
         pass
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    locks.replace(tmp, path)
+    # written into the same file in place, as the boards' files are (icloudsafe, 14 December 2026)
+    locks.write_over(path, text.encode("utf-8"), guard=lambda: board_history.guard_place(path))
 
 
 def row_key(sheet: str, row: int) -> str:

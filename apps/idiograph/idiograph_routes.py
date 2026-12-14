@@ -2300,7 +2300,12 @@ def turns_of(path: Path, interviewer: str) -> dict | None:
     held = TURNS.get(str(path))
     if held and held[0] == mark:
         return dict(held[1])
-    progress = rounds_mod.load_progress(path)
+    try:
+        progress = rounds_mod.load_progress(path)
+    except WorkbookError:
+        # one participant's progress file kept apart by a sync app (`board_history.displaced`) shows its card with no
+        # counts and never refuses the whole of Home; their own screens refuse with the line (icloudsafe)
+        return None
     sheets = [{"name": name, "rows": [{"sheet": name, "row": row, "name": speaker, "es": "x" if has else ""}
                                       for row, speaker, has in book["turns"].get(name, [])]}
               for name in book["sheets"]]
@@ -7965,6 +7970,9 @@ def unrename(back: list, made: list) -> None:
                 os.replace(step[2], step[1])
             elif step[0] == "folder":
                 os.rename(step[2], step[1])
+            elif step[0] == "bytes" and step[1].suffix == ".json" and step[1].is_file():
+                # a board file given its bytes again in place, never put over its name (icloudsafe)
+                locks.write_over(step[1], step[2])
             elif step[0] == "bytes":
                 tmp = step[1].with_name(f".{step[1].name}.idiograph.tmp")
                 mode = step[3] if len(step) > 3 else 0o666

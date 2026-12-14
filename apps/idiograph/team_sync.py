@@ -1176,9 +1176,13 @@ def place(files: dict[str, bytes], base: Path) -> None:
     for rel, content in sorted(files.items(), key=lambda item: ".history/" not in item[0]):
         target = base / Path(*PurePosixPath(rel).parts)
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(f".{target.name}{INCOMING}")
-        tmp.write_bytes(content)
-        os.replace(tmp, target)
+        if target.suffix == ".json" and target.is_file():
+            # a board file received is written into the same file, never put over its name (icloudsafe)
+            locks.write_over(target, content)
+        else:
+            tmp = target.with_name(f".{target.name}{INCOMING}")
+            tmp.write_bytes(content)
+            os.replace(tmp, target)
         wb_mod.WRITTEN.pop(str(target.resolve()), None)
     for rel, was in named_before.items():
         try:

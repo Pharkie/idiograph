@@ -233,9 +233,10 @@ def load(root: Path, move: bool = True, cited: bool = True) -> dict | None:
     keeps them, for a read of the cases' marks alone (`copies_untouched`), which never reads either (lgetsfast)."""
     path = gets_path(root)
     if not path.exists():
+        board_history.guard_place(path)
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = locks.read_whole(path)
     except (OSError, ValueError):
         raise WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
     if not isinstance(data, dict):
@@ -328,8 +329,9 @@ def write(root: Path, data: dict) -> Path:
 def write_at(path: Path, data: dict) -> Path:
     """The file at `path` written as `write` writes it, each board's History to its chunks first (`board_history`)."""
     path = Path(path)
+    board_history.guard_place(path)
+    known = board_history.chunk_names(path)
     kept, finish = board_history.out_of(path, data) if isinstance(data, dict) else (data, lambda: None)
-    tmp = path.with_name(path.name + ".tmp")
     if isinstance(kept, dict) and themes.plain_json(kept):
         # data that JSON gives back as it is (`themes.plain_json`) copied only where `retime` writes, each line,
         # and written by `json.dumps`, the text the copy through JSON and `render` give, in a fraction of the time
@@ -337,8 +339,8 @@ def write_at(path: Path, data: dict) -> Path:
         text = json.dumps(retime(lines_copied(kept), KEPT_AS), ensure_ascii=False, indent=1)
     else:
         text = themes.render(retime(json.loads(json.dumps(kept)), KEPT_AS) if isinstance(kept, dict) else kept)
-    tmp.write_text(text + "\n", encoding="utf-8", newline="\n")
-    locks.replace(tmp, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    board_history.write_file(path, (text + "\n").encode("utf-8"), known)
     note_written(path)
     finish()
     return path

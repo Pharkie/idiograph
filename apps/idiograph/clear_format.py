@@ -381,9 +381,7 @@ def clear(root: Path, books: list[dict], only: set | None = None) -> dict:
                 if is_book is True:
                     locks.write_over(path, old)
                 else:
-                    tmp = path.with_name(path.name + ".tmp")
-                    tmp.write_bytes(old)
-                    os.replace(tmp, path)
+                    locks.write_over(path, old)
                     # and its History's chunks as they were
                     board_history.put_back(is_book)
             except OSError:
