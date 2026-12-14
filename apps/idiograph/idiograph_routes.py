@@ -12459,6 +12459,61 @@ def edit_lines(path: Path, words: dict) -> dict:
         return {key: themes_mod.edit_line(who, old, new) for key, (old, new) in words.items()}
 
 
+def table_quote_change(edit):
+    """Reconstruct both sides of a trim from the same selection, including on Undo."""
+    left, part, right = (edit[k] for k in ("left", "part", "right"))
+    original = left + part + right
+    if edit["action"] == "keep":
+        result = part
+    elif edit["action"] == "discard":
+        result = " … ".join(bit.strip() for bit in (left, right) if bit.strip())
+    else:
+        raise WorkbookError("Select words to keep or discard.")
+    result = re.sub(r"(?:\s*(?:…|\.{3})\s*)+", " … ", result)
+    result = re.sub(r"^…\s*|\s*…$", "", result.strip()).strip()
+    if not part.strip() or not result or result == original or "\n" in original or "\r" in original:
+        raise WorkbookError("Select part of the quote and leave some words.")
+    return (result, original) if edit.get("undo") else (original, result)
+
+
+def edit_table_quote(path, body, before):
+    """The caller holds the workbook write lock. A trim cannot relocate a row behind the board's back."""
+    sheet, row, line = str(body["sheet"]), int(body["row"]), int(body["line"])
+    old, new = table_quote_change(body["quoteEdit"])
+    turn = wb_mod.passage_cells(path, [(sheet, row)]).get((sheet, row))
+    if not turn or turn["unpaired"] or not 0 <= line < len(turn["pairs"]):
+        raise WorkbookError("Check the quote and its statement in Experiential statements.")
+    pairs = turn["pairs"]
+    pair = pairs[line]
+    if not pair["es"] or pair["es"] != body.get("statement") or themes_mod.quote_words(pair["kq"]) != old:
+        raise WorkbookError("The statement or quote has changed. Reload the board and try again.")
+    book = openpyxl.load_workbook(path, rich_text=True)
+    try:
+        ws = book[sheet]
+        spoken = themes_mod.sheet_cells(ws, wb_mod.detect_columns(ws), saved=True)[0]
+        who = wb_mod.interviewer_name(path)
+        if any(wb_mod.quote_owner(spoken, row - 2, q, who) != row for q in (old, new)):
+            raise WorkbookError("Use Go to passage to check where this quote belongs.")
+    finally:
+        book.close()
+    key = themes_mod.card_key(sheet, row, line)
+    change = {key: (pair["kq"], new)}
+    prior = themes_mod.read_cards(path)
+    pair["kq"] = new
+    wb_mod.save_turn(path, sheet, row, None, None, None, pairs=pairs, was=turn["v"])
+    words = [p["es"] for p in pairs]
+    stay = {i: i for i in range(len(words))}
+    history = "Quote edited"
+    failed = []
+    try:
+        themes_mod.passage_written(path, sheet, row, words, words, stay, stay, prior,
+                                    themes_mod.read_cards(path), history=history)
+    except (WorkbookError, OSError) as exc:
+        failed.append(str(exc))
+    copies = follow_statements(path, {}, before, quotes=change, history=history)
+    return {"quote": new, "failed": failed + copies.get("failed", [])}
+
+
 def api_edit_statement(body: dict) -> dict:
     """One statement edited in place on a board, the one case the boards write the workbook: `line`
     of `row` on `sheet` becomes `text`, every other line of the cell kept, behind the lock guard the
@@ -12478,6 +12533,8 @@ def api_edit_statement(body: dict) -> dict:
         return {"ready": True, "copies": True}
     with writing(path, root=project_root(path)):
         before = copies_before(path)
+        if "quoteEdit" in body:
+            return edit_table_quote(path, body, before)
         out = wb_mod.edit_statement(path, str(body["sheet"]), int(body["row"]), int(body["line"]),
                                     body.get("text"), body.get("old"))
         if out.get("changed"):

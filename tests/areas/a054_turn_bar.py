@@ -94,7 +94,8 @@ def test_turn_bar(scratch):
           and "$('btn-commit').onclick = () => pressAct();" in app and "commit(null, true)" not in keydown)
     check("131: Skip is what Skip did and Next what Next did",
           "'/api/commit'" in fn(app, "skipTurn") and "es:" not in fn(app, "skipTurn")
-          and "pairs, es: cells.es, en: $('en').value, kq: cells.kq" in fn(app, "commit"))
+          and "const notes = $('en').value;" in fn(app, "commit")
+          and "pairs, es: cells.es, en: notes, kq: cells.kq" in fn(app, "commit"))
 
     skip_body = fn(app, "skipTurn")
     check("131: Skip moves on quietly and still reports errors",

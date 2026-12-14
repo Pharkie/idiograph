@@ -2907,3 +2907,17 @@ input.tj-title:focus { outline: 0; border-color: var(--field-edge); background: 
 .th-card.find-now { outline-width: 4px; outline-color: var(--ink); }
 .tb-st.find-hit, .tb-item.find-hit { background: var(--find-wash); border-radius: 4px; }
 .tb-st.find-now, .tb-item.find-now { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+.tb-words, .tb-quote, [data-trim] { cursor: text; }
+.tb-said .tb-quote { display: block; margin-top: .35em; color: var(--ink-soft); }
+.tb-words[hidden] { display: none; }
+.th-card-edit.tb-editing { font: inherit; width: 100%; margin: 0; outline: 2px solid var(--accent); }
+.tb-trim { width: min(32rem, 90vw); color: var(--ink); background: var(--card); border: 1px solid var(--rule-firm); border-radius: 8px; padding: 20px; }
+.tb-trim::backdrop { background: color-mix(in srgb, var(--ink) 35%, transparent); }
+.tb-trim h3 { margin: 0 0 8px; }
+.tb-trim textarea { display: block; margin: 14px 0; width: 100%; font: 18px/1.45 var(--serif); user-select: text; }
+.tb-trim > div { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.th-aside-head.movable { touch-action: none; cursor: grab; user-select: none; }
+.th-aside-frame.moving { z-index: 9999; pointer-events: auto; background: var(--card); }
+.th-aside-frame.moving .th-aside-head { cursor: grabbing; }

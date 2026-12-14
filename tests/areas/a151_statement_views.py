@@ -254,7 +254,8 @@ const out = {};
 
     # ── D. the notes field: the same field and commit, and a click on the notes
     check("151: the notes stay one field, saved by the same commit as the statements",
-          "en: $('en').value" in body("commit") and "row.en = $('en').value;" in body("commit")
+          "const notes = $('en').value;" in body("commit") and "en: notes" in body("commit")
+          and "row.en = notes;" in body("commit") and "row.en = $('en').value;" not in body("commit")
           and app.count('id="en"') == 0 and page.count('id="en"') == 1)
     check("151: the column's click, mouse-up and right-click leave the current passage's notes to the field and its card "
           "to the card, and a click on another passage's notes goes there with the caret in them",

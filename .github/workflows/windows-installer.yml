@@ -1,5 +1,5 @@
 # Idiograph on GitHub's machines: the suite, then the installers. The suite runs with Python 3.11, the
-# oldest the app runs on, on Windows, on a Mac and on Linux, on every pull request, on Windows before a
+# oldest the app runs on, on Windows, on a Mac and on Linux, on every pull request, on Linux for Idiograph release tags, on Windows before a
 # tag's installers, and by hand. A push to main runs nothing (23 October 2026, Adam: a release ran
 # twice, the tag's run and the push's, and the push's mostly repeated the tag's, on a hard monthly
 # budget shared with his other private repositories), and nor does another branch's push, since
@@ -405,7 +405,7 @@ jobs:
   # ./verify itself runs only on the maintainer's Mac, since its snapshot takes APFS clones and it waits
   # its turn on that machine
   linux:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'idiograph-v')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

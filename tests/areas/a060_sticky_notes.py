@@ -339,7 +339,9 @@ console.log(JSON.stringify(out));
           "panel.addEventListener('dblclick', (e) => {" in js
           and "if (words && TH.panel && TH.panel.kind === 'card') thCardEditOpen(words.dataset.edit, { panel: true });" in js
           and "async function thCardEditOpen(key, opts = {}) {" in js and "box.className = 'th-title-edit th-card-edit';" in open_js
-          and "if (words) box.classList.add('th-panel-edit');" in open_js and js.count("api(TH_EDIT_ROUTE,") == 2
+          and "if (words) box.classList.add(opts.table ? 'tb-editing' : 'th-panel-edit');" in open_js
+          and js.count("api(TH_EDIT_ROUTE,") == 3 and "api(TH_EDIT_ROUTE," in fn(js, "thStatementWrite")
+          and "api(TH_EDIT_ROUTE," in fn(js, "thTrimWrite")
           and "thRefuse('edit')" in open_js and ".th-panel-edit {" in css)
     check("143: the write puts the new words on the card and in the Inspector, and undo goes back through the same route",
           "thRender();\n  if (thInFile(() => thSettle(TH.v, thSize, kin.length ? kin : [key], was, []))) thPlace();\n  if (TH.panelOpen) thPanelDraw();" in fn(js, "thStatementWrite")

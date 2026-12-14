@@ -162,7 +162,7 @@ const drawAct = () => {};
 const commits = [];
 const commit = (r) => { commits.push({ v: r.v, fields: JSON.parse(JSON.stringify(fields)) }); };
 """ + whole("showStale") + "\nconst STALE_LINE = 'line';\nconst STALE_RELOADED = 'reloaded';\n" + "\n".join(
-        whole(n) for n in ("hideStale", "drawFieldsFrom", "staleReload", "staleBack", "staleOverwrite")) + r"""
+        whole(n) for n in ("hideStale", "drawFieldsFrom", "staleMineDraw", "staleReload", "staleBack", "staleOverwrite")) + r"""
 const now = { es: 'Saved elsewhere', en: '', kq: '', pairs: [{ es: 'Saved elsewhere', kq: '' }], unpaired: false, v: 'new' };
 const out = {};
 showStale(row, now);

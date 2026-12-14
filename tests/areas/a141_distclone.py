@@ -330,7 +330,7 @@ def test_distclone(scratch):
           and "runs-on: windows-latest" in windows and "if:" not in suite
           and "runs-on: macos-latest" in mac
           and "if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.macos)" in mac
-          and "runs-on: ubuntu-latest" in linux and "if: github.event_name == 'pull_request'\n" in linux
+          and "runs-on: ubuntu-latest" in linux and "if: github.event_name == 'pull_request' || (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'idiograph-v')))\n" in linux
           and suite.count('python-version: "3.11"') == 1 == mac.count('python-version: "3.11"') == linux.count('python-version: "3.11"')
           and windows.count("timeout-minutes:") == 1 == mac.count("timeout-minutes:") == linux.count("timeout-minutes:")
           and workflow.count("cache: pip") == 6 and "matrix" not in workflow and workflow.replace("secrets.SIGNPATH_API_TOKEN", "").count("secrets") == 0

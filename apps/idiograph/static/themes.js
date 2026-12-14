@@ -5289,15 +5289,42 @@ function thAsideBounds() {
   return TH.asideFrame?.v === TH.v ? TH.asideFrame.box : null;
 }
 
+// Like Canvas/Table, the frame position belongs to this view of a board.
+// It never joins the tree of editable themes or their exported membership.
+function thAsidePositionKey() {
+  return TH.meta?.id ? 'idiograph-aside|' + thFaceKey(TH.mode, TH.path, TH.meta.id) : null;
+}
+
+function thAsidePosition() {
+  try {
+    const key = thAsidePositionKey();
+    const pt = key && JSON.parse(localStorage.getItem(key));
+    if (Number.isFinite(pt?.x) && Number.isFinite(pt?.y)) return { x: pt.x, y: pt.y };
+  } catch { /* private window */ }
+  return null;
+}
+
+function thAsideMoveFrame(frame, x, y) {
+  frame.box = { ...frame.box, x, y };
+  frame.el.style.left = x + 'px';
+  frame.el.style.top = y + 'px';
+  thMapSchedule();
+}
+
 function thAsidePlace() {
   const frame = TH.asideFrame;
   if (!frame || frame.v !== TH.v) return;
+  if (TH.asidePull?.frame === frame) return;
   const { el, head, body } = frame;
   const w = el.offsetWidth;
   const h = head.offsetHeight + body.offsetHeight + 4;
   const boxes = thUsedBoxes(false);
   let next = frame.box && { ...frame.box, w, h };
-  if (!next || boxes.some((b) => thMeets(next, b, TH_MARGIN))) {
+  if (frame.manual && next) {
+    const offset = thFreeOffset([{ box: next }], boxes.map((box) => ({ box })), TH_MARGIN);
+    next.x += offset.dx;
+    next.y += offset.dy;
+  } else if (!next || boxes.some((b) => thMeets(next, b, TH_MARGIN))) {
     const all = boxes.length ? thUnion(boxes) : null;
     next = { x: all ? all.x + all.w + TH_BOARD_GAP : 0, y: all ? all.y : 0, w, h };
   }
@@ -5349,14 +5376,23 @@ function thAsideFrame(world, v, aside) {
     + '<div class="th-aside-body">' + roots.join('')
     + '<div class="th-aside-grid">' + singles.map((k) => back(k, v.cards[k].text, card(k))).join('') + '</div></div>';
   const [head, body] = el.children;
-  const frame = { v, el, head, body, box: prev?.box || null, folded: !!prev?.folded };
+  const stored = prev ? null : thAsidePosition();
+  const frame = { v, el, head, body, box: prev?.box || stored, manual: !!(prev?.manual || stored), folded: !!prev?.folded };
+  if (!thLocked(v)) {
+    head.title = t('themes.aside.move');
+    head.classList.add('movable');
+  }
   TH.asideFrame = frame;
   const fold = () => {
     el.classList.toggle('folded', frame.folded);
     head.setAttribute('aria-expanded', String(!frame.folded));
     body.inert = frame.folded;
   };
-  head.onclick = () => { frame.folded = !frame.folded; fold(); };
+  head.onclick = (e) => {
+    if (e.detail && frame.suppressClick) { frame.suppressClick = false; return; }
+    frame.folded = !frame.folded;
+    fold();
+  };
   fold();
   body.onclick = (e) => {
     const button = e.target.closest('button');
@@ -5373,6 +5409,19 @@ function thAsideFrame(world, v, aside) {
 function thAsidePullMove(e, panning = false) {
   const pull = TH.asidePull;
   if (e.pointerId !== pull.pointer) return;
+  if (pull.frame) {
+    const frame = pull.frame;
+    if (!pull.moved) {
+      if (Math.hypot(e.clientX - pull.x, e.clientY - pull.y) < 4) return;
+      pull.moved = frame.suppressClick = true;
+      frame.el.classList.add('moving');
+      thEdgeArm(pull, (event) => thAsidePullMove(event, true), () => false);
+    }
+    const pt = thToWorld(e.clientX, e.clientY);
+    thAsideMoveFrame(frame, pt.x - pull.dx, pt.y - pull.dy);
+    if (!panning) thEdgeNote(pull, e);
+    return;
+  }
   if (!pull.ghost) {
     if (Math.hypot(e.clientX - pull.x, e.clientY - pull.y) < 4) return;
     pull.ghost = pull.unit.cloneNode(true);
@@ -5396,6 +5445,23 @@ function thAsidePullEnd(e) {
   if (!pull || (e && e.pointerId !== pull.pointer)) return;
   TH.asidePull = null;
   thEdgeStop(pull);
+  if (pull.frame) {
+    const { frame, origin } = pull;
+    if (!pull.moved) return;
+    frame.el.classList.remove('moving');
+    if (e?.type !== 'pointerup' || TH.asideFrame !== frame || TH.v !== pull.v || TH.face === 'table') {
+      thAsideMoveFrame(frame, origin.x, origin.y);
+      return;
+    }
+    const pt = thToWorld(e.clientX, e.clientY);
+    thAsideMoveFrame(frame, pt.x - pull.dx, pt.y - pull.dy);
+    frame.manual = true;
+    thAsidePlace();
+    const { x, y } = frame.box;
+    const key = thAsidePositionKey();
+    try { if (key) localStorage.setItem(key, JSON.stringify({ x, y })); } catch { /* private window */ }
+    return;
+  }
   if (!pull.ghost) return;
   pull.ghost.remove();
   pull.unit.classList.remove('lifting');
@@ -7215,7 +7281,7 @@ async function thCardEditOpen(key, opts = {}) {
   if (!TH.live || TH.busy || TH.writing || thRefuse('edit')) return;
   const v = TH.v;
   const c = v.cards[key];
-  if (!c || !thCardEl(key)) return;
+  if (!c || (!opts.table && !thCardEl(key))) return;
   if (c.missing || c.gone || !thLineAt(key, c)) { say(TH_EDIT_MISSING); return; }
   thTitleDone(true);
   thNoteDone(true);
@@ -7235,14 +7301,15 @@ async function thCardEditOpen(key, opts = {}) {
     if (!TH.live || TH.v !== v || TH.cardEdit || TH.editing) return;
   }
   const el = thCardEl(key);
-  if (!el || !v.cards[key]) return;
+  if ((!el && !opts.table) || !v.cards[key]) return;
   // the Inspector's statement, while the Inspector still shows this card
-  const words = opts.panel && TH.panelOpen && TH.panel && TH.panel.kind === 'card' && TH.panel.id === key
+  const words = opts.table ? $('th-table').querySelector(`[data-trow="${CSS.escape(key)}"] .tb-words`)
+    : opts.panel && TH.panelOpen && TH.panel && TH.panel.kind === 'card' && TH.panel.id === key
     ? $('th-panel-body').querySelector('.th-panel-title[data-edit]') : null;
-  if (opts.panel && !words) return;
+  if ((opts.panel || opts.table) && !words) return;
   const box = document.createElement('textarea');
   box.className = 'th-title-edit th-card-edit';
-  if (words) box.classList.add('th-panel-edit');
+  if (words) box.classList.add(opts.table ? 'tb-editing' : 'th-panel-edit');
   box.value = c.text;
   box.rows = 1;
   box.spellcheck = true;
@@ -7258,7 +7325,7 @@ async function thCardEditOpen(key, opts = {}) {
     el.classList.add('editing');
     text.after(box);
   }
-  TH.cardEdit = { key, box, was: c.text, panel: !!words };
+  TH.cardEdit = { key, box, was: c.text, panel: !!opts.panel, table: !!opts.table };
   box.addEventListener('input', () => {
     // one line only: a line break typed or pasted becomes a space
     if (/[\r\n]/.test(box.value)) {
@@ -7294,6 +7361,7 @@ function thCardEditDone(keep) {
   const text = thOneLine(ed.box.value);
   const c = TH.v && TH.v.cards[ed.key];
   thRender();
+  if (ed.table) thTableDraw();
   if (!keep || !c || text === thOneLine(ed.was)) return;
   if (!text) { say(TH_EDIT_EMPTY); return; }
   thStatementWrite(ed.key, ed.was, text, true);
@@ -7414,7 +7482,9 @@ async function thStatementStep(entry, backwards) {
   const from = backwards ? TH.undo : TH.redo;
   const onto = backwards ? TH.redo : TH.undo;
   const { key, from: was, to: now } = entry.edit;
-  if (!await thStatementWrite(key, backwards ? now : was, backwards ? was : now, false)) return;
+  if (entry.edit.trim) {
+    if (!await thTrimWrite(key, entry.edit.trim, backwards, false)) return;
+  } else if (!await thStatementWrite(key, backwards ? now : was, backwards ? was : now, false)) return;
   const at = from.lastIndexOf(entry);
   if (at >= 0) from.splice(at, 1);
   onto.push(entry);
@@ -8204,7 +8274,7 @@ function thPanelDraw() {
         const tick = picks
           ? `<button type="button" class="th-tick${on ? ' on' : ''}" tabindex="-1" data-pick="${escAttr(q.key)}" aria-pressed="${on}"${thLocked(v) ? ' disabled' : ''} title="${escAttr(t(on ? 'themes.pick.picked_tip' : 'themes.pick.pick_tip', { unit: thUnit(v, item.id) }))}">${TH_TICK_ICON}</button>`
           : '';
-        return `<li class="th-q${on ? ' on' : ''}">${play}<div class="th-qbody"><p class="th-qtext">${esc(thQuoted(thBareQuote(q.text)))}</p>`
+        return `<li class="th-q${on ? ' on' : ''}">${play}<div class="th-qbody"><p class="th-qtext" data-trim="${escAttr(q.key)}">${esc(thQuoted(thBareQuote(q.text)))}</p>`
           + `<span class="th-time">${esc(q.time || r.time || '')}</span>${thSheetTag(r.sheet)}</div>${tick}</li>`;
       }).join('')}</ul></section>`;
     }
@@ -8245,7 +8315,7 @@ function thPickedHtml(v, item, picks) {
   }
   const items = [...picks].filter((k) => found.has(k)).map((k) => {
     const { q, r } = found.get(k);
-    return `<li class="th-q on"><div class="th-qbody"><p class="th-qtext">${esc(thQuoted(thBareQuote(q.text)))}</p>`
+    return `<li class="th-q on"><div class="th-qbody"><p class="th-qtext" data-trim="${escAttr(q.key)}">${esc(thQuoted(thBareQuote(q.text)))}</p>`
       + `<span class="th-time">${esc(r.time || '')}</span>${thSheetTag(r.sheet)}</div></li>`;
   });
   return items.length ? `<h3 class="section-label">${esc(t('themes.inspector.picked_quotes'))}</h3><ul class="th-qlist th-picked">${items.join('')}</ul>` : '';
@@ -9630,6 +9700,90 @@ async function thTableOrder(under, items, move = null) {
 
 /* a statement's own quote, the one at its place among its row's, without the marks the workbook
    keeps round it, as the print view takes it */
+function thTableQuoteHtml(key) {
+  const quote = thCardQuote(TH.v, key);
+  return quote ? `<span class="tb-quote">${esc(thQuoted(quote.text))}</span>` : '';
+}
+
+// A real selection in a read-only field keeps the browser's word, keyboard and copy behaviour.
+// Send strings, not UTF-16 offsets. Undo replays the same verified selection in reverse.
+function thTrimOpen(key) {
+  if (!TH.live || TH.busy || TH.writing || thTa() || thRefuse('edit')) return;
+  const c = TH.v.cards[key];
+  const q = thCardQuote(TH.v, key);
+  if (!c || c.missing || c.gone || !q || !thLineAt(key, c)) { say(TH_EDIT_MISSING); return; }
+  const dialog = document.createElement('dialog');
+  dialog.className = 'tb-trim';
+  dialog.setAttribute('aria-labelledby', 'tb-trim-title');
+  dialog.innerHTML = `<h3 id="tb-trim-title">${esc(t('themes.table.shorten'))}</h3>
+    <label>${esc(t('themes.table.trim_hint'))}<textarea readonly rows="6"></textarea></label>
+    <div><button type="button" disabled>${esc(t('themes.table.keep'))}</button>
+    <button type="button" disabled>${esc(t('themes.table.discard'))}</button>
+    <button type="button" class="ghost">${esc(t('themes.table.cancel'))}</button></div>`;
+  const field = dialog.querySelector('textarea');
+  const [keep, discard, cancel] = dialog.querySelectorAll('button');
+  field.value = q.text;
+  function selection() {
+    const a = field.selectionStart, b = field.selectionEnd;
+    const left = q.text.slice(0, a), part = q.text.slice(a, b), right = q.text.slice(b);
+    keep.disabled = discard.disabled = !part.trim() || !(left + right).trim();
+    return { left, part, right };
+  }
+  function apply(action) {
+    const trim = { ...selection(), action, statement: c.text };
+    if (keep.disabled) return;
+    dialog.close();
+    thTrimWrite(key, trim, false, true);
+  }
+  field.addEventListener('select', selection);
+  field.addEventListener('selectionchange', selection);
+  dialog.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.target !== field || e.isComposing) return;
+    if (['Delete', 'Backspace', 'Enter'].includes(e.key)) {
+      e.preventDefault();
+      apply(e.key === 'Enter' ? 'keep' : 'discard');
+    }
+  });
+  keep.onclick = () => apply('keep');
+  discard.onclick = () => apply('discard');
+  cancel.onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+  field.focus();
+}
+
+async function thTrimWrite(key, trim, undo, step) {
+  const v = TH.v, c = v?.cards[key], id = TH.meta?.id;
+  const at = c && thLineAt(key, c);
+  if (!at || !id || TH.writing || thLocked(v)) return false;
+  await thFlush();
+  if (!TH.live || TH.v !== v || TH.dirty || TH.stale || TH.writing) return false;
+  TH.writing = true;
+  let saved = false;
+  try {
+    const data = await api(TH_EDIT_ROUTE, { ...at, statement: trim.statement, quoteEdit: { ...trim, undo } });
+    if (!data.quote) { say(RESTART_LINE, 6000); return false; }
+    saved = TH.worked = true;
+    if (data.failed?.length) say(data.failed.join(' '), 9000);
+    if (!TH.live || TH.v !== v) return true;
+    if (step) {
+      TH.undo.push({ edit: { key, trim }, what: t('themes.table.trimmed') });
+      if (TH.undo.length > TH_UNDO_DEPTH) TH.undo.shift();
+      TH.redo.length = 0;
+    }
+    const board = await api(TH.mode === 'gets' ? '/api/gets' : '/api/themes', { workbook: TH.path, board: id });
+    if (TH.live && TH.v === v && !TH.dirty && board.version?.id === id) thLoad(board, { fit: false });
+    else if (TH.live && TH.v === v) say(t('themes.table.trim_reload'), 6000);
+  } catch (err) {
+    say(saved ? t('themes.table.trim_reload') : err.message, 6000);
+  } finally {
+    TH.writing = false;
+  }
+  return saved;
+}
+
 function thOwnQuote(key) {
   const held = (TH.quotes || {})[thRowOf(key)];
   const q = held && (held.quotes || []).find((x) => x.key === key);
@@ -9659,7 +9813,7 @@ function thTableStatement(v, key, parent, under = false, num = 0) {
   let html = `<div class="tb-st${under ? ' tb-under' : ''}${thTableSelCls('statement', key)}" data-trow="${escAttr(key)}" data-tkind="${under ? 'under' : 'statement'}" data-tparent="${escAttr(parent || '')}">`
     + (under ? '<span class="tb-grip tb-nogrip" aria-hidden="true"></span>' : thTableGrip(t('themes.table.this_statement')))
     + (num ? `<span class="tb-num" title="${escAttr(t('themes.table.num_tip'))}">${num}</span>` : '')
-    + `<div class="tb-cols"><p class="tb-text">${esc(c.text)}${where ? ` <span class="tb-ref">(${esc(where)})</span>` : ''}`
+    + `<div class="tb-cols"><p class="tb-text"><span class="tb-words">${esc(c.text)}</span>${where ? ` <span class="tb-ref">(${esc(where)})</span>` : ''}`
     + `${stacked.length ? ` <button type="button" class="tb-stacked" data-tstack="${escAttr(key)}" aria-expanded="${open ? 'true' : 'false'}" title="${escAttr(open ? t('themes.stack.again') : t('themes.stack.show'))}">${esc(t('themes.stack.count', { n: stacked.length }))}</button>` : ''}`
     + `${c.missing ? ` <span class="tb-gone">${esc(t('themes.table.gone'))}</span>` : ''}${under ? '' : thTablePairHtml(v, key)}</p>`
     + `<p class="tb-quote">${quote ? esc(thQuoted(quote)) : ''}</p></div>${thTableMore()}</div>`;
@@ -9716,6 +9870,7 @@ function thTableDraw() {
   if (!box || TH.face !== 'table') return;
   // a row on its way, or a title open, is never drawn from under him: the next draw after it does
   if (TH.tdrag && TH.tdrag.moved) return;
+  if (TH.cardEdit?.table && TH.cardEdit.box.isConnected) return;
   if (TH.tedit && $('tb-title-box')) return;
   const v = TH.v;
   const note = $('gt-rnote-box');
@@ -9836,7 +9991,9 @@ function gtTableFace(v) {
   if (!model.length) html += `<p class="tb-none">${esc(t('themes.table.no_gets'))}</p>`;
   const item = (it, parent) => `<li class="tb-item${thTableSelCls('statement', it.key)}" data-trow="${escAttr(it.key)}" data-tkind="statement" data-tparent="${escAttr(parent)}">`
     + `${thTableGrip(t('themes.table.this_card'))}<span class="tb-kind">${esc(it.kind === 'pn' ? t('themes.kind.note') : it.kind === 'es' ? t('themes.statement') : it.kind === 'sub' ? t('themes.kind.sub') : t('themes.unit.pet'))}</span>`
-    + `<span class="tb-said">${esc(it.kind === 'pet' || it.kind === 'sub' ? it.title : it.text)}`
+    + `<span class="tb-said">${it.kind === 'es'
+      ? `<span class="tb-words">${esc(it.text)}</span>${thTableQuoteHtml(it.key)}`
+      : esc(it.kind === 'pet' || it.kind === 'sub' ? it.title : it.text)}`
     + `${it.within && it.within.length ? ` <span class="tb-in">${esc(t('themes.table.within', { names: it.within.join(', ') }))}</span>` : ''}</span>${thTableMore()}</li>`;
   for (const g of model) {
     const badge = gtBadgeOf(v, g.id, g.count, total, minimum, true);
@@ -10453,14 +10610,18 @@ function thTableBoot() {
     }
     thTableSelect(id, kind, { shift: e.shiftKey, mod: MOD(e) });
   });
-  // a double-click on a statement goes to its passage, as Go to the passage in its menu does, and on a title opens it
+  // A statement opens in place. Its reference and Go to passage still open the transcript.
   box.addEventListener('dblclick', (e) => {
     if (!TH.live || TH.busy || !TH.v || e.target.closest('input, textarea, button:not(.tb-title)')) return;
     const row = thTableRowAt(e.target);
     if (!row || e.shiftKey || MOD(e)) return;
     const id = row.dataset.trow;
     if (row.dataset.tkind === 'label') { if (!(TH.tedit && TH.tedit.id === id)) thTableTitleOpen(id); return; }
-    if (thIsStatement(TH.v, id)) thToPassage(id);
+    if (thIsStatement(TH.v, id)) {
+      if (thLocked(TH.v) || thTa() || e.target.closest('.tb-ref')) thToPassage(id);
+      else if (e.target.closest('.tb-quote')) thTrimOpen(id);
+      else thCardEditOpen(id, { table: true });
+    }
     else { TH.lastPick = { kind: 'card', id }; thInspectorOpen({ kind: 'card', id }); }
   });
   // a right click on a row opens its card's or its label's menu, and on a case's name in a GET its own
@@ -12145,6 +12306,15 @@ function thPointerDown(e) {
   }
   if (e.button !== 0) return;
   if (e.target.closest('.th-aside-frame')) {
+    const frame = TH.asideFrame;
+    if (frame?.box && frame.head.contains(e.target) && !TH.asidePull && !thLocked(TH.v)) {
+      frame.suppressClick = false;
+      const pt = thToWorld(e.clientX, e.clientY);
+      TH.asidePull = { frame, origin: frame.box, v: TH.v, pointer: e.pointerId, x: e.clientX, y: e.clientY,
+        dx: pt.x - frame.box.x, dy: pt.y - frame.box.y };
+      frame.head.setPointerCapture(e.pointerId);
+      return;
+    }
     const unit = e.target.closest('[data-aside-id]');
     if (!unit || e.target.closest('button') || thLocked(TH.v) || TH.asidePull) return;
     e.preventDefault();
@@ -12300,6 +12470,10 @@ function thMenuItems(v, item, copyable = true) {
   const passage = item.kind === 'card' && thIsStatement(v, item.id) ? [{ label: t('themes.menu.passage'), act: 'passage' }] : [];
   // a revision on view keeps Inspect, the passage and the copy alone, since everything else changes the board
   if (thLocked(v)) return item.kind === 'group' ? [inspect, copy] : [inspect, ...passage];
+  if (passage.length && TH.face === 'table' && !thTa()) {
+    passage.unshift({ label: t('themes.table.edit_words'), act: 'editWords' });
+    if (thCardQuote(v, item.id)) passage.splice(1, 0, { label: t('themes.table.shorten'), act: 'shorten' });
+  }
   // a statement in a stack shown open: on top of it, or out of it, below its stack
   if (item.kind === 'card' && thTopOf(v, item.id)) {
     return [inspect, ...passage, { label: t('themes.menu.stack_top'), act: 'stacktop', rule: true },
@@ -12480,6 +12654,8 @@ function thMenuDo(choice, row) {
   if (!open || !choice || !TH.live || TH.busy) return;
   const { item } = open;
   if (choice.act === 'inspect') { TH.lastPick = { kind: item.kind, id: item.id }; thInspectorOpen({ kind: item.kind, id: item.id }); }
+  else if (choice.act === 'editWords') thCardEditOpen(item.id, { table: true });
+  else if (choice.act === 'shorten') thTrimOpen(item.id);
   else if (choice.act === 'passage') thToPassage(item.id);
   else if (choice.act === 'wtcomment') rvwLabelComment(item.id);
   else if (choice.act === 'wtsuggest') rvwLabelSuggest(item.id);
@@ -12550,6 +12726,16 @@ function thWheel(e) {
 // canvas's own keys work on the rows selected, each meaning what it means on the canvas (20 October, way 1):
 // G, X, S, Backspace, I and N, and Esc clearing the selection. A row's own button keeps Enter and Space.
 function thTableBoardKey(e) {
+  if (!TH.busy && ['Enter', 'p', 'P'].includes(e.key) && TH.sel.cards.size === 1 && !TH.sel.groups.size
+      && !e.target?.closest?.('button, input, textarea, select, [contenteditable="true"]')) {
+    const key = [...TH.sel.cards][0];
+    if (thIsStatement(TH.v, key) && !thTa()) {
+      e.preventDefault();
+      if (e.key === 'Enter' && !thLocked(TH.v)) thCardEditOpen(key, { table: true });
+      else thToPassage(key);
+      return;
+    }
+  }
   if (e.key === 'Escape') {
     e.preventDefault();
     if (TH.vmenu) thVmenu(false);
@@ -12620,7 +12806,7 @@ function thKeyDown(e) {
   // and a row dragged from the sidebar goes back to it
   if (e.key === 'Escape' && TH.spull) { e.preventDefault(); e.stopPropagation(); thSPullEnd(e, true); return; }
   // the Search card over the canvas keeps its own keys, its field typing what it types (search.js)
-  if (e.target && e.target.closest && e.target.closest('.search-card')) return;
+  if (e.target && e.target.closest && e.target.closest('.search-card, .tb-trim')) return;
   if (e.target && e.target.closest && e.target.closest('.th-title-edit, .th-vedit')) return;
   e.stopPropagation();
   // the right-click menu goes first: Esc puts it away, and any other key does too
@@ -14290,7 +14476,7 @@ function gtPanelDraw(v, item, owner) {
         + `<dl class="gt-facts"><dt>${esc(t('themes.unit.pet'))}</dt><dd>${esc(pet ? pet.title : line.discarded ? t('themes.gets.binned') : t('themes.status.name_unplaced'))}</dd>`
         + `<dt>${esc(thGetWord())}</dt><dd>${esc(get ? thLabelShown(get.label) : t('themes.status.name_unplaced'))}</dd></dl>`
         + (ticks || (`<h3 class="section-label">${esc(t('themes.quote'))}</h3>`
-          + gtList(gtLineQuotes(line, gtSplit(item.id).ident).map((q) => `<li class="gt-quote">${esc(thQuoted(thBareQuote(q.text)))}</li>`), t('themes.inspector.no_quote'))))
+          + gtList(gtLineQuotes(line, gtSplit(item.id).ident).map((q) => `<li class="gt-quote" data-trim="${escAttr(item.id)}">${esc(thQuoted(thBareQuote(q.text)))}</li>`), t('themes.inspector.no_quote'))))
         + `<h3 class="section-label">${esc(t('themes.gets.notes'))}</h3>`
         + gtList((line.notes || []).map((q) => `<li>${esc(q)}</li>`), t('themes.gets.no_notes'));
     } else {
@@ -16260,7 +16446,7 @@ function gtTickHtml(v, key, parents) {
         + ` data-gtick="${escAttr(q.key)}" data-gget="${escAttr(get.id)}" data-gcase="${escAttr(kase)}"${locked ? ' disabled' : ''}`
         + ` aria-pressed="${on ? 'true' : 'false'}" title="${escAttr(on ? (kq.chosen ? t('themes.gets.tick_chosen') : t('themes.gets.tick_auto'))
           : t('themes.gets.tick_other', { who: (gtCase(kase) || { who: kase }).who, label: thLabelShown(get.label) }))}">${TH_TICK_ICON}</button>`
-        + `<span class="gt-tickq"><span class="gt-quote">${esc(thQuoted(thBareQuote(q.text)))}</span><span class="th-time">${esc(q.time)}</span>`
+        + `<span class="gt-tickq"><span class="gt-quote"${it.kind === 'es' ? ` data-trim="${escAttr(key)}"` : ''}>${esc(thQuoted(thBareQuote(q.text)))}</span><span class="th-time">${esc(q.time)}</span>`
         + `${picked.has(q.key) ? `<span class="gt-pickmark">${esc(t('themes.gets.pick'))}</span>` : ''}</span></li>`;
     }).join('') + '</ul>';
 }
@@ -17131,6 +17317,8 @@ function themesBoot() {
   // a double-click on the statement in the Inspector opens it for editing in place, by the same
   // path a double-click on its card takes
   panel.addEventListener('dblclick', (e) => {
+    const quote = e.target.closest('[data-trim]');
+    if (quote) { thTrimOpen(quote.dataset.trim); return; }
     const words = e.target.closest('.th-panel-title[data-edit]');
     if (words && TH.panel && TH.panel.kind === 'card') thCardEditOpen(words.dataset.edit, { panel: true });
   });
@@ -17342,8 +17530,12 @@ function themesBoot() {
   window.addEventListener('pagehide', () => {
     if (!TH.live || !TH.dirty || !TH.v) return;
     try {
-      fetch(TH.mode === 'gets' ? '/api/gets-save' : '/api/themes-save', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workbook: TH.path, version: thBody(thLiveV(), TH.meta) }) });
+      // as every save from this canvas is sent: naming the timepoint or the LPETs it is on, and, with the save refused
+      // since the board changed under the page, only keeping the canvas in the board's History, as Reload does
+      // (savesafe, 13 December 2026)
+      const route = TH.mode === 'gets' ? '/api/gets-save' : '/api/themes-save';
+      const body = thScopeFor(route, Object.assign({ workbook: TH.path, version: thBody(thLiveV(), TH.meta) }, TH.stale ? { keep: true } : {}));
+      fetch(route, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     } catch { /* the page is going either way */ }
   });
   gtBoot();

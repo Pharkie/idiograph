@@ -92,6 +92,26 @@ def test_quote_span(scratch):
     shutil.rmtree(root, ignore_errors=True)
     book = root / "Wren" / "Wren - EN & ES.xlsx"
     make_book(book)
+    import idiograph_routes as routes
+    trim = dict(action="discard", left="Like a door ", part="closing ", right="on the noise.")
+    body = dict(sheet=SHEET, row=11, line=0, statement="A door closed on the noise", quoteEdit=trim)
+    outcome = routes.edit_table_quote(book, body, {})
+    check("301: table deletion joins the surviving pieces with an ellipsis",
+          outcome["quote"] == "Like a door … on the noise.")
+    refused = False
+    try:
+        routes.edit_table_quote(book, body, {})
+    except wb_mod.WorkbookError:
+        refused = True
+    check("301: a second table cannot trim a stale quote", refused)
+    trim["undo"] = True
+    restored = routes.edit_table_quote(book, body, {})
+    check("301: Undo restores the words without adding presentation marks",
+          restored["quote"] == "Like a door closing on the noise.")
+    trim.update(action="keep", undo=False)
+    trim.update(left="Like a ", part="door closing", right=" on the noise.")
+    check("301: Keep preserves just the selected words", routes.edit_table_quote(book, body, {})["quote"] == "door closing")
+    make_book(book)
     (root / "idiograph-project.json").write_text(json.dumps({"name": "Bees, a scratch project",
                                                              "agents": {"allowed": True, "at": "2026-10-30T09:00:00"}}),
                                                  encoding="utf-8")

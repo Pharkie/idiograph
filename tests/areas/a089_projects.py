@@ -601,7 +601,7 @@ function el() {
     check("89: Remove from Idiograph asks in Remove's card first (removetrash), saves what is typed over its own case, "
           "and goes home",
           "const asked = await askRemove(p.name);" in remove
-          and "if (own && !(await savePending())) return;" in remove
+          and "if (own && !(await savePending())) { say(t('themes.save.not_saved'), 6000); return; }" in remove
           and "api('/api/projects', { op: 'remove', root: p.id, trash: asked.trash, page: pageId() })" in remove
           and "if (own) { S.noSpot = true; homeKeep(''); location.reload(); return; }" in remove)
     check("89: Open project folder is Home's alone since settingsplit, the one page function, the dialog on a Mac and the "

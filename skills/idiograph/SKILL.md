@@ -213,7 +213,9 @@ A participant goes by its pseudonym, `Rowan` or `P4 - Alder`, and where a folder
 longer shares that name, by the folder's whole label as the app shows it, `P4 - Alder`, or `P4`. `participant
 rename` is refused where the folder's label no longer gives the participant's name. Never write a participant's folder's second part
 anywhere. A statement goes by its short id, `ES12`, or its key, `Initial:12:0` (sheet, row, line),
-and every answer pairs the two. Short ids run ES1 on, sheet by sheet down the transcript, and the
+and every answer pairs the two. An existing workbook starts with ES1 onward in transcript order. New statements take the next unused
+number within their interview timepoint. A deleted number is retired. An ES id travels with a statement
+when a quote edit moves it to another passage. Read the current row and line before writing. The
 app's Inspector shows the same id after a statement's timecode, so they can name one to you. A label
 goes by its id, `g3` on a PETs board and `G2` on a GETs board, a quote by its key, the same
 shape as a statement's, and a board by its id, `v4`, or its name, `Board 2`, or a name from before, `AI board 2`.

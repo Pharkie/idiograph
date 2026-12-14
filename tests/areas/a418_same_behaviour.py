@@ -127,7 +127,7 @@ def test_same_behaviour(scratch: Path):
                 continue
             ends += 1
             for said in re.findall(r"\bsay\(([^;]*)", body):
-                if not re.search(r"t\('themes\.(print\.blocked|no_notes|unsaved\.stays_open)'\)|TH_NO_PASSAGE", said):
+                if not re.search(r"t\('themes\.(print\.blocked|no_notes|unsaved\.stays_open|save\.not_saved)'\)|TH_NO_PASSAGE", said):
                     leaks.setdefault(f"{name} {f}", []).append(said)
     check("418: every export ends in the export panel and none says its result at the foot, only a refusal before it",
           ends >= 8 and not leaks, (ends, leaks))

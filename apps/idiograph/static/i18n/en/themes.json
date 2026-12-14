@@ -1,4 +1,13 @@
 {
+  "themes.aside.move": "Drag to move Set aside. Click to fold or unfold.",
+  "themes.table.edit_words": "Edit statement",
+  "themes.table.shorten": "Shorten quote",
+  "themes.table.keep": "Keep this part",
+  "themes.table.discard": "Discard this part",
+  "themes.table.cancel": "Cancel",
+  "themes.table.trim_hint": "Select words. Enter keeps them, Delete discards them and Esc cancels.",
+  "themes.table.trimmed": "Quote edited",
+  "themes.table.trim_reload": "Quote saved. Reload the board to see the change.",
   "themes.untitled": "Untitled",
   "themes.names.group_first": "Group the statements first (G), then ask for titles.",
   "themes.withai.tip_edited": "{said}, edited by you since",

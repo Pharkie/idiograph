@@ -4883,7 +4883,7 @@ async function nmReplace(finds) {
   const skip = finds.filter((f) => !f.lower && L.skips.has(f.key)).map((f) => `${f.entry}:${f.nth}`);
   const take = finds.filter((f) => f.lower && L.takes.has(f.key)).map((f) => `${f.entry}:${f.nth}`);
   // what is typed on a participant open behind is saved first, so the replace meets it and nothing writes over it
-  if (S.data && typeof savePending === 'function' && !(await savePending())) return;
+  if (S.data && typeof savePending === 'function' && !(await savePending())) { say(t('themes.save.not_saved'), 6000); return; }
   let data;
   try {
     data = await api('/api/names', { op: 'replace', root: L.id, skip, take, names_reviewed: true, memos_seen: L.memosSeen || [] });
@@ -9564,6 +9564,10 @@ async function commit(row, advance) {
     // the pairs, and the two cells they make beside them for a server from before the pairs
     const pairs = pairsNow();
     const cells = pairsToCells(pairs);
+    // the words as sent: what is typed while the save is on its way is not in it, and stays unsaved below
+    // (savesafe, 13 December 2026)
+    const notes = $('en').value;
+    const sent = JSON.stringify([pairs, notes]);
     // `v` is the passage as this page last read it, so a save over one changed in another window is
     // refused with nothing written (18 October)
     const refs = pairEls().filter((el) => pairOf(el).es.trim()).map((el) =>
@@ -9572,16 +9576,20 @@ async function commit(row, advance) {
       path: S.data.path, sheet: row.sheet, row: row.row, round: row.round,
       ...(S.data.numbers && typeof cxOn === 'function' && !cxOn() ? { refs, neighbours: Object.fromEntries(
         quoteRun(row, KQ_NEAR).rows.filter((r) => r !== row).map((r) => [r.row, r.v])) } : {}),
-      pairs, es: cells.es, en: $('en').value, kq: cells.kq, away: awayTally(), v: row.v,
+      pairs, es: cells.es, en: notes, kq: cells.kq, away: awayTally(), v: row.v,
     });
+    // before anything below redraws the fields: what was typed while the save was on its way
+    const typed = row === current() && JSON.stringify([pairsNow(), $('en').value]) !== sent;
+    let afterMove = null;
     awayReset();
     if (data.v) row.v = data.v;
-    hideStale();
+    // words held under the card by a save that moved a statement stay until Put my words back (savesafe)
+    if (!(S.stale && S.stale.holds)) hideStale();
     row.pairs = Array.isArray(data.pairs) ? data.pairs : rowPairs({ es: cells.es, kq: cells.kq });
     row.es = row.pairs.map((p) => p.es).filter((t) => t.trim()).join('\n');
     row.kq = row.pairs.map((p) => p.kq).filter((t) => t.trim()).join('\n');
     row.unpaired = !!data.unpaired;
-    row.en = $('en').value;
+    row.en = notes;
     S.data.progress = data.progress;
     // the ES ids of every statement as the save leaves them, with existing numbers preserved
     if (data.numbers) S.data.numbers = data.numbers;
@@ -9590,7 +9598,27 @@ async function commit(row, advance) {
       const other = S.flat.find((r) => r.sheet === row.sheet && r.row === move.row);
       Object.assign(other, move.target);
       repaintRow(other);
-      drawPairs(rowPairs(row));
+      // the statement that went to the neighbour is out of the fields in any case, or the next save would write it back
+      // here as well as there; what was typed meanwhile stays, and stays unsaved (savesafe, 14 December 2026)
+      // The moved pair is found by what was sent, the one place when the count is unchanged and it is still there, else
+      // the one pair that equals it; when that is not certain, or he edited it, the fields are the server's and his
+      // words are shown under the card, never dropped
+      const now = pairsNow();
+      const edited = typed && row === current() && JSON.stringify(now) !== JSON.stringify(pairs);
+      const gone = JSON.stringify(pairs[move.from]);
+      const same = now.map((q, i) => (JSON.stringify(q) === gone ? i : -1)).filter((i) => i >= 0);
+      const at = now.length === pairs.length && same.includes(move.from) ? move.from : (same.length === 1 ? same[0] : -1);
+      if (edited && at >= 0) drawPairs(now.filter((q, i) => i !== at));
+      else drawPairs(rowPairs(row));
+      afterMove = edited || (typed && $('en').value !== notes);
+      if (edited && at < 0) {
+        // the moved statement, edited, is on its own line and not in what is put back, which would write it here again
+        const gone = now.length === pairs.length ? move.from : -1;
+        const keep = now.filter((q, i) => i !== gone).map((q) => ({ es: q.es, kq: q.kq }));
+        staleMineDraw(row, null, { pairs: keep, en: $('en').value, moved: gone >= 0 ? { es: now[gone].es, kq: now[gone].kq } : null });
+        S.stale.holds = true;
+        afterMove = typed && $('en').value !== notes;
+      }
       markKeyQuotes();
       const entry = { anywhere: true, what: move.ref, move, source: row.key, dest: other.key,
         undo: (e) => reverseTransfer(e, true), redo: (e) => reverseTransfer(e, false) };
@@ -9598,7 +9626,8 @@ async function commit(row, advance) {
     }
     pairOrdinals();
     for (const el of pairEls()) delete el.dataset.restore;
-    S.dirty = false;
+    // words typed while the save was on its way are not what it wrote, so the passage stays unsaved for the next
+    S.dirty = afterMove === null ? typed : afterMove;
     // the code list read again, for the suggestions' counts and a name typed as New code (codes.js)
     if (typeof cxCodesRead === 'function' && tMethodNow() === 'ta') cxCodesRead(S.data.path);
     clearPending(true);
@@ -9615,7 +9644,8 @@ async function commit(row, advance) {
     drawAct();
     drawStep();
     drawToPair();
-    if (advance) afterCommit(row);
+    // and the passage stays when words were typed during the save, which the next save or move then takes
+    if (advance && !S.dirty && !(S.stale && S.stale.holds)) afterCommit(row);
   } catch (err) {
     if (err.data && err.data.stale && row === current()) showStale(row, err.data.stale);
     else say(err.message, 9000);
@@ -9667,7 +9697,13 @@ function staleReload() {
   S.dirty = false;
   drawAct();
   // drawTurn put the card away: it comes back with his words under the line
-  S.stale = { key: row.key, now: stale.now, mine };
+  staleMineDraw(row, stale.now, mine);
+}
+
+/* the card with his words under the line, and Put my words back (staleReload, and a save that moved a statement
+   while he edited it, savesafe, 14 December 2026) */
+function staleMineDraw(row, now, mine) {
+  S.stale = { key: row.key, now, mine };
   $('stale').hidden = false;
   $('stale-line').textContent = STALE_RELOADED;
   $('stale-acts').hidden = true;
@@ -9677,6 +9713,22 @@ function staleReload() {
     if (!p.es.trim() && !p.kq.trim()) continue;
     const li = document.createElement('li');
     for (const [cls, text] of [['stale-es', p.es], ['stale-kq', p.kq]]) {
+      if (!text.trim()) continue;
+      const span = document.createElement('span');
+      span.className = cls;
+      span.textContent = text;
+      li.appendChild(span);
+    }
+    list.appendChild(li);
+  }
+  if (mine.moved) {
+    const li = document.createElement('li');
+    li.className = 'stale-moved';
+    const label = document.createElement('span');
+    label.className = 'stale-kq';
+    label.textContent = t('distil.save.moved_next');
+    li.appendChild(label);
+    for (const [cls, text] of [['stale-es', mine.moved.es], ['stale-kq', mine.moved.kq]]) {
       if (!text.trim()) continue;
       const span = document.createElement('span');
       span.className = cls;
@@ -11487,11 +11539,8 @@ async function editApply(key, text, timecode) {
   if (!sameText && S.dirty) {
     const here = current();
     const editor = S.editing;
-    const fields = () => JSON.stringify([pairsNow(), $('en').value]);
-    const sent = fields();
     await commit(here, false);
-    // commit clears dirty on success, even if another keystroke arrived during the save.
-    if (here === current() && fields() !== sent) S.dirty = true;
+    // commit leaves the passage unsaved when more was typed during the save
     if (S.dirty || here !== current() || rowByKey(key) !== row || (editor && editor.busy
         && (S.editing !== editor || editor.field.value !== text))) throw new Error(t('themes.save.not_saved'));
   }
@@ -13924,7 +13973,7 @@ async function removeProject(p) {
   const asked = await askRemove(p.name);
   if (!asked) return;
   const own = !!PROJ.own && p.id === PROJ.own.id;
-  if (own && !(await savePending())) return;
+  if (own && !(await savePending())) { say(t('themes.save.not_saved'), 6000); return; }
   let data;
   try {
     data = await api('/api/projects', { op: 'remove', root: p.id, trash: asked.trash, page: pageId() });
@@ -14312,7 +14361,13 @@ async function distilSavePending() {
     if (S.dirty) return false;
   }
   if (!$('themes').hidden && typeof thFlush === 'function') await thFlush();
-  return true;
+  // a board's save refused since the board changed under the page leaves its canvas unsaved still
+  return !boardUnsaved();
+}
+
+/* the board's canvas holding acts the file does not, whether waiting for its save or refused (savesafe, 13 December 2026) */
+function boardUnsaved() {
+  return typeof TH !== 'undefined' && !!TH.live && !!TH.dirty;
 }
 
 /* Idiograph's screen in front, for spotNow */
@@ -15395,7 +15450,7 @@ function distilBoot() {
   $('rail-clock-reset').onclick = () => { clockReset(); drawClock(); if (!$('work').hidden) focusEntry(); };
 
   window.addEventListener('beforeunload', (e) => {
-    if (S.dirty || noteUnkept()) { e.preventDefault(); e.returnValue = ''; }
+    if (S.dirty || noteUnkept() || boardUnsaved()) { e.preventDefault(); e.returnValue = ''; }
   });
 }
 
@@ -15891,12 +15946,12 @@ async function esExportGo(kind) {
     // the tab opens on the press, which is what the browser allows, and the page goes in once what he typed is saved
     const tab = window.open('about:blank', '_blank');
     if (!tab) { say(t('themes.print.blocked'), 8000); return; }
-    if (!(await distilSavePending())) { tab.close(); return; }
+    if (!(await distilSavePending())) { tab.close(); say(t('themes.save.not_saved'), 6000); return; }
     tab.location.href = url;
     return;
   }
   // what he typed is in the workbook before the document is made from it
-  if (!(await distilSavePending())) return;
+  if (!(await distilSavePending())) { say(t('themes.save.not_saved'), 6000); return; }
   try {
     const made = await api(ES_EXPORT, Object.assign({ workbook: S.data.path, format: kind }, ticks));
     if (made && made.shown) exportNotice({ what: t('documents.transcript.name'), shown: made.shown, path: made.path });

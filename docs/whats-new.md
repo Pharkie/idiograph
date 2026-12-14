@@ -5,6 +5,17 @@ Newest first. Each version's notes are what the updater shows, eight lines at mo
 
 What goes here: only major new features and real changes to how something works, among them what your AI agents can do, and any change to safety, privacy or your data. One plain line each, saying what you can now do, not how the screen shows it. Never: changed wording, labels or layout, small fixes, or a feature's parts (its buttons, tabs, counts). Several changes to one feature are one line. A version with nothing major has one line, or none.
 
+## 0.9.38, 14 December 2026
+
+Find a statement on a PETs or GETs board and step through the matching cards.
+New boards start with cards on the canvas. You can set aside a whole group and bring it back together.
+Choose one Primary board for the next stage of your analysis, and archive other boards without losing their History.
+Zoom in on a theme table, edit a statement or shorten its quote without leaving the board.
+Statements follow the order of their quotes within a passage. Their ES numbers stay with them when you add or remove other statements.
+Correct a transcript and matching quotes follow the change. Shorten a quote to an earlier passage and its statement can move with it.
+Idiograph warns you about unsaved board edits when you close a window and keeps words you type while a save is in progress.
+People running a private Relay can review requests to start a shared project.
+
 ## 0.9.37, 24 November 2026
 
 You can sign up for news of Idiograph by email, on Home, in What's new or in Settings, General.

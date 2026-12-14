@@ -444,7 +444,8 @@ def test_themes(scratch):
               "/api/themes-export", "/api/themes-save", "/api/themes-versions",
               # an LPET's domain, set through Trajectories' own operation (lpetmarks, 12 November 2026)
               "/api/trajectories-ops"]
-          and js.count("TH_EDIT_ROUTE") == 3
+          and js.count("TH_EDIT_ROUTE") == 4
+          and "api(TH_EDIT_ROUTE," in fn(js, "thTrimWrite") and "quoteEdit:" in fn(js, "thTrimWrite")
           and "api(`/api/audio?${" in js and "/api/commit" not in js and "/api/rows" not in js)
     check("its keys are taken before app.js hears them, and its undo is its own",
           "window.addEventListener('keydown', thKeyDown, true);" in js and "e.stopPropagation();" in fn(js, "thKeyDown")

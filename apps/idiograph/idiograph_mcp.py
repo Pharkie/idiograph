@@ -94,7 +94,7 @@ TOOLS = [
          "own mark in `complete`."),
     mcp.SEARCH,
     mcp.tool("statements", "A participant's statements", ("statements", None),
-         "Every statement of a participant with its short id, ES1 on in transcript order, and its key, sheet and "
+         "Every statement of a participant with its stable ES reference and its current key, sheet and "
          "timecode, the words of its passage, the passage's quotes and exploratory notes, and where each board "
          "places it.", {"case": mcp.CASE}, ["case"]),
     mcp.tool("board_list", "A participant's boards", ("board", "list"),

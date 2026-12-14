@@ -1808,9 +1808,11 @@ each, `project_for`, a pseudonym two projects share refused in one line asking f
 `cases` and `validate` answer each project under its name, `each_project`, and `gets` asks for
 `--project` when there are several. `--project <name>` takes the project of that name, `--root`
 a run of that one folder and `--demo` the demo. A project answers only with `agents` ticked in its
-file, the demo always, and one with it unticked is never opened. A statement's short id, `ES1` on in the order
-`read_cards` reads, is `themes.short_ids`, worked out on every read, and `/api/themes` sends the
-same as `sids` for the Inspector, which shows it whatever the AI switch says since 10 December 2026 and which is also the number on each statement's box on the statements card: `statement_numbers` (idiograph_routes.py) sends each passage's ES ids, `numbers` on the open and again on every save, so a statement added or deleted renumbers the card. The card's up and down arrows (`stmtStop`, `stepStatement` in distil.js, Cmd or Ctrl + Shift + J and K) go through `goTo`, so a typed or changed card is saved by Next's own save first. Every write validates first, takes `--dry-run`, `--note`, his
+file, the demo always, and one with it unticked is never opened. A statement's short id comes from `themes.short_ids`. A legacy workbook uses transcript order until
+its first statement write. The workbook then holds per-timepoint references and retired numbers in
+custom properties. Row and line remain positional keys. The page keeps the display order of the coloured
+dots separate from those keys. The route `/api/themes` sends the
+same as `sids` for the Inspector, which shows it whatever the AI switch says since 10 December 2026 and which is also the number on each statement's box on the statements card: `statement_numbers` (idiograph_routes.py) sends each passage's ES ids, `numbers` on the open and again on every save, so an insert or deletion refreshes the card without renumbering surviving statements. The card's up and down arrows (`stmtStop`, `stepStatement` in distil.js, Cmd or Ctrl + Shift + J and K) go through `goTo`, so a typed or changed card is saved by Next's own save first. Every write validates first, takes `--dry-run`, `--note`, his
 request, and `--tool`, keeps a revision named "Before an agent's change" (the request stays in By an agent) before it changes a board,
 marks the board `made` or `changed`, and answers with the change in plain words. Output is plain
 text, or JSON with `--json`, and every line goes through the same scrub as the server's paths, so
@@ -10059,3 +10061,5 @@ in a real browser at 1600, 1100 and 720 on PETs and GETs. The statements screen'
 The stack item on a card's menu (`thStackItems`, `themes.stack.here`) says "Stack the other statement under this one", or "Stack the other 3
 under this one", when the card right-clicked is one of the selected, counting the others; a card not selected is selected alone by the
 click, so it has no stack item. Area 467 holds the words.
+
+A board's acts and a passage's words survive the window going (savesafe, 13 December 2026). `beforeunload` also counts `boardUnsaved()` (`TH.live && TH.dirty`, which a save refused since the board changed under the page leaves set), and `distilSavePending` returns false while it is, so Restart, Quit, a language change and the app window's close ask or stop as they do for typed words. The `pagehide` save goes through `thScopeFor` like every other call, so a timepoint's PETs and the LPETs save to their own file, and with a refused save (`TH.stale`) it sends `keep: true`, which keeps the canvas in the board's History and leaves the board as it is. `commit` (distil.js) sends and stores the words it read before the request, and leaves the passage unsaved when the fields now differ, so words typed during a save are saved by the next one. Area 469 holds both in a real browser (dogs: PETs, GETs, words; the longitudinal demo: timepoint 2 PETs, LPETs).

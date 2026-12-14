@@ -206,7 +206,8 @@ def test_quote_pairs(scratch):
           "candidateTarget(pairsNow(), workingPlace())" in fn(app, "takeCandidate")
           and "insertPair({ es: text, kq: '' })" in fn(app, "takeCandidate"))
     check("88: Cmd + Enter saves the pairs, and the old fields go beside them for a server from before",
-          "pairs, es: cells.es, en: $('en').value, kq: cells.kq" in fn(app, "commit")
+          "const notes = $('en').value;" in fn(app, "commit")
+          and "pairs, es: cells.es, en: notes, kq: cells.kq" in fn(app, "commit")
           and "row.unpaired = !!data.unpaired;" in fn(app, "commit") and "drawToPair();" in fn(app, "commit")
           and "if (MOD(e) && e.key === 'Enter') { e.preventDefault(); pressAct(); return; }" in app)
     check("88: Enter goes from a statement to its key quote and on, never breaking a line in a pair",

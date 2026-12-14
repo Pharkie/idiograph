@@ -175,7 +175,13 @@ own column beside the transcript, as in the book's Box 5.4.
 ### Experiential statement
 
 An experiential statement says, in a few words, what a passage shows about the participant's experience. Each
-passage can have any number. Statements are what PETs are made from. Each saved statement carries its number, ES23, at the bottom left of its box, counted down the participant's transcript, and the same number names it to an agent and in the Inspector. The up and down arrows at the foot of the card go to the previous and the next passage that has a statement, saving what you have typed first.
+passage can have any number. Statements are what PETs are made from. Each saved statement carries a reference such as ES23 at the bottom left of its box. You see the same reference in the Inspector and when working with an agent.
+
+The coloured numbers start at 1 in each passage and follow the first words you quoted. Your ES references stay with the statements. If you add a statement between ES2 and ES3, it gets the next unused number, even if that is ES147. Deleting a statement retires its number. Undo brings it back. Each interview timepoint has its own numbering.
+
+When you first change the statements in an existing workbook, Idiograph adopts the numbers you already see. Keep the workbook with its project when you make a copy. Editing statement cells in another program or removing the workbook’s custom properties can break the link to these numbers.
+
+The up and down arrows at the foot of the card go to the previous and the next passage that has a statement, saving what you have typed first.
 
 ### Quote
 
@@ -183,6 +189,12 @@ Each statement has exactly one quote. It is the participant's own words that gro
 usually a run of
 words in its passage. It can also join the participant's passages just before and after, when only the
 interviewer's words stand between them (see [A quote across passages](#a-quote-across-passages)).
+
+The quotation marks around the field are part of the display. Select and copy just the words inside. When
+you edit a saved quote, its statement belongs with the last passage it still quotes. For example, if you
+trim a quote from two passages down to the first, the statement moves up when you save. Its ES reference
+and board links go with it. Exploratory notes stay with their passages. If the words could belong in more
+than one place, check the highlight and select a more distinctive phrase.
 
 ### Interviewer note
 
@@ -217,10 +229,10 @@ decide whether one should stack under the other. Close pairs are off on a new in
 
 ### Unplaced and Set aside
 
-A statement in Unplaced is not yet decided. It waits in the board's sidebar until you place it. A statement in
+A statement in Unplaced is not yet decided. On a new board it sits loose on the canvas until you group it. A statement in
 Set aside is decided against, because it does not answer the research question or is poorly evidenced. Set
 aside is rare, and the Guidance tab suggests you note why. Nothing on a board deletes a statement, so anything
-set aside can come back.
+set aside can come back. Drag the Set aside heading to move the whole group, or click to fold or unfold it. Each board remembers its position on this device.
 
 ### Sticky note
 
@@ -451,8 +463,9 @@ in quotation marks are found exactly as typed. It leaves out AI suggestions.
 
 ## Boards
 
-A board holds one grouping of a participant's statements. The canvas shows what is placed, and the sidebar
-holds Unplaced and Set aside (see [Unplaced and Set aside](#unplaced-and-set-aside)). Dragging a card near a
+A board holds one grouping of a participant's statements. On a new board, the cards start loose on
+the canvas. You can set aside individual cards or an entire group and bring them back later
+(see [Unplaced and Set aside](#unplaced-and-set-aside)). Dragging a card near a
 PET does not put it in (see [PET](#pet)).
 
 ### The order inside a PET
@@ -818,6 +831,15 @@ On a board, the wheel or a pinch zooms. A sideways swipe, or the wheel with `Shi
 wheel with `Alt` pans up and down. Hold `Space` and drag, or drag with the middle button, to pan. `H` turns
 the pointer into a hand, so any drag pans, and `V` or `Esc` gives the pointer back. A drag on empty canvas
 selects what it encloses.
+
+On a PETs or GETs table, double-click a statement to edit it, or select its row and press `Enter`. Press
+`Enter` again or click away to save. `Esc` cancels. Use `P` or **Go to passage** in the row menu to see
+the transcript.
+
+Double-click a statement’s quote in the table or Inspector. Select words and choose **Keep this part**
+(`Enter`) or **Discard this part** (`Delete` or `Backspace`). Discarding words in the middle leaves an
+ellipsis. Undo reverses the edit. The transcript stays intact. To extend a quote, resolve an ambiguous
+match or move the statement to another passage, use **Go to passage**.
 
 In the Table view the wheel scrolls, and `Option` with the wheel, a pinch, or the minus and plus on the status bar zoom the page without changing its text size. Fit on the status bar fits the page to the window's width.
 

@@ -13,6 +13,8 @@ statement, then find that statement on the PETs board. Open the RTA demo to comp
 
 [![Watch the IPA film showing the journey from transcript to theme](docs/images/film-preview.webp)](https://idiograph.app/#film-box)
 
+[Read the film in five steps](https://idiograph.app/#film-guide)
+
 ## Choose a method
 
 - **IPA** starts with experiential statements, quotes and notes beside the transcript. Group statements

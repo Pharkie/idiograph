@@ -10,16 +10,20 @@ import { clickText, glideTo, glideBy } from './app.mjs';
 export async function setup(h) {
   await h.eval(() => sessionStorage.setItem('idiograph.homeMark', '1'));
   await h.goto('');
-  await h.visible('#demo-projects .home-card.is-demo');
-  await h.sleep(800);
-  const card = await h.eval(() => {
-    const e = [...document.querySelectorAll('#demo-projects button.home-card.is-demo')].find((x) => x.innerText.includes('First year on an allotment'));
-    // the card is taller than the window now (its pictures and rings), so its title is pressed
-    e.scrollIntoView({ block: 'start' });
-    const r = e.getBoundingClientRect();
-    return { cx: r.x + 100, cy: r.y + 30 };
-  });
-  await h.click(card.cx, card.cy, { ms: 10 });
+  // A recording server can open the disposable longitudinal project directly.
+  await h.visible('#hp-list .pcard, #demo-projects .home-card.is-demo');
+  if (!await h.eval(() => document.querySelector('#hp-list .pcard')?.getClientRects().length)) {
+    await h.visible('#demo-projects .home-card.is-demo');
+    await h.sleep(800);
+    const card = await h.eval(() => {
+      const e = [...document.querySelectorAll('#demo-projects button.home-card.is-demo')].find((x) => x.innerText.includes('First year on an allotment'));
+      // the card is taller than the window now (its pictures and rings), so its title is pressed
+      e.scrollIntoView({ block: 'start' });
+      const r = e.getBoundingClientRect();
+      return { cx: r.x + 100, cy: r.y + 30 };
+    });
+    await h.click(card.cx, card.cy, { ms: 10 });
+  }
   await h.visible('#hp-list .pcard');
   await h.sleep(900);
   const row = await h.eval(() => {
@@ -34,9 +38,11 @@ export async function setup(h) {
   await clickText(h, 'LGETs', { within: '.ds-tab-name', ms: 10 });
   await h.sleep(1800);
   // the board fitted to the window, as Fit all fits it, and the participants' list put away
-  await h.clickOn('#th-cpanel-close', { ms: 10 });
+  if (await h.eval(() => document.querySelector('#th-cpanel-close')?.getClientRects().length)) {
+    await h.clickOn('#th-cpanel-close', { ms: 10 });
+  }
   await h.sleep(500);
-  await clickText(h, 'Fit all', { within: 'button', ms: 10 });
+  await h.clickOn('#th-fit', { ms: 10 });
   await h.sleep(900);
   await h.place(1150, 150);
   await h.sleep(800);
@@ -48,7 +54,7 @@ export async function act(h) {
   const open = () => h.eval(() => {
     const card = [...document.querySelectorAll('#th-stage .th-card')].find((x) => x.innerText.includes('From taking too much to half given away'));
     const r = card.querySelector('button.gt-unfold').getBoundingClientRect();
-    return { cx: r.x + 30, cy: r.y + r.height / 2 };
+    return { cx: r.x + r.width / 2, cy: r.y + r.height / 2 };
   });
   let at = await open();
   await h.click(at.cx, at.cy, { ms: 1100 });
