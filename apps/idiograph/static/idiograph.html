@@ -565,6 +565,12 @@
   <!-- the status bar's Minimap's Auto, On and Off, from a right click on it or a press held (viewfix, cycleWire) -->
   <div class="row-menu th-cpmenu th-qmenu" id="es-mmenu" role="menu" aria-label="{{page_idiograph.work.minimap}}" hidden></div>
   <div class="row-menu view-menu" id="view-menu" role="group" aria-label="{{page_idiograph.work.view}}" hidden>
+    <!-- Encouragement (idg-6e0, Adam, 14 December 2026: a tick in Configure view on each screen): the count after each
+         passage, "12 / 40", "Halfway" and "Last one", on on a new install and kept in the settings as `es_count`. The
+         confetti and Settings' Celebrations are not touched by it -->
+    <div class="view-head" id="view-encourage-head">{{page_idiograph.work.encouragement}}</div>
+    <label class="view-row"><input type="checkbox" id="view-count"> {{page_idiograph.work.count_after_passage}}</label>
+    <div class="row-menu-rule" role="separator"></div>
     <label class="view-row"><input type="checkbox" id="view-larger"> {{page_idiograph.work.larger_current_passage}}</label>
     <div class="row-menu-rule" role="separator"></div>
     <label class="view-row"><input type="checkbox" id="view-rounds"> {{page_idiograph.settings_pane.work_rounds}}</label>
@@ -675,6 +681,12 @@
     <span class="rail-grow"></span>
     <!-- Guidance, the board's own, first of the tools as on the statements screen (viewbuild, Adam, 17 November
          2026), the sidebar opened on its Guidance tab. No View: what it held is on the status bar (viewfix) -->
+    <!-- Configure view on the boards (idg-6e0, Adam, 14 December 2026, option A of the drawings): the statements tab's own
+         button and place, beside Guidance, holding a screen's own settings (17 November). One tick so far, the count of
+         what is left after each placing, kept in the settings as `board_count`. -->
+    <button class="rail-btn bar-tool" id="th-view" type="button" title="{{page_idiograph.work.view}}" aria-label="{{page_idiograph.work.view}}" aria-haspopup="true" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15M6.5 9h5M6.5 12h5M6.5 15h3.5M17 9h1M17 12h1"/></svg><span class="bar-word" aria-hidden="true">{{page_idiograph.work.view}}</span>
+    </button>
     <button class="rail-btn bar-tool" id="th-guide" type="button" title="{{page_idiograph.work.guidance}}" aria-label="{{page_idiograph.work.guidance}}" aria-controls="th-side" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 6.8C10.2 5.5 7.7 4.8 4.5 4.8v13c3.2 0 5.7.7 7.5 2 1.8-1.3 4.3-2 7.5-2v-13c-3.2 0-5.7.7-7.5 2Z"/><path d="M12 6.8v13"/></svg><span class="bar-word" aria-hidden="true">{{page_idiograph.work.guidance}}</span>
     </button>
@@ -767,6 +779,11 @@
   <div class="row-menu th-vmenu th-casemenu" id="th-casemenu" hidden></div>
   <!-- the status bar's right-click menu: a tick for each count it can show, each row ticking from the
        whole of it, kept in the settings at once, as Excel's status bar picks its own -->
+  <!-- Configure view on the boards, under its button on the bar (idg-6e0) -->
+  <div class="row-menu view-menu" id="th-viewmenu" role="group" aria-label="{{page_idiograph.work.view}}" hidden>
+    <div class="view-head" id="th-view-encourage-head">{{page_idiograph.work.encouragement}}</div>
+    <label class="view-row"><input type="checkbox" id="th-view-count"> {{themes.view.count_left}}</label>
+  </div>
   <div class="row-menu view-menu th-smenu" id="th-smenu" role="group" aria-label="{{page_idiograph.screens.status_bar}}" hidden></div>
   <!-- the close pairs' gap (20 October): the five gaps, the one in use ticked, and the pairs marked Not the
        same, each with Show again, from a right click on Close pairs among the status bar's view tools -->
@@ -1020,6 +1037,13 @@
       <button type="button" id="th-zoom-in" tabindex="-1" title="{{page_idiograph.screens.zoom}}" aria-label="{{page_idiograph.screens.zoom}}">+</button>
       <span class="th-zoom-sep"></span>
       <button type="button" id="th-fit" tabindex="-1" title="{{page_idiograph.screens.fit_all}}" aria-label="{{page_idiograph.screens.fit_all}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span class="th-fit-word">{{page_idiograph.screens.fit_all}}</span></button>
+      <!-- Unplaced and Set aside (tabletoggles, 14 December 2026, Adam: "build as drawn"), in Table view alone, after Fit all:
+           two quick switches, each pressed in while its section shows at the table's foot, on on a new install and kept
+           in the settings. Export and Print open with their two ticks set to them. Their words go first as the bar runs
+           short, as Fit all's does, the icon staying and the word in the tooltip -->
+      <span class="th-zoom-sep th-tb-sep"></span>
+      <button type="button" class="th-tb-btn" id="th-tb-unplaced" tabindex="-1" title="{{themes.table.toggle_unplaced_tip}}" aria-label="{{themes.table.toggle_unplaced_tip}}" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="6" width="11" height="8" rx="1.5" stroke-dasharray="2.2 2"/><rect x="9" y="11" width="11" height="8" rx="1.5"/></svg><span class="th-btn-word" aria-hidden="true">{{themes.export.not_placed}}</span></button>
+      <button type="button" class="th-tb-btn" id="th-tb-binned" tabindex="-1" title="{{themes.table.toggle_set_aside_tip}}" aria-label="{{themes.table.toggle_set_aside_tip}}" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 13.5h4l1.5 2.5h5l1.5-2.5h4"/><path d="M4 13.5 6.5 6h11l2.5 7.5V19H4z"/></svg><span class="th-btn-word" aria-hidden="true">{{themes.export.set_aside}}</span></button>
       <span class="th-zoom-sep th-map-sep"></span>
       <button type="button" class="th-map-btn" id="th-map-btn" tabindex="-1" title="{{page_idiograph.screens.minimap_m}}" aria-label="{{page_idiograph.screens.minimap}}" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3.5 6.5 9 4.5l6 2 5.5-2v13l-5.5 2-6-2-5.5 2Z"/><path d="M9 4.5v13M15 6.5v13"/></svg><span class="th-btn-word" aria-hidden="true">{{page_idiograph.screens.minimap}}</span></button>
       <!-- Compact (themesbuild, 2 November 2026, option B of the drawings), on a thematic analysis project's Themes

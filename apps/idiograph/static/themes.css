@@ -2001,7 +2001,7 @@ button.btn-out::before {
 .th-screen.table-face .th-stage { cursor: auto; background-image: none; }
 /* the table keeps the status bar's counts and its zoom, minus, level, plus and Fit, which zoom the page as laid out (idg-umo), standing above it, and loses the floating zoom bar */
 .th-screen.table-face .th-stage:not(.th-status-on) .th-zoomer,
-.th-screen.table-face .th-zoomer > :not(.th-status-counts, #th-zoom-out, #th-zoom-level, #th-zoom-in, #th-fit, .th-zoom-sep:not(.th-map-sep, .th-help-sep)),
+.th-screen.table-face .th-zoomer > :not(.th-status-counts, #th-zoom-out, #th-zoom-level, #th-zoom-in, #th-fit, .th-tb-btn, .th-zoom-sep:not(.th-map-sep, .th-help-sep)),
 .th-screen.table-face .th-map, .th-screen.table-face .th-discard,
 .th-screen.table-face .th-pile, .th-screen.table-face .th-tip, .th-screen.table-face .th-flash { display: none; }
 .th-screen.table-face .th-world { visibility: hidden; }
@@ -2211,6 +2211,10 @@ circle.th-link-hit { fill: transparent; stroke: none; pointer-events: fill; }
 /* the card a Stack under in the pair's menu would keep on top, while the pointer is on its entry */
 .th-card.th-pair-top { box-shadow: 0 0 0 2px var(--amber), var(--rest); }
 .th-zoomer .th-close-btn[hidden] { display: none; }
+/* Unplaced and Set aside (tabletoggles, 14 December 2026): Table view's two switches after Fit all, pressed in while their
+   section shows, gone on the canvas, their words going first as the bar runs short (.th-btn-word) */
+.th-screen:not(.table-face) .th-zoomer .th-tb-btn, .th-screen:not(.table-face) .th-zoomer .th-tb-sep { display: none; }
+.th-zoomer .th-tb-btn[aria-pressed="true"] { background: var(--paper-sunk); border-color: var(--rule-firm); color: var(--ink); }
 .th-zoomer .th-close-btn[aria-pressed="true"] { background: var(--paper-sunk); border-color: var(--rule-firm); color: var(--ink); }
 /* the count at the end of the bar's counts, "3 close pairs" and "2 of 3 close pairs", with ‹ and › */
 .th-stat-close { display: inline-flex; align-items: center; color: var(--amber); cursor: pointer; }

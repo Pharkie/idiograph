@@ -6773,6 +6773,7 @@ function colsBookOrder() {
 function drawViewMenu() {
   const cfg = viewConfig();
   $('view-larger').checked = largerPassage(cfg);
+  $('view-count').checked = !(S.data && S.data.config && S.data.config.es_count === false);
   const rounds = roundsOn(cfg || {});
   const p = project();
   const fixed = !p || !!p.demo;
@@ -9964,6 +9965,8 @@ function flashCount(on = true) {
   // Sound's tick goes with every step on that decides a turn, under reduced motion too, and the
   // Celebrations switch takes the count and the tick away together
   sound('tick');
+  // the count's own tick in Configure view takes the count away and leaves the confetti and Settings' Celebrations as they are
+  if (S.data && S.data.config && S.data.config.es_count === false) return;
   if (!cheerOn() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const row = current();
   const rnd = currentRound();
@@ -15137,6 +15140,7 @@ function distilBoot() {
   });
   $('view-menu').addEventListener('change', (e) => {
     if (e.target.id === 'view-larger') setView('larger_passage', $('view-larger').checked);
+    else if (e.target.id === 'view-count') setView('es_count', $('view-count').checked);
     // Work in rounds, its two numbers and the project's nudges (viewbuild, 17 November 2026)
     else if (e.target.id === 'view-rounds') viewRounds(e.target.checked);
     else if (e.target.id === 'view-minutes') viewRoundNumber('round_minutes', e.target);

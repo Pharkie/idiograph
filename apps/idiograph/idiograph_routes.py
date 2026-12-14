@@ -13473,6 +13473,16 @@ SETTINGS_DEFAULTS = (
         # with it off folded to one line, a quote opening alone from its label. On on a new install, his last
         # choice kept
         "es_quotes": True,
+        # The Table view's two status-bar toggles (tabletoggles, 14 December 2026, Adam: "build as drawn"): whether the
+        # table's foot shows Unplaced and whether it shows Set aside, each on on a new install, his last choice kept.
+        # Export and Print open with their two ticks set to these
+        "table_unplaced": True,
+        "table_binned": True,
+        # The count after each placing, one tick in each screen's Configure view (idg-6e0, Adam: option A): the statements
+        # tab's "12 / 40", "Halfway" and "Last one", and the boards' "N left". On on a new install, his last choice
+        # kept; the confetti and Settings' Celebrations are not touched by it
+        "es_count": True,
+        "board_count": True,
         # the Trajectories screen's status bar (trajbuild2, 10 November 2026): its key quotes off, short (three
         # lines) or full, Short on a new install, and Notes, each participant's note, off on a new install
         "traj_quotes": "short",
@@ -13546,6 +13556,8 @@ def read_settings(cfg: dict, saved: dict) -> None:
     cfg["card_notes"] = saved.get("card_notes") is True
     cfg["card_compact"] = saved.get("card_compact") is True
     cfg["es_quotes"] = saved.get("es_quotes") is not False
+    for name in ("table_unplaced", "table_binned", "es_count", "board_count"):
+        cfg[name] = saved.get(name) is not False
     cfg["traj_quotes"] = saved.get("traj_quotes") if saved.get("traj_quotes") in ("off", "short", "full") else "short"
     cfg["traj_notes"] = saved.get("traj_notes") is True
     cfg["close_pairs"] = saved.get("close_pairs") is True
@@ -13589,7 +13601,8 @@ def save_settings(cfg: dict, body: dict) -> None:
     # the PETs table's export's ticks, each sent alone from Export or the print view, and the boards' bars
     for name in ("larger_passage", "export_not_placed", "export_binned", "export_stacked",
                  "export_for_sending", "export_descriptions", "export_portrait", "export_participants", "card_quotes",
-                 "card_quotes_full", "card_text_short", "card_notes", "card_compact", "es_quotes", "close_pairs", "traj_notes"):
+                 "card_quotes_full", "card_text_short", "card_notes", "card_compact", "es_quotes", "close_pairs", "traj_notes",
+                 "table_unplaced", "table_binned", "es_count", "board_count"):
         if name in body:
             cfg[name] = bool(body[name])
     if body.get("traj_quotes") in ("off", "short", "full"):
@@ -13941,6 +13954,7 @@ OWN_SETTINGS = ("interviewer", "round_minutes", "daily_target", "ai_prompt", "pe
                 "export_stacked", "export_for_sending", "export_descriptions", "export_portrait",
                 "export_participants", "card_quotes", "card_quotes_full", "card_text_short",
                 "es_quotes", "close_pairs", "traj_quotes", "traj_notes",
+                "table_unplaced", "table_binned", "es_count", "board_count",
                 "close_gap", "status_counts", "palette_place", "palette_docked", "arrange_way", "minimap",
                 "statements_columns", "columns_hidden", "columns_stacked", "stack_top", "stack_split")
 

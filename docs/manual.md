@@ -870,6 +870,10 @@ match or move the statement to another passage, use **Go to passage**.
 
 In the Table view the wheel scrolls, and `Option` with the wheel, a pinch, or the minus and plus on the status bar zoom the page without changing its text size. Fit on the status bar fits the page to the window's width.
 
+In the Table view the status bar has two switches after Fit all, Unplaced and Set aside. Each is pressed in while its section shows at the foot of the table, and both are on in a new project. Turning one off hides that section on the table only, the board and the counts on the status bar are unchanged, and the choice is kept when you quit. Export and Print open with their Unplaced and Set aside ticks set as the two switches stand, and you can still change them in the dialog. When the status bar is short the switches show their icons alone, with the names in their tooltips.
+
+The encouragement counts can be turned off. On the statements tab, Configure view has "The count after each passage" under Encouragement, which hides the "12 / 40", "Halfway" and "Last one" that show after each passage. On PETs, GETs and the other boards, Configure view (beside Guidance) has "The count of what is left after each placing", which hides the "N left" over the canvas. Both are on in a new project and are kept when you quit. They leave the confetti and Settings' Celebrations as they are.
+
 On Linux, the Edit menu shows no keys beside Undo, Redo, Cut, Copy, Paste and Select All, but `Ctrl + Z`,
 `Ctrl + Y`, `Ctrl + X`, `Ctrl + C`, `Ctrl + V` and `Ctrl + A` work as usual.
 

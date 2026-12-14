@@ -4851,6 +4851,7 @@ function thStatusDraw() {
   if (notes) { notes.setAttribute('aria-pressed', String(thNotesOn())); notes.hidden = TH.mode !== 'gets'; }
   // and Compact, on a thematic analysis project's board alone (themesbuild)
   thCompactButton();
+  thTableToggleDraw();
   // a count grown longer, "9 not placed" to "10 not placed", may need the bar to give way again
   if (was !== on) { thCorners(); thMapPlace(); } else if (on && changed) thCorners();
 }
@@ -4862,6 +4863,10 @@ function thStatusDraw() {
 function thViewWire() {
   $('th-guide').addEventListener('pointerdown', (e) => e.preventDefault());
   $('th-guide').onclick = () => thGuideToggle();
+  xmenuWire('th-view', 'th-viewmenu', thViewMenu, () => {});
+  $('th-viewmenu').addEventListener('change', (e) => {
+    if (e.target.id === 'th-view-count') thStatusSave('board_count', $('th-view-count').checked);
+  });
 }
 
 /* Guidance on the bar: the sidebar opened on its Guidance tab, and shut again while it shows it, the sidebar and
@@ -4896,7 +4901,8 @@ async function thStatusSave(key, value, more = {}) {
   }
   if (key === 'palette_place' || key === 'palette_docked') thPalettePlace(); else if (key === 'arrange_way') thPaletteState();
   else if (key === 'card_quotes' || key === 'card_quotes_full' || key === 'card_text_short' || key === 'card_notes' || key === 'card_compact') thQuotesDraw();
-  else if (key === 'close_pairs' || key === 'close_gap') thCloseDraw(); else thStatusDraw();
+  else if (key === 'close_pairs' || key === 'close_gap') thCloseDraw();
+  else if (key === 'table_unplaced' || key === 'table_binned') { thTableToggleDraw(); thTableDraw(); } else thStatusDraw();
   if (TH.smenu) thStatusMenuDraw();
   if (TH.cpmenu) thCloseMenuDraw();
   try {
@@ -6579,8 +6585,25 @@ function thMomentum(before) {
   if (left === 0) confetti(3);
 }
 
+/* Configure view on the boards, beside Guidance (idg-6e0): a menu of a screen's own settings, so far the one tick, the
+   count of what is left after each placing. Each change is drawn at once and kept, the menu staying open on it */
+function thViewMenu(open) {
+  const menu = $('th-viewmenu');
+  const btn = $('th-view');
+  if (!menu || !btn) return;
+  menu.hidden = !open;
+  btn.setAttribute('aria-expanded', String(!!open));
+  if (!open) return;
+  $('th-view-count').checked = !(TH.config && TH.config.board_count === false);
+  const box = btn.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(box.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${box.bottom + 8}px`;
+}
+
 function thFlash(left) {
   if (!cheerOn() || thCalm()) return;
+  // "N left" is taken away by Configure view's tick for it (idg-6e0), the line for the last one and the confetti staying
+  if (left !== 0 && TH.config && TH.config.board_count === false) return;
   const flash = $('th-flash');
   const last = left === 0;
   flash.innerHTML = last ? (TH.mode === 'gets' ? t('themes.flash.every_pet') : t('themes.flash.every_statement')) : t('themes.flash.left_html', { n: left });
@@ -9712,6 +9735,8 @@ function thXmenu(open) {
   if (!TH.xmenu) return;
   // participant notes go in no export unless ticked, so each open starts them off, as the print card did
   if (!was) menu.querySelectorAll('[data-xnotes]').forEach((box) => { box.checked = false; });
+  // Unplaced and Set aside start from the table's two toggles on the status bar, still changeable here
+  if (!was) thIncludesFromTable();
   thXdraw();
   xmenuPlace($('th-export'), menu);
   // taller than the window, as the canvas's menu is at a narrow window, it scrolls inside it
@@ -9842,6 +9867,27 @@ function thIncludesSent(asQuery) {
   const out = {};
   for (const [key, name] of Object.entries(TH_INCLUDES)) out[name] = asQuery ? (thIncluded(key) ? '1' : '0') : thIncluded(key);
   return out;
+}
+
+/* Export and Print open with Unplaced and Set aside ticked as the table's two toggles show them (tabletoggles), the ticks
+   saved to their own keys in one write, so the print view, Word and the PDF read them as they read any tick */
+async function thIncludesFromTable() {
+  const want = { export_not_placed: thTableShows('table_unplaced'), export_binned: thTableShows('table_binned') };
+  const changed = Object.fromEntries(Object.entries(want).filter(([key, value]) => thIncluded(key) !== value));
+  if (!Object.keys(changed).length) return;
+  if (!TH.config) TH.config = {};
+  Object.assign(TH.config, changed);
+  if (typeof S !== 'undefined') {
+    if (S.data && S.data.config) Object.assign(S.data.config, changed);
+    if (S.libConfig) Object.assign(S.libConfig, changed);
+  }
+  thIncludesDraw();
+  try {
+    const data = await api('/api/settings', changed);
+    if (!data.config || Object.keys(changed).some((k) => data.config[k] === undefined)) say(RESTART_LINE, 6000);
+  } catch (err) {
+    say(needsRestart(err) ? RESTART_LINE : err.message, 9000);
+  }
 }
 
 async function thInclude(key, value) {
@@ -10372,6 +10418,25 @@ function thTableDraw() {
   }
 }
 
+/* The Table view's two toggles on the status bar, Unplaced and Set aside (tabletoggles, 14 December 2026, Adam: "build as
+   drawn"): each pressed in while its section shows at the table's foot, on on a new install and kept in the settings as
+   `table_unplaced` and `table_binned`. They are a view of the table, never of the board, so the count in the status bar
+   and the section's contents are as they were. Export and Print open with their Unplaced and Set aside ticks set to
+   what they show (thXmenu), still changeable in the dialog. Statements missing from the workbook always show. */
+const thTableShows = (key) => !(TH.config && TH.config[key] === false);
+
+function thTableToggleDraw() {
+  for (const [id, key] of [['th-tb-unplaced', 'table_unplaced'], ['th-tb-binned', 'table_binned']]) {
+    const btn = $(id);
+    if (btn) btn.setAttribute('aria-pressed', String(thTableShows(key)));
+  }
+}
+
+function thTableToggle(key) {
+  if (!TH.live) return;
+  thStatusSave(key, !thTableShows(key));
+}
+
 function thTablePets(v) {
   const tree = thTableTree(v, TH.layout || {}, thLabelsOf(TH.project) === 'letters', TH.sheets);
   const tints = thTints(v);
@@ -10380,7 +10445,7 @@ function thTablePets(v) {
   for (const node of tree.pets) html += thTableNode(v, node, tints, '');
   html += '</div>';
   // Not placed stands whenever the board has PETs, so a row can be dragged back to it, empty or not
-  if (tree.loose.length || tree.pets.length) {
+  if (thTableShows('table_unplaced') && (tree.loose.length || tree.pets.length)) {
     html += `<div class="tb-rest"><p class="tb-rest-head">${esc(t('themes.table.not_placed', { n: tree.loose.length }))}</p><div class="tb-loose" data-tbody="${TH_TABLE_LOOSE}">`
       + tree.loose.map((k) => thTableStatement(v, k, '')).join('') + '</div></div>';
   }
@@ -10397,7 +10462,9 @@ function thTableBin(v) {
   const gone = Object.keys(v.cards).filter((key) => v.cards[key].missing);
   const aside = v.discarded.length || v.groups.some((g) => g.aside) ? thAsideMembers(v) : null;
   const roots = aside ? aside.roots : [];
-  if (!thrown.length && !gone.length && !roots.length) return '';
+  // the Set aside toggle on the status bar takes the section away, never the statements missing from the workbook
+  const showAside = thTableShows('table_binned');
+  if (!(showAside && (thrown.length || roots.length)) && !gone.length) return '';
   const locked = thLocked(v);
   const row = (key, act, label) => {
     const c = v.cards[key];
@@ -10410,7 +10477,7 @@ function thTableBin(v) {
       + '</div>';
   };
   let html = '';
-  if (thrown.length || roots.length) {
+  if (showAside && (thrown.length || roots.length)) {
     const tree = (id, seen) => {
       const group = thGroup(v, id);
       if (!group || seen.has(id)) return '';
@@ -10479,7 +10546,7 @@ function gtTableFace(v) {
   html += '</div>';
   const parents = thParents(v);
   const loose = Object.keys(v.cards).filter((k) => (thOnCanvas(v, k) || thWaiting(v, k)) && parents[k] === undefined);
-  if (loose.length) {
+  if (thTableShows('table_unplaced') && loose.length) {
     html += `<div class="tb-rest"><p class="tb-rest-head">${esc(t('themes.table.not_placed', { n: loose.length }))}</p><ul class="tb-items tb-loose" data-tbody="${TH_TABLE_LOOSE}">`
       + loose.map((k) => item(gtItemOf(v, k), '')).join('') + '</ul></div>';
   }
@@ -10536,7 +10603,7 @@ function gtLpetTableFace(v) {
   html += '</div>';
   const parents = thParents(v);
   const loose = Object.keys(v.cards).filter((k) => (thOnCanvas(v, k) || thWaiting(v, k)) && parents[k] === undefined);
-  if (loose.length) {
+  if (thTableShows('table_unplaced') && loose.length) {
     html += `<div class="tb-rest"><p class="tb-rest-head">${esc(t('themes.table.not_placed', { n: loose.length }))}</p><ul class="tb-items tb-loose" data-tbody="${TH_TABLE_LOOSE}">`
       + loose.map((k) => item(gtItemOf(v, k), '')).join('') + '</ul></div>';
   }
@@ -14308,7 +14375,7 @@ function gtTableTa(v) {
   const loose = Object.keys(v.cards).filter((k) => (thOnCanvas(v, k) || thWaiting(v, k)) && parents[k] === undefined);
   const cards = gtCodeCards(v);
   const away = ((TH.codeList && TH.codeList.codes) || []).filter((c) => !cards.has(gtCodeNorm(c.name)));
-  if (loose.length || away.length) {
+  if (thTableShows('table_unplaced') && (loose.length || away.length)) {
     html += `<div class="tb-rest"><p class="tb-rest-head">${esc(t('themes.table.not_placed', { n: loose.length + away.length }))}</p><ul class="tb-items tb-loose" data-tbody="${TH_TABLE_LOOSE}">`
       + loose.map((k) => item(k, '')).join('')
       + away.map((c) => {
@@ -17024,6 +17091,7 @@ function gtPrintOpen(what = 'table', gid = null) {
   thVmenu(false);
   TH.printing = { what: ['table', 'trail', 'all', 'canvas'].includes(what) ? what : 'table', detail: 'full', gid };
   $('gt-print-notes').checked = false;
+  thIncludesFromTable();
   thIncludesDraw();
   $('gt-print-what').hidden = !!gid;
   // the card's title is Export, and the line under it what it exports: a GET's trail or the board (designfix2)
@@ -17651,6 +17719,11 @@ function themesBoot() {
   // Compact, on a thematic analysis project's board (themesbuild)
   $('th-compact-btn').addEventListener('pointerdown', (e) => e.preventDefault());
   $('th-compact-btn').onclick = () => thCompactToggle();
+  // Unplaced and Set aside, after Fit all, in Table view (tabletoggles)
+  for (const [id, key] of [['th-tb-unplaced', 'table_unplaced'], ['th-tb-binned', 'table_binned']]) {
+    $(id).addEventListener('pointerdown', (e) => e.preventDefault());
+    $(id).onclick = () => thTableToggle(key);
+  }
   // Close pairs beside it (20 October): a click turns the lines on or off, and a right click or a press held
   // opens the gap's menu
   const closeBtn = $('th-close-btn');

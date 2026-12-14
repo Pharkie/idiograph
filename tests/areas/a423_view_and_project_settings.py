@@ -328,14 +328,18 @@ def test_view_and_project_settings(scratch: Path):
               "nudges, and no minimap, the status bar's",
               all(f'id="{i}"' in view for i in ("view-larger", "view-rounds", "view-minutes", "view-target", "view-nudges"))
               and "minimap" not in view, view[:200])
-        check("423: no board, Trajectories or the Code list has a View or its menu",
-              not [i for i in ("th-view", "th-viewmenu", "tj-view", "tj-viewmenu", "cd-view")
-                   if f'id="{i}"' in page], "")
+        # the boards have Configure view again since 14 December 2026 (idg-6e0, Adam: a tick in Configure view on each
+        # screen, PETs and GETs gaining the button beside Guidance), holding the count's tick alone
+        check("423: Trajectories and the Code list have no View or its menu, and a board's Configure view holds the count's tick alone",
+              not [i for i in ("tj-view", "tj-viewmenu", "cd-view")
+                   if f'id="{i}"' in page]
+              and 'id="th-view"' in page and 'id="th-viewmenu"' in page
+              and page[page.index('id="th-viewmenu"'):].split("\n  </div>", 1)[0].count('type="checkbox"') == 1, "")
         check("423: Project settings holds the interviewer's name",
               'id="set-interviewer"' in page[page.index('id="projset"'):], "")
 
         # every screen's bar: View (the statements screen's alone) and Guidance, then Search, Send feedback and Settings
-        for section, want in (("work", ["view", "guide"]), ("themes", ["guide"]), ("traj", ["guide"]),
+        for section, want in (("work", ["view", "guide"]), ("themes", ["view", "guide"]), ("traj", ["guide"]),
                               ("codes-screen", ["guide"])):
             tools = ordered_tools(page, section)
             names = [re.sub(r"^(btn|th|tj|cd)-", "", t).replace("guide-btn", "guide") for t in tools]
@@ -355,9 +359,9 @@ def test_view_and_project_settings(scratch: Path):
         # the page's scripts share one scope, so a function named as another screen's would stand in for it
         scripts = "".join(support.text(f"apps/idiograph/static/{n}.js") for n in ("distil", "themes", "trajectories", "codes"))
         names = ("viewRounds", "viewRoundNumber", "viewRoundsSave", "viewNudge", "thGuideButton", "thGuideToggle",
-                 "cycleWire", "cycleMenu", "cycleMenuDraw", "minimapButton", "thMapButton", "cdGuide", "cdGuideDraw")
+                 "cycleWire", "cycleMenu", "cycleMenuDraw", "minimapButton", "thMapButton", "cdGuide", "cdGuideDraw", "thViewMenu")
         twice = [n for n in names if len(re.findall(rf"\bfunction {n}\(", scripts)) != 1]
-        gone = [n for n in ("thViewMenu", "thViewChange", "trajViewMenu", "trajViewDraw") if f"function {n}(" in scripts]
+        gone = [n for n in ("thViewChange", "trajViewMenu", "trajViewDraw") if f"function {n}(" in scripts]
         check("423: each View, Guidance and cycling function is declared once across the page's scripts, the boards' "
               "and Trajectories' View gone", not twice and not gone, str(twice + gone))
         check("423: Off leaves the controls available to switch back to Auto",

@@ -108,7 +108,7 @@ def test_export_ticks(scratch):
               "is drawn and unticked on a page drawn without them",
               all(boxes.values()) and all(m.group(1) for m in boxes.values())
               and 'id="include-unplaced" checked' not in plain_page and 'id="include-binned" checked' not in plain_page
-              and [m.group(2) for m in boxes.values()] == ["Include unplaced", "Include statements set aside"])
+              and [m.group(2) for m in boxes.values()] == ["Include unplaced", "Include set aside"])
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = kept
 
@@ -143,7 +143,7 @@ def test_export_ticks(scratch):
     rows = re.findall(r'<label class="view-row"(?: data-xfor="pets")?(?: title="[^"]*")?><input type="checkbox" id="[^"]+" data-include="([^"]+)"> ([^<]+)</label>', menu)
     check("194: Export on the PETs screen carries the two ticks, each a whole row inside its label, saving to the "
           "keys the print view and the server read",
-          [r for r in rows if r[0] in ("export_not_placed", "export_binned")] == [("export_not_placed", "Unplaced"), ("export_binned", "Statements set aside")]
+          [r for r in rows if r[0] in ("export_not_placed", "export_binned")] == [("export_not_placed", "Unplaced"), ("export_binned", "Set aside")]
           and all(k in server_mod.defaults() for k, _ in rows), str(rows))
     fn = lambda name: js.split(f"function {name}(", 1)[1].split("\n}", 1)[0]
     script = ("let TH = { config: { export_not_placed: true } };\n"
