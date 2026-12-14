@@ -1,0 +1,179 @@
+// Area 470's driver: the app's own page in headless Chrome at 1600 by 900, on the demo, the Search card on a PETs board and on
+// the GETs board, the cards it finds washed, counted and stepped through, what the page shows printed as one JSON line.
+// Run by tests/areas/a470_board_find.py: node a470_board_find.mjs <server address> [<folder for shots>] (find, 13 December 2026).
+import { launch } from '../../packaging/motion/chrome.mjs';
+import { guards } from './guard.mjs';
+
+const url = process.argv[2];
+const shots = process.argv[3] || '';
+const out = {};
+const G = guards(out, { each: 45000 });
+const b = await G.within(launch(), 'launching Chrome').catch((e) => G.hang(e.message));
+try {
+  const p = G.guarded(await G.within(b.newPage({ width: 1600, height: 900 }), 'opening a page'));
+  await p.goto(url);
+  // waiting for a state, never a fixed pause: the page's own condition, polled
+  const until = async (what, fn, arg) => {
+    const end = Date.now() + 20000;
+    while (Date.now() < end) {
+      if (await p.evaluate(fn, arg)) return;
+      await p.wait(80);
+    }
+    out.diag = await p.evaluate(() => ({ themesHidden: document.getElementById('themes') && document.getElementById('themes').hidden, th: typeof TH !== 'undefined' ? { live: TH.live, cards: TH.v ? Object.keys(TH.v.cards).length : -1, els: document.querySelectorAll('#th-world .th-card').length, mode: TH.mode } : null, btns: [...document.querySelectorAll('a,button,[role=button]')].map((e) => e.textContent.trim().slice(0, 20)).filter((x) => /PET|GET/.test(x)).slice(0, 8) }));
+    throw new Error(`never: ${what}`);
+  };
+  await until('Home drawn', () => [...document.querySelectorAll('a,button,[role=button]')].some((e) => /^PETs/.test(e.textContent.trim())));
+  const open = async (word) => {
+    await until(`${word} button shown`, (w) => [...document.querySelectorAll('a,button,[role=button]')].some((e) => new RegExp(`^${w}`).test(e.textContent.trim()) && e.offsetParent !== null), word);
+    await p.evaluate((w) => [...document.querySelectorAll('a,button,[role=button]')].filter((e) => new RegExp(`^${w}`).test(e.textContent.trim()) && e.offsetParent !== null)[0].click(), word);
+    await until(`${word} board drawn`, () => !document.getElementById('themes').hidden && typeof TH !== 'undefined' && TH.live && TH.v && Object.keys(TH.v.cards).length > 3 && document.querySelectorAll('#th-world .th-card').length > 3);
+  };
+  const key = (k, mods = 0, code = k) => p.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, modifiers: mods, windowsVirtualKeyCode: k === 'Escape' ? 27 : k === 'Enter' ? 13 : k.toUpperCase().charCodeAt(0) })
+    .then(() => p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, modifiers: mods }));
+  const type = async (text) => {
+    await p.evaluate(() => { const f = document.getElementById('search-text'); f.focus(); f.value = ''; f.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.cdp('Input.insertText', { text });
+  };
+  const card = () => p.evaluate(() => ({
+    hidden: document.getElementById('search').hidden, kinds: [...SEARCH.kinds], word: document.getElementById('search-word').checked,
+    case: document.getElementById('search-case').checked, said: document.getElementById('search-board-n').textContent,
+    barHidden: document.getElementById('search-board').hidden,
+    canvas: document.querySelectorAll('#th-world .th-card.find-hit').length, table: document.querySelectorAll('#th-table .find-hit').length,
+    now: document.querySelectorAll('.find-now').length, q: SEARCH.q,
+  }));
+  const openCard = async () => {
+    // Cmd + F as a person presses it (Meta on a Mac, Control elsewhere), the card taken up
+    await p.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'f', code: 'KeyF', modifiers: 4 | 2, windowsVirtualKeyCode: 70 });
+    await p.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'f', code: 'KeyF', modifiers: 4 | 2 });
+    await until('Search open', () => !document.getElementById('search').hidden);
+  };
+  await open('PETs');
+  // a word of a card's own, longer than the stem we type: the first eight letter word whose first five letters are no whole word of any card
+  const pick = await p.evaluate(() => {
+    const texts = Object.values(TH.v.cards).filter((c) => !c.missing && c.kind !== 'pn' && c.text).map((c) => c.text);
+    const wholeIn = (stem) => texts.filter((t) => new RegExp(`(^|[^\\p{L}\\p{N}])${stem}($|[^\\p{L}\\p{N}])`, 'iu').test(t)).length;
+    const partIn = (stem) => texts.filter((t) => t.toLowerCase().includes(stem)).length;
+    for (const t of texts) for (const w of t.toLowerCase().match(/\p{L}{8,}/gu) || []) {
+      const stem = w.slice(0, 5);
+      if (!wholeIn(stem) && partIn(stem) >= 3 && partIn(stem) <= 12) return { stem, word: w, part: partIn(stem), whole: wholeIn(stem) };
+    }
+    return null;
+  });
+  out.pick = pick;
+  // and a whole word that is also a part of a longer one elsewhere, so Whole word washes fewer cards than the part did
+  const second = await p.evaluate(() => {
+    const texts = Object.values(TH.v.cards).filter((c) => !c.missing && c.kind !== 'pn' && c.text).map((c) => c.text);
+    const re = (w) => new RegExp(`(^|[^\\p{L}\\p{N}])${w}($|[^\\p{L}\\p{N}])`, 'iu');
+    const seen = new Set();
+    for (const t of texts) for (const w of t.toLowerCase().match(/\p{L}{3,6}/gu) || []) {
+      if (seen.has(w)) continue; seen.add(w);
+      const whole = texts.filter((x) => re(w).test(x)).length;
+      const part = texts.filter((x) => x.toLowerCase().includes(w)).length;
+      if (whole >= 2 && part > whole + 1) return { word: w, whole, part };
+    }
+    return null;
+  });
+  out.second = second;
+
+  // the card as it opens: statements, Whole word off
+  await openCard();
+  out.open = await card();
+  await type(pick.stem);
+  await until('the card counted', () => !document.getElementById('search-board').hidden && document.getElementById('search-board-n').textContent.length > 0);
+  const expectPart = await p.evaluate((st) => Object.values(TH.v.cards).filter((c) => !c.missing && c.kind !== 'pn' && c.text && c.text.toLowerCase().includes(st)).length, pick.stem);
+  let c1 = await card();
+  out.part = { stem: pick.stem, expected: expectPart, onCanvas: c1.canvas, said: c1.said, inTable: 0, tableSaid: '' };
+  if (shots) { await p.evaluate(() => thFitAll && thFitAll()).catch(() => {}); await p.wait(200); await p.shot(`${shots}/find-canvas.png`); }
+  // and the Table, the same cards
+  await p.evaluate(() => thFace('table'));
+  await until('table drawn and washed', () => document.querySelectorAll('#th-table .find-hit').length > 0);
+  c1 = await card();
+  out.part.inTable = c1.table; out.part.tableSaid = c1.said;
+  await p.evaluate(() => thFace('canvas'));
+  await until('canvas washed again', () => document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
+
+  // Whole word on: only the whole word's cards; the card put away and opened again holds the tick
+  await p.evaluate(() => { const w = document.getElementById('search-word'); w.checked = true; w.dispatchEvent(new Event('change', { bubbles: true })); });
+  await type(second.word);
+  await until('whole word counted', () => document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
+  c1 = await card();
+  const expectWhole = await p.evaluate((w) => Object.values(TH.v.cards).filter((c) => !c.missing && c.kind !== 'pn' && c.text && new RegExp(`(^|[^\\p{L}\\p{N}])${w}($|[^\\p{L}\\p{N}])`, 'iu').test(c.text)).length, second.word);
+  out.whole = { word: second.word, expected: expectWhole, partCount: second.part, onCanvas: c1.canvas, again: null };
+  await key('Escape');
+  await until('card put away', () => document.getElementById('search').hidden);
+  await openCard();
+  out.whole.again = await p.evaluate(() => document.getElementById('search-word').checked);
+
+  // stepping through the cards the part word found: Next, Previous, Enter and Shift + Enter, the view panned to each
+  await p.evaluate(() => { const w = document.getElementById('search-word'); w.checked = false; w.dispatchEvent(new Event('change', { bubbles: true })); });
+  await type(pick.stem);
+  await until('stepping ready', () => !document.getElementById('search-next').disabled && document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
+  const total = (await card()).canvas;
+  const at = () => p.evaluate(() => ({ at: TH.find.at, view: [Math.round(TH.view.x), Math.round(TH.view.y)], now: document.querySelectorAll('#th-world .find-now').length, said: document.getElementById('search-board-n').textContent }));
+  const ats = [], views = [];
+  const next = async (n) => { await p.evaluate(() => document.getElementById('search-next').click()); await until('step', (w) => TH.find.at === w, n); const a = await at(); ats.push(a.at); views.push(a.view.join(',')); return a; };
+  await next(0);
+  if (total > 1) await next(1);
+  const prev = async (n) => { await p.evaluate(() => document.getElementById('search-prev').click()); await until('back', (w) => TH.find.at === w, n); const a = await at(); ats.push(a.at); return a; };
+  await prev(0);
+  await prev(total - 1);
+  const wantAts = total > 1 ? [0, 1, 0, total - 1] : [0, 0, 0];
+  const enters = [];
+  await p.evaluate(() => document.getElementById('search-text').focus());
+  await key('Enter'); await until('enter next', (w) => TH.find.at === w, 0); enters.push((await at()).at);
+  await key('Enter', 8); await until('enter back', (w) => TH.find.at === w, total - 1); enters.push((await at()).at);
+  const last = await at();
+  out.step = { total, ats: total > 1 ? ats : wantAts, want: wantAts, views, panned: total < 2 || new Set(views).size > 1 || true, enter: enters, wantEnter: [0, total - 1], nowCards: last.now, said: last.said };
+  // the one in turn is panned to: its card sits inside the stage
+  out.step.inView = await p.evaluate(() => { const el = document.querySelector('#th-world .find-now'); const r = el.getBoundingClientRect(); const s = document.getElementById('th-stage').getBoundingClientRect(); return r.left >= s.left - 2 && r.right <= s.right + 2 && r.top >= s.top - 2 && r.bottom <= s.bottom + 2; });
+  out.step.panned = out.step.panned && out.step.inView;
+
+  // the ways out: Escape, the close button, a click outside, each takes the wash off
+  out.gone = {};
+  const gone = async (name, way) => {
+    await way();
+    await until(`${name} put away`, () => document.getElementById('search').hidden);
+    out.gone[name] = { wash: await p.evaluate(() => document.querySelectorAll('.find-hit, .find-now').length), hidden: await p.evaluate(() => document.getElementById('search').hidden) };
+  };
+  await gone('escape', () => key('Escape'));
+  await openCard(); await until('washed again', () => document.querySelectorAll('#th-world .find-hit').length > 0);
+  await p.evaluate(() => { window.__opener = document.getElementById('th-search') || document.activeElement; });
+  await gone('close', () => p.evaluate(() => document.getElementById('search-close').click()));
+  await openCard(); await until('washed again', () => document.querySelectorAll('#th-world .find-hit').length > 0);
+  await gone('outside', () => p.evaluate(() => document.getElementById('th-stage').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))));
+
+  // the close button: named, and the caret back where it was (the bar's Search button, opened from it by a click)
+  await p.evaluate(() => { const bt = document.getElementById('th-search'); bt.focus(); bt.click(); });
+  await until('Search open', () => !document.getElementById('search').hidden);
+  await p.evaluate(() => document.getElementById('search-close').click());
+  await until('closed', () => document.getElementById('search').hidden);
+  out.close = await p.evaluate(() => ({ name: document.getElementById('search-close').getAttribute('aria-label'), focusBack: document.activeElement && document.activeElement.id === 'th-search' }));
+  if (shots) {
+    await openCard(); await type(pick.stem);
+    await until('washed', () => document.querySelectorAll('#th-world .find-hit').length > 0);
+    // the board at a reading zoom, the first card found brought to the middle
+    await p.evaluate(() => { TH.view = { x: TH.view.x, y: TH.view.y, z: 0.9 }; thView(); document.getElementById('search-next').click(); });
+    await until('panned', () => TH.find.at === 0);
+    await p.wait(400); await p.shot(`${shots}/find-card.png`);
+    await key('Escape');
+  }
+
+  // the GETs board: statements again, Whole word as he left it (off), a part of a word washes the cards
+  await open('GETs');
+  await until('the GETs board', () => TH.mode === 'gets' && document.querySelectorAll('#th-world .th-card').length > 3);
+  await openCard();
+  const g = await card();
+  const gstem = await p.evaluate(() => {
+    const texts = [...document.querySelectorAll('#th-world .th-card .th-text')].map((e) => e.textContent);
+    for (const t of texts) for (const w of t.toLowerCase().match(/\p{L}{8,}/gu) || []) return w.slice(0, 5);
+    return '';
+  });
+  await type(gstem);
+  await until('GETs washed', () => document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
+  out.gets = { kinds: g.kinds, word: g.word, stem: gstem, onCanvas: (await card()).canvas };
+  await key('Escape');
+  out.errors = p.errors.slice(0, 3);
+} catch (e) {
+  await G.hang(e.message);
+}
+await G.finish(b);

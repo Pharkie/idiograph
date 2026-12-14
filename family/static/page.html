@@ -136,9 +136,18 @@ try {
            spellcheck="false" autocomplete="off" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false">
     <label class="search-in"><span class="search-in-word">{{page.search.in}}</span><select id="search-scope"></select></label>
     <div class="search-mods">
-      <label class="search-mod"><input type="checkbox" id="search-word" checked> {{page.search.whole_word}}</label>
+      <label class="search-mod"><input type="checkbox" id="search-word"> {{page.search.whole_word}}</label>
       <label class="search-mod"><input type="checkbox" id="search-case"> {{page.search.match_case}}</label>
     </div>
+    <button class="card-close search-close" id="search-close" type="button" aria-label="{{page.close}}" title="{{page.close}}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M5 5l14 14M19 5L5 19"/></svg>
+    </button>
+  </div>
+  <!-- on a PETs or GETs board, how many cards the words find and the way from one to the next (find, 13 December 2026) -->
+  <div class="search-board" id="search-board" hidden>
+    <span class="search-board-n" id="search-board-n" aria-live="polite"></span>
+    <button type="button" class="quiet search-step" id="search-prev" aria-label="{{page.search.card_prev}}" title="{{page.search.card_prev}}">{{page.search.prev}}</button>
+    <button type="button" class="quiet search-step" id="search-next" aria-label="{{page.search.card_next}}" title="{{page.search.card_next}}">{{page.search.next}}</button>
   </div>
   <div class="search-body">
     <div class="search-side" id="search-side" hidden>

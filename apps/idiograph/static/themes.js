@@ -2141,6 +2141,7 @@ const TH = {
   spull: null,        // rows dragged from the sidebar
   sideLast: false,    // a row of the sidebar was pressed last, so Cmd + A selects its section
   cfind: '',          // the Cases panel's search
+  find: null,         // the Search card's words on the board, { q, keys, shown, at } (thFindBoard)
   codeList: null,     // a thematic analysis project's code list as /api/codes gives it, for its Themes board
   ptab: 'codes',      // the panel's tab on that board, Codes or Participants
   cfold: new Set(),   // its rows folded open, a case by name, a PET or a sub-theme by `<case>/<id>`, kept by project
@@ -2778,6 +2779,7 @@ function thRender() {
   thDrawCounts();
   if (TH.panelOpen) thPanelDraw();
   if (TH.boardOpen) thBoardDraw();
+  thFindRedraw();
 }
 
 /* A selected note's colours in one click: the four papers in a small strip under its bottom edge,
@@ -5475,6 +5477,116 @@ function thFitTo(box, corner = false) {
   const y = corner && box.h * z > room.h ? room.y - box.y * z : room.y + room.h / 2 - (box.y + box.h / 2) * z;
   TH.view = { x, y, z };
   thView();
+}
+
+/* ── Find on a board (find, 13 December 2026, Adam, 12 December, on a PETs board with "perfect" typed and a card
+   saying "perfectionism": "I expected it to highlight cards that match") ──
+
+   The Search card's words, typed while a PETs or GETs board is in front (LPETs, LGETs and thematic analysis boards
+   are the same screens), wash the statement cards that hold them, on the canvas and in the Table, whichever shows,
+   and the card says how many. Next and Previous, and Enter and Shift + Enter in its field, move from one to the next,
+   the view panned to it. Under Whole word each word is found only whole, else a part of a longer word finds it, as
+   the card's list does (searchHasAll in search.js). The wash is the board drawn again, as every redraw makes it
+   (thFindRedraw), and goes with the card (Esc, its close, a click outside). It marks and moves nothing on the board:
+   no selection, no step of undo, nothing saved. */
+
+/* the statement cards the words find, by key, or none while there are no words */
+function thFindKeys(q, opts, forms) {
+  const out = new Set();
+  const v = TH.v;
+  if (!v || !String(q || '').trim()) return out;
+  for (const key of Object.keys(v.cards)) {
+    const c = v.cards[key];
+    if (!c || c.missing || c.kind === 'pn' || !c.text) continue;
+    if (searchHasAll(c.text, q, forms, opts)) out.add(key);
+  }
+  return out;
+}
+
+/* the cards found that the face in front shows, in the order it shows them: the canvas's by row then column, the
+   Table's as its rows stand */
+function thFindShown() {
+  const f = TH.find;
+  if (!f || !f.keys.size) return [];
+  if (TH.face === 'table') {
+    const seen = new Set();
+    const rows = [];
+    for (const row of $('th-table').querySelectorAll('[data-trow][data-tkind="statement"]')) {
+      const key = row.dataset.trow;
+      if (f.keys.has(key) && !seen.has(key)) { seen.add(key); rows.push(key); }
+    }
+    return rows;
+  }
+  const shown = [...f.keys].filter((key) => thCardEl(key));
+  const at = (key) => TH.v.cards[key];
+  return shown.sort((a, b) => (at(a).y - at(b).y) || (at(a).x - at(b).x));
+}
+
+/* the wash and the one in turn put on the cards and rows now drawn, and taken off the rest */
+function thFindApply() {
+  for (const el of document.querySelectorAll('#th-stage .find-hit, #th-table .find-hit, #th-stage .find-now, #th-table .find-now')) el.classList.remove('find-hit', 'find-now');
+  const f = TH.find;
+  if (!f || !TH.v) return 0;
+  const shown = thFindShown();
+  f.shown = shown;
+  if (f.at >= shown.length) f.at = shown.length ? shown.length - 1 : -1;
+  const els = (key) => (TH.face === 'table'
+    ? [...$('th-table').querySelectorAll('[data-trow][data-tkind="statement"]')].filter((row) => row.dataset.trow === key)
+    : [thCardEl(key)].filter(Boolean));
+  shown.forEach((key, n) => {
+    for (const el of els(key)) { el.classList.add('find-hit'); if (n === f.at) el.classList.add('find-now'); }
+  });
+  return shown.length;
+}
+
+/* the board drawn again with a find standing: its wash put back and the Search card's line made true */
+function thFindRedraw() {
+  if (!TH.find) return;
+  thFindApply();
+  if (typeof searchBoardSync === 'function') searchBoardSync();
+}
+
+/* The Search card's words on the board in front: the cards they find washed, and `{ n, line }` for the card's line,
+   or null when no board is in front or no words are typed. A null `q` is the card put away, the wash taken off. */
+function thFindBoard(here, q, opts, forms) {
+  if (!here || (here.screen !== 'pets' && here.screen !== 'gets')) { if (TH.find) { TH.find = null; thFindApply(); } return null; }
+  if (!TH.live || !TH.v || $('themes').hidden || q === null || q === undefined || !String(q).trim()) {
+    if (TH.find) { TH.find = null; thFindApply(); }
+    return null;
+  }
+  const keep = TH.find && TH.find.q === q ? TH.find.at : -1;
+  TH.find = { q, keys: thFindKeys(q, opts, forms), shown: [], at: -1 };
+  const n = thFindApply();
+  TH.find.at = keep >= 0 && keep < n ? keep : -1;
+  thFindApply();
+  const f = TH.find;
+  const line = !n ? t('distil.search.cards_none')
+    : f.at >= 0 ? t('distil.search.cards_at', { at: f.at + 1, n })
+      : n === 1 ? t('distil.search.cards_one') : t('distil.search.cards_many', { n });
+  return { n, line };
+}
+
+/* The view moved to the next or previous card found, and the one in turn marked: the canvas panned to it at the zoom
+   it has, the Table scrolled to its row, with the caret left in the Search card's field. */
+function thFindStep(delta) {
+  const f = TH.find;
+  if (!f || !f.shown.length) return;
+  const n = f.shown.length;
+  f.at = f.at < 0 ? (delta > 0 ? 0 : n - 1) : (f.at + delta + n) % n;
+  thFindApply();
+  const key = f.shown[f.at];
+  if (TH.face === 'table') {
+    const row = [...$('th-table').querySelectorAll('[data-trow][data-tkind="statement"]')].find((el) => el.dataset.trow === key);
+    if (row && row.scrollIntoView) { row.scrollIntoView({ block: 'center' }); thTableStageStill(); }
+  } else if (TH.v.cards[key]) {
+    const s = thSize(key);
+    const c = TH.v.cards[key];
+    const room = thFitRoom();
+    const z = TH.view.z;
+    TH.view = { x: room.x + room.w / 2 - (c.x + s.w / 2) * z, y: room.y + room.h / 2 - (c.y + s.h / 2) * z, z };
+    thView();
+  }
+  if (typeof searchBoardSync === 'function') searchBoardSync();
 }
 
 /* The view a board is left in, kept in TH.views by its id (idg-9st, 13 December 2026): its scroll and zoom on the
@@ -9344,6 +9456,8 @@ function thFace(face, keep = true) {
   // the map measured again on the way back, since a board opened in the table measured it with its tools hidden
   else if (TH.v) { thMeasure(); thPlace(); thMapPlace(); }
   thZoomLabel();
+  // a find standing is put on the face now in front, and the card's count made true for it
+  thFindRedraw();
   if (keep && TH.meta) thFaceKeep(TH.mode, TH.path, TH.meta.id, TH.face);
 }
 
@@ -9628,6 +9742,7 @@ function thTableDraw() {
   box.innerHTML = `${html}<div class="tb-line" id="tb-line" hidden></div></div>`;
   thTableZoomApply();
   box.scrollTop = top;
+  thFindRedraw();
   const again = $('tb-title-box');
   const noteAgain = $('gt-rnote-box');
   if (again) {

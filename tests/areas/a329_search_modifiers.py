@@ -353,7 +353,7 @@ def test_search_modifiers(scratch: Path):
     check("329: the card has Whole word and Match case as two ticks, each inside its label so the whole row ticks, Whole "
           "word ticked as the card first shows and Match case not, neither touched when the card opens or closes so they "
           "keep between openings as Find and replace's do, and in Find and replace's own words",
-          [t[0] for t in ticks] == ["search-word", "search-case"] and [bool(t[1]) for t in ticks] == [True, False]
+          [t[0] for t in ticks] == ["search-word", "search-case"] and [bool(t[1]) for t in ticks] == [False, False]
           and "search-word" not in open_close
           and "search-case" not in open_close
           and family.get("page.search.whole_word") == idiograph["page_idiograph.work.whole_word"]

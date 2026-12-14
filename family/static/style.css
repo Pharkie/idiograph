@@ -1457,6 +1457,11 @@ input[type="radio"]:focus-visible, input[type="checkbox"]:focus-visible {
   animation: rise .18s cubic-bezier(.2,.7,.3,1) both;
 }
 .search-head { display: flex; align-items: center; gap: var(--sp-6); flex: none; }
+.search-card.on-board { box-shadow: var(--lift); }
+.search-head .search-close { position: static; flex: none; width: 32px; height: 32px; }
+.search-board { display: flex; align-items: center; gap: var(--sp-4); flex: none; margin-top: var(--sp-4); font-size: var(--fs-ui); color: var(--ink-soft); }
+.search-board[hidden] { display: none; }
+.search-board-n { margin-right: auto; }
 .search-input { flex: 1 1 12em; font-size: var(--fs-read); -webkit-appearance: none; appearance: none; }
 /* no clearing cross of the browser's own, which stood in its blue: the words select whole as the card opens */
 .search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }

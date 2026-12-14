@@ -2899,3 +2899,11 @@ input.tj-title:focus { outline: 0; border-color: var(--field-edge); background: 
 
 .tb-aside-group { padding: 10px 0 6px 16px; border-left: 1px dashed var(--rule); color: var(--ink-soft); }
 .tb-aside-group > button { margin-left: 12px; }
+
+/* Find on a board (find, 13 December 2026): the statement cards and Table rows the Search card's words find, and the one
+   in turn from Next and Previous. An outline, so a card's selection, its PET's edge and its lift keep theirs. */
+.th-card.find-hit { outline: 3px solid var(--find-edge); outline-offset: 2px; }
+.th-card.find-hit .th-text { background: var(--find-wash); border-radius: var(--r-tag); }
+.th-card.find-now { outline-width: 4px; outline-color: var(--ink); }
+.tb-st.find-hit, .tb-item.find-hit { background: var(--find-wash); border-radius: 4px; }
+.tb-st.find-now, .tb-item.find-now { outline: 2px solid var(--ink); outline-offset: -2px; }

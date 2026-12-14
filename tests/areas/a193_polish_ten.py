@@ -47,7 +47,7 @@ const searchWhere = () => HERE;
 const searchOpen = () => false;
 const noop = () => {};
 const [closeFind, closeEditor, closeTimeEdit, closeRowMenu, viewMenu, thVmenu, thXmenu, thCasemenu, thMenuClose, sfMenuOpen,
-  searchPlace, searchBars, searchDraw, searchRun] = Array(14).fill(noop);
+  searchPlace, searchBars, searchDraw, searchRun, searchBoardSync] = Array(15).fill(noop);
 const document = { querySelector: () => null };
 const window = { scrollBy: noop, scrollTo: noop };
 // an app's own screen's menus put away by its own script (Sift's, sift_settings.js, since the family codebase's third build)

@@ -8,8 +8,8 @@
    case and the sheet too once the search is wider than a case, and with Everything the kinds under their
    parts' names and the projects. Every word typed, in any order, case and accents set aside, as Sift's
    find boxes match (`tbFindMatch`), narrowed by two ticks beside the field, Whole word, each word found only
-   as a whole word, ticked at first as in Find and replace, and Match case, in the case typed, not ticked
-   (searchmods, 6 November 2026). The server reads (`/api/search`, app_search.py), and nothing is written.
+   as a whole word, and Match case, in the case typed, neither ticked on a fresh install and each kept as he
+   last left it (searchmods, 6 November 2026; find, 13 December 2026). The server reads (`/api/search`, app_search.py), and nothing is written.
 
    By the book a case is taken in depth and on its own before another meets it, so a search starts in
    This case on the statements screen and on PETs, and in This project on the project's page and on GETs,
@@ -93,9 +93,20 @@ const searchFold = (s) => searchPlain(s).toLowerCase();
 // a letter or a digit, which a word typed may not run into under Whole word, as Find and replace reads one
 const SEARCH_ALNUM = /[\p{L}\p{N}]/u;
 
-/* The two ticks beside the field, Whole word and Match case, as the server is told them. Like Find and
-   replace's own they are the card's boxes, never rebuilt, so they keep between openings and on every screen
-   until the page is reloaded, and are saved nowhere. */
+/* The two ticks beside the field, Whole word and Match case, as the server is told them. They are the card's
+   boxes, never rebuilt, so they keep between openings and on every screen, and what he last chose stays for
+   the next search and the next time the app opens (find, 13 December 2026, Adam by dialog: "the last choice
+   stays for the next search"), both off on a fresh install, so a part of a word finds the longer word. */
+const SEARCH_MODS_KEY = 'idiograph.search.mods';
+function searchModsLoad() {
+  let held = {};
+  try { held = JSON.parse(localStorage.getItem(SEARCH_MODS_KEY) || '{}') || {}; } catch (err) { held = {}; }
+  $('search-word').checked = held.whole_word === true;
+  $('search-case').checked = held.match_case === true;
+}
+function searchModsKeep() {
+  try { localStorage.setItem(SEARCH_MODS_KEY, JSON.stringify({ whole_word: !!$('search-word').checked, match_case: !!$('search-case').checked })); } catch (err) { /* none kept */ }
+}
 const searchOptions = () => ({ whole_word: !!$('search-word').checked, match_case: !!$('search-case').checked });
 
 /* The screen in front, or null under a card or on none: the statements screen, PETs, GETs or a project's
@@ -138,13 +149,20 @@ function openSearch() {
   SEARCH.all = false;
   // another screen or another case starts with no filter ticked, the words kept
   const context = here.screen === 'project' ? `project:${here.root}` : `${here.screen}:${here.path || here.folder || ''}`;
-  if (context !== SEARCH.context) { SEARCH.kinds.clear(); SEARCH.cases.clear(); SEARCH.sheets.clear(); SEARCH.projects.clear(); SEARCH.data = null; }
+  let fresh = false;
+  if (context !== SEARCH.context) { SEARCH.kinds.clear(); SEARCH.cases.clear(); SEARCH.sheets.clear(); SEARCH.projects.clear(); SEARCH.data = null; fresh = true; }
   SEARCH.here = here;
   SEARCH.context = context;
   const scopes = searchScopes(here);
   // the screen's own scope at every opening, so a widened one never carries
-  if (SEARCH.scope !== scopes[0]) { SEARCH.cases.clear(); SEARCH.sheets.clear(); SEARCH.projects.clear(); SEARCH.kinds.clear(); SEARCH.data = null; }
+  if (SEARCH.scope !== scopes[0]) { SEARCH.cases.clear(); SEARCH.sheets.clear(); SEARCH.projects.clear(); SEARCH.kinds.clear(); SEARCH.data = null; fresh = true; }
   SEARCH.scope = scopes[0];
+  // on a board the search starts on its statements, the cards it is drawn from, never the whole project's words;
+  // the Kind ticks widen it (find, 13 December 2026)
+  if (fresh && (here.screen === 'pets' || here.screen === 'gets')) SEARCH.kinds.add('statement');
+  // where the caret was, so closing gives it back
+  const was = document.activeElement;
+  SEARCH.opener = was && was !== document.body && !$('search').contains(was) ? was : null;
   $('search-scope').innerHTML = scopes.map((s) => `<option value="${s}">${SEARCH_SCOPES[s]}</option>`).join('');
   $('search-scope').value = SEARCH.scope;
   // Search in shows only where there is a choice, so the home screen's one place, Everything, offers no
@@ -166,6 +184,7 @@ function openSearch() {
   $('search-text').focus();
   $('search-text').select();
   searchRun(true);
+  searchBoardSync();
   return true;
 }
 
@@ -177,9 +196,39 @@ function closeSearch(focus = true) {
   clearTimeout(SEARCH.timer);
   SEARCH.ask += 1;
   searchBars(false);
-  // the caret back to the screen, Idiograph's statements screen's field, by the app's own script
+  // the cards found on a board lose their wash with the card
+  searchBoardSync();
+  // the caret back to the screen, Idiograph's statements screen's field, by the app's own script, else to
+  // where it was when the card opened, if that is still in front
   const own = focus && SEARCH.here ? familyApp(SEARCH.here.screen) : null;
   if (own && own.searchClosed) own.searchClosed(SEARCH.here);
+  const back = SEARCH.opener;
+  SEARCH.opener = null;
+  if (focus && back && back.isConnected && !back.hidden && back.offsetParent !== null && !(SEARCH.here && SEARCH.here.screen === 'statements')) back.focus({ preventScroll: true });
+}
+
+/* The cards of a board that the words typed find, washed on the canvas and in the Table, and how many, by the
+   board's own script (searchBoard), cleared when the card is put away or there is no board. The line and the
+   Previous and Next buttons stand under the field only while a board is in front. */
+function searchBoardSync() {
+  const here = SEARCH.here;
+  const own = here ? familyApp(here.screen) : null;
+  const bar = $('search-board');
+  if (!own || !own.searchBoard || !bar) { if (bar) bar.hidden = true; return; }
+  const out = own.searchBoard(here, searchOpen() ? SEARCH.q : null, searchOptions(), (SEARCH.data && SEARCH.data.forms) || []);
+  bar.hidden = !out;
+  // the paper's wash over the screen goes while a board shows what the words found, or the cards could not be seen
+  $('search').classList.toggle('on-board', !!out);
+  if (!out) return;
+  $('search-board-n').textContent = out.line;
+  $('search-prev').disabled = !out.n;
+  $('search-next').disabled = !out.n;
+}
+
+/* Previous or Next card, the view moved to it, by the board's own script */
+function searchBoardStep(delta) {
+  const own = SEARCH.here ? familyApp(SEARCH.here.screen) : null;
+  if (own && own.searchBoardStep) own.searchBoardStep(SEARCH.here, delta);
 }
 
 /* every bar's Search, the statements screen's, the boards', the home screen's, Sift's, its Search
@@ -242,7 +291,9 @@ function searchRun(now = false) {
     if (ask !== SEARCH.ask || !searchOpen()) return;
     SEARCH.data = data;
     SEARCH.at = data.results.length && SEARCH.q.trim() ? 0 : -1;
+    SEARCH.walked = false;
     searchDraw();
+    searchBoardSync();
   };
   if (now) go(); else SEARCH.timer = setTimeout(go, 120);
 }
@@ -298,6 +349,38 @@ function searchMarked(text, q, forms = [], opts = {}) {
     html += esc(src[i]);
   }
   return open ? `${html}</mark>` : html;
+}
+
+/* Whether a text holds every word typed (a phrase in quotation marks as typed), as the server reads the words:
+   case and accents aside, under Whole word each only as a whole word, else a part of a longer word finds it,
+   "perfect" in "perfectionism". `forms` are the other forms the server found by, said only for one word. */
+function searchHasAll(text, q, forms = [], opts = {}) {
+  const whole = !!(opts && opts.whole_word);
+  const keep = !!(opts && opts.match_case);
+  const norm = keep ? searchPlain : searchFold;
+  let typed = String(q || '').trim();
+  const quote = (c) => c === '"' || c === '\u201c' || c === '\u201d';
+  let words;
+  if (typed.length > 1 && quote(typed[0]) && quote(typed[typed.length - 1])) words = [norm(typed.slice(1, -1)).trim()];
+  else words = norm(typed).split(/\s+/);
+  words = words.filter(Boolean);
+  if (!words.length) return false;
+  const low = norm(String(text || ''));
+  const edge = (k) => k < 0 || k >= low.length || !SEARCH_ALNUM.test(low[k]);
+  const found = (w, strict) => {
+    let at = low.indexOf(w);
+    while (at >= 0) {
+      if (!strict || !whole || ((!SEARCH_ALNUM.test(low[at]) || edge(at - 1)) && (!SEARCH_ALNUM.test(low[at + w.length - 1]) || edge(at + w.length)))) return true;
+      at = low.indexOf(w, at + 1);
+    }
+    return false;
+  };
+  const single = words.length === 1;
+  return words.every((w) => found(w, true) || (single && whole && (forms || []).some((f) => {
+    let at = low.indexOf(f);
+    while (at >= 0) { if (edge(at - 1) && edge(at + f.length)) return true; at = low.indexOf(f, at + 1); }
+    return false;
+  })));
 }
 
 /* Where a result is, in small type: with Everything its project first, then its case once the search is
@@ -434,6 +517,7 @@ function searchFade() {
 function searchStep(delta) {
   const list = (SEARCH.data && SEARCH.q.trim() && SEARCH.data.results) || [];
   if (!list.length) return;
+  SEARCH.walked = true;
   SEARCH.at = SEARCH.at < 0 ? (delta > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, SEARCH.at + delta));
   for (const el of $('search-list').querySelectorAll('.search-hit')) {
     const on = Number(el.dataset.n) === SEARCH.at;
@@ -510,6 +594,7 @@ function searchKey(e) {
 }
 
 function searchBoot() {
+  searchModsLoad();
   window.addEventListener('keydown', searchKey, true);
   for (const id of SEARCH_BUTTONS) {
     const b = $(id);
@@ -518,6 +603,7 @@ function searchBoot() {
   $('search-text').addEventListener('input', () => {
     SEARCH.q = $('search-text').value;
     searchRun();
+    searchBoardSync();
   });
   $('search-scope').addEventListener('change', () => {
     const scopes = searchScopes(SEARCH.here);
@@ -528,7 +614,10 @@ function searchBoot() {
     searchRun(true);
   });
   // Whole word and Match case, each searched again at once, the kinds and the other filters left as they were
-  for (const id of ['search-word', 'search-case']) $(id).addEventListener('change', () => searchRun(true));
+  for (const id of ['search-word', 'search-case']) $(id).addEventListener('change', () => { searchModsKeep(); searchRun(true); searchBoardSync(); });
+  $('search-close').onclick = () => closeSearch();
+  $('search-prev').onclick = () => { searchBoardStep(-1); $('search-text').focus(); };
+  $('search-next').onclick = () => { searchBoardStep(1); $('search-text').focus(); };
   $('search-filters').addEventListener('change', (e) => {
     const box = e.target.closest('input[data-group]');
     if (!box) return;
@@ -562,6 +651,9 @@ function searchBoot() {
     if (e.key === 'Enter' && inField && !e.isComposing) {
       e.preventDefault();
       e.stopPropagation();
+      // on a board Enter steps the cards found, Shift + Enter back, until an arrow has walked the results, when
+      // Enter opens the one in focus as it always did
+      if (!SEARCH.walked && $('search-board') && !$('search-board').hidden && !$('search-next').disabled) { searchBoardStep(e.shiftKey ? -1 : 1); return; }
       if (SEARCH.at >= 0) searchGo(SEARCH.at);
       return;
     }

@@ -15816,6 +15816,8 @@ FAMILY_APPS.idiograph = {
   searchTo: (...a) => distilSearchTo(...a),
   searchLeave: (...a) => distilSearchLeave(...a),
   searchAway: (...a) => distilSearchAway(...a),
+  searchBoard: (...a) => (typeof thFindBoard === 'function' ? thFindBoard(...a) : null),
+  searchBoardStep: (here, delta) => { if (typeof thFindStep === 'function') thFindStep(delta); },
   scope: (path, body) => (typeof thScopeFor === 'function' ? thScopeFor(path, body) : body),
   homeRoute: '/api/cases',
   homeLoading: (...a) => distilHomeLoading(...a),
