@@ -393,6 +393,7 @@ function searchWhereLine(r) {
   if (SEARCH.scope === 'all' && r.project) parts.push(r.project);
   if (wide && r.case && r.kind !== 'case') parts.push(r.case);
   if (r.where && !(SEARCH.scope === 'all' && r.where === r.project)) parts.push(r.where);
+  if (r.go && r.go.archived) parts.push(t('page.search.archived'));
   return parts.join(' · ');
 }
 

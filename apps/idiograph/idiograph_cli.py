@@ -28,6 +28,7 @@ import base64
 import contextlib
 import copy
 import json
+import math
 import re
 import time
 import urllib.parse
@@ -2834,6 +2835,9 @@ def shown_board(read: dict, board: dict, sids: dict, labels: str = themes.LETTER
             out["reason"] = reasons[s["key"]]
         if s.get("stacked"):
             out["stacked"] = [dict(x, id=sids.get(x["key"]), **stale(x)) for x in s["stacked"]]
+        # the stack's chosen quote, by its statement's short id, when it is not the top's own (idg-j9g)
+        if s.get("quote_key"):
+            out["stack_quote"] = sids.get(s["quote_key"]) or s["quote_key"]
         return out
 
     def theme(t: dict) -> dict:
@@ -2904,6 +2908,8 @@ def statement_line(s: dict, pad: str) -> list[str]:
     for x in s.get("stacked") or []:
         out.append(pad + i18n.t("cli.statement_line.stacked_under_it") + "  ".join(
             y for y in (f"{x.get('id') or ''} {x['key']}".strip(), x.get("time") or "", x["text"]) if y))
+    if s.get("stack_quote"):
+        out.append(pad + i18n.t("cli.statement_line.stack_quote", id=s["stack_quote"]))
     return out
 
 
@@ -4777,7 +4783,8 @@ def is_order(op) -> bool:
 # one taken out again just below its stack, and one made the top of the stack it is in, and on a close
 # pair (20 October): two statements marked Not the same, which the board then stops marking as a pair, and
 # a pair so marked shown again
-STACK_OPS = ("stack", "unstack", "top", "not_same", "show_again")
+# and a stack's quote (idg-j9g, 14 December 2026): the quote of one statement in a stack chosen as the stack's
+STACK_OPS = ("stack", "unstack", "top", "stack_quote", "not_same", "show_again")
 # the sidebar's (20 October, Adam's way A): statements set aside, as X does, put back to wait in Unplaced,
 # and every statement waiting in Unplaced put on the canvas, as the sidebar's Put all on the board does.
 # The bin's old names answer as Set aside's, so no agent that knew them breaks
@@ -4838,6 +4845,10 @@ def run_layouts(landed: dict, ops: list, refs: dict, resolve, name, problems: li
         how = themes_ai.one_line(op.get("way") or op.get("to") or ("grid" if kind == "arrange" else "")).lower()
         if kind == "arrange" and not themes_ai.one_line(op.get("label")):
             # the whole board, as Auto-arrange with nothing selected (boardgrid, 12 November 2026)
+            if "width" in op:
+                # a kept width is a label's (idg-731), and the board has none
+                problems.append(i18n.t("cli.run_layouts.operation_width_no_label", n=n))
+                continue
             if how not in themes.ARRANGE_WAYS:
                 problems.append(i18n.t("cli.run_layouts.operation_arranges_as_give_way_grid", n=n, how=how or 'nothing'))
                 continue
@@ -4856,12 +4867,52 @@ def run_layouts(landed: dict, ops: list, refs: dict, resolve, name, problems: li
             if how not in themes.ARRANGE_WAYS:
                 problems.append(i18n.t("cli.run_layouts.operation_arranges_as_give_way_grid", n=n, how=how or 'nothing'))
                 continue
+            # `width` sets the label's kept width, as dragging its frame's corner does, and null, 0 or "" clears it
+            # (idg-731): the grid lays it out at it, here and on every Auto-arrange after
+            width = None
+            if "width" in op:
+                given = op.get("width")
+                if how != "grid":
+                    # only the grid lays out at a width: a column or a row is its own shape
+                    problems.append(i18n.t("cli.run_layouts.operation_width_grid", n=n, how=how))
+                    continue
+                if given is None or (not isinstance(given, bool) and given in ("", 0)):
+                    width = 0
+                else:
+                    try:
+                        width = -1 if isinstance(given, bool) else float(given)
+                    except (TypeError, ValueError):
+                        width = -1
+                    # rounded half up, as the page's Math.round is
+                    width = math.floor(width + 0.5) if math.isfinite(width) else -1
+                    if width < 1:
+                        problems.append(i18n.t("cli.run_layouts.operation_width", n=n,
+                                                    given=json.dumps(given) if isinstance(given, bool) else themes_ai.one_line(given)))
+                        continue
+            if width is not None:
+                landed = json.loads(json.dumps(landed))
+                for g in landed["groups"]:
+                    if g["id"] == label:
+                        g.pop(themes.WIDTH, None)
+                        if width:
+                            g[themes.WIDTH] = width
             try:
                 landed = themes.arrange(landed, label, how, height)
             except WorkbookError as exc:
                 problems.append(i18n.t("cli.said.operation", n=n, exc=exc))
                 continue
+            if width:
+                # the width its rows came to is kept, as the page keeps after a corner's drag
+                body = themes.layout_boxes(landed, height)["bodies"].get(label)
+                for g in landed["groups"]:
+                    if g["id"] == label and body:
+                        g[themes.WIDTH] = max(1, math.floor(body[2] + 0.5))
             said.append(i18n.t("cli.run_layouts.arranged_as_in_the_order_its", label=by_id[label]['label'], v_=i18n.t("cli.run_layouts.a_grid") if how == 'grid' else i18n.t("cli.run_layouts.a_column") if how == 'column' else i18n.t("cli.run_layouts.a_row")))
+            if width:
+                kept = next((themes.kept_width(g) for g in landed["groups"] if g["id"] == label), 0)
+                said.append(i18n.t("cli.run_layouts.width_kept", label=by_id[label]['label'], width=kept))
+            elif width == 0:
+                said.append(i18n.t("cli.run_layouts.width_cleared", label=by_id[label]['label']))
             continue
         ways = themes.ALIGN_WAYS if kind == "align" else themes.SPREAD_WAYS
         if how not in ways:
@@ -4976,7 +5027,9 @@ def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, prob
 
     `{"op": "stack", "items": ["ES79", "ES80"], "under": "ES77"}` stacks ES79 and ES80 under ES77, which
     then stands for them, `{"op": "unstack", "items": ["ES79"]}` takes ES79 out again straight after its top in the label's order,
-    and `{"op": "top", "item": "ES79"}` puts ES79 on top of the stack it is in. `{"op": "not_same", "items":
+    and `{"op": "top", "item": "ES79"}` puts ES79 on top of the stack it is in. `{"op": "stack_quote", "item":
+    "ES79"}` makes ES79's quote the quote of the stack it is in, which its top then carries, and naming the top
+    gives the stack its top's own quote again. `{"op": "not_same", "items":
     ["ES11", "ES12"]}` marks a close pair Not the same, kept with the board, and `{"op": "show_again", "items":
     ["ES11", "ES12"]}` takes the mark off, so the board marks the pair again while it stays close."""
     said = []
@@ -5073,6 +5126,25 @@ def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, prob
             landed = themes.take_out(landed, items)
             said.append("took " + listed([i18n.t("cli.run_stacks.out_of_the_stack_under", name=name(k), name2=name(t)) for k, t in tops.items()])
                         + i18n.t("cli.run_stacks.just_below_it"))
+        elif kind == "stack_quote":
+            key = items[0]
+            if len(items) > 1:
+                problems.append(i18n.t("cli.run_stacks.stack_quote_more_than_one", n=n))
+                continue
+            top = key if (landed.get("stacks") or {}).get(key) else themes.top_of(landed, key)
+            if top is None:
+                problems.append(i18n.t("cli.run_stacks.stack_quote_in_no_stack", n=n, pair=pair(key, sids)))
+                continue
+            if themes.stack_quote_of(landed, top) == key:
+                problems.append(i18n.t("cli.run_stacks.stack_quote_already", n=n, pair=pair(key, sids)))
+                continue
+            # a statement with no quote of its own has none to give its stack, as the page's list will not choose it
+            if key != top and not themes.bare((themes.own_quote(read.get("quotes"), key) or {}).get("text") or ""):
+                problems.append(i18n.t("cli.run_stacks.stack_quote_no_quote", n=n, pair=pair(key, sids)))
+                continue
+            landed, _ = themes.set_stack_quote(landed, key)
+            said.append(i18n.t("cli.run_stacks.stack_quote_own", name=name(top)) if key == top else
+                        i18n.t("cli.run_stacks.stack_quote_set", name=name(key), name2=name(top)))
         else:
             key = items[0]
             if len(items) > 1:
@@ -9537,6 +9609,10 @@ def case_hit(hit: dict, r: dict, go: dict, named: str, cases: dict, p, board: st
     that opens each whole, `named` the project when the answer holds several."""
     screen = go.get("screen")
     case = r.get("case", "")
+    if go.get("archived"):
+        # an archived board's hit says so from its flag, in the run's language (archivesearch, 14 December 2026)
+        hit["archived"] = True
+        hit["where"] = f"{hit['where']} · {i18n.t('themes.board.archived_mark')}"
     if screen == "statements":
         sheet, row = go.get("sheet", ""), go.get("row")
         hit.update(sheet=sheet, row=row, time=r["where"][len(sheet):].strip(), speaker=go.get("speaker", ""))

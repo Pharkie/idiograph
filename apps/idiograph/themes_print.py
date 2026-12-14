@@ -154,7 +154,9 @@ def statement_html(s: dict, reasons: bool = False) -> str:
            + (f' <span class="ref">{esc(ref)}</span>' if ref else "") + "</p>"]
     said = bare(s.get("quote"))
     if said:
-        out.append(f'<p class="kq">{esc(quoted(said))}</p>')
+        # a stack's quote from a statement under its top is cited with that statement's own place (idg-j9g)
+        cite = th.quote_place(s)
+        out.append(f'<p class="kq">{esc(quoted(said))}' + (f' <span class="ref">{esc(cite)}</span>' if cite else "") + "</p>")
     if reasons and s.get("reason"):
         out.append(f'<p class="why">{esc(s["reason"])}</p>')
     # the statements stacked under it, when the export asks for them: under a small line of their own,
@@ -744,7 +746,9 @@ def statement_data(s: dict, reasons: bool = False) -> dict:
     "", the reason a discard gave with `reasons`, and the statements stacked under it with their line."""
     said = bare(s.get("quote"))
     stacked = s.get("stacked") or []
-    return {"kind": "st", "text": str(s["text"]), "ref": reference(s), "quote": quoted(said) if said else "",
+    cite = th.quote_place(s) if said else ""
+    return {"kind": "st", "text": str(s["text"]), "ref": reference(s),
+            "quote": (quoted(said) + (f" ({cite})" if cite else "")) if said else "",
             "reason": str(s.get("reason") or "") if reasons else "",
             "stacked": {"head": th.counted(th.STACKED_HEAD, len(stacked)),
                         "items": [{"text": str(x["text"]), "ref": reference(x)} for x in stacked]} if stacked else None}

@@ -559,6 +559,8 @@
     if d.quotes == "short" { qn = calc.min(3, qn) }
     q = 6 + qn * 12.5 * 1.38
   }
+  // a stack's quote from a statement under its top: its own timecode and "from ES24" on a line under it (idg-j9g)
+  let qf = if k.quote != "" and k.at("qfrom", default: "") != "" { 3 + 10 * 1.3 } else { 0 }
   // the foot's line: the timecode's, the sheet's tag, a mark, and on screen a stack's count
   let foot-print = calc.max(14,
     if k.time != "" or k.count != "" { 10.5 * 1.5 } else { 0 },
@@ -581,8 +583,8 @@
   let why = if k.why != "" {
     3 + calc.min(2, count-lines(tall(px, inner, run(px, k.why, font: SANS, size: 11.5, lh: 1.4)), 11.5 * 1.4)) * 11.5 * 1.4
   } else { 0 }
-  let rest = kicker + desc + from + q + 5 + why + 18
-  (lines: tn, line: line, kicker: kicker, desc: desc, from: from, q: q, why: why,
+  let rest = kicker + desc + from + q + qf + 5 + why + 18
+  (lines: tn, line: line, kicker: kicker, desc: desc, from: from, q: q, qf: qf, why: why,
    whole: rest + tn * line + foot-print, screen: rest + calc.min(4, tn) * line + foot-screen, foot: foot-print)
 }
 
@@ -738,6 +740,11 @@
         stroke: (left: 2 * px + fade(CRUX)), inset: (left: 8 * px),
         run(px, said, size: 12.5, style: "italic", fill: fade(SOFT))))
       y += m.q
+    }
+    if m.qf > 0 {
+      place(top + left, dx: 10 * px, dy: (y + 3) * px, block(width: (inner - 10) * px, height: 13 * px, clip: true,
+        run(px, k.qfrom, font: SANS, size: 10, lh: 1.3, tabular: true, fill: fade(SOFT))))
+      y += m.qf
     }
     // the foot, its parts on one baseline, a mark at its right
     y += 5

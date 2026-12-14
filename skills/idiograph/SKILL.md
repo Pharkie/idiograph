@@ -1789,7 +1789,7 @@ board, and the GETs' source board when none is marked PETs complete or Current, 
 on the canvas: they take the board used most recently that is active, and an archived board is taken when it is named or
 marked the primary board. Archiving the board on the canvas puts the most recently used active board on it, which the
 answer names (`canvas`), and the only active board cannot be archived: it is refused with nothing written. Archiving a
-board archived already, or unarchiving one that is not, writes nothing. Archive one only when they ask.
+board archived already, or unarchiving one that is not, writes nothing. Search still finds an archived board's notes and PETs, and each such result carries `archived: true` and its `where` ends with " · Archived". `board copy` into an archived board from another board is refused with nothing written, its dry run too, and `board_copy` the same: unarchive it first or copy to an active board. Copying a label from a board's own History back onto that board (`--revision`) stays allowed while the board is archived. Archive one only when they ask.
 
 `canvas` puts a board on the canvas and changes nothing on any board. `rename` keeps the board first
 in its History, as "Renamed from " with its old name and their request. `duplicate` copies a board
@@ -1900,6 +1900,22 @@ and before an order. A statement stacked loses the reason it carried in Unplaced
 each top `stacked`, the statements under it with their ids, and its text lists each under its top,
 "Stacked under it: ES79". `board list` counts the stacked statements apart, and a stacked statement is
 in no label, so `move` cannot name one: `unstack` it first.
+
+**A stack's quote** (14 December 2026). The top's words describe the stack best, but the quote that
+carries it best may be any statement's in it. One operation chooses it, with a dry run and one step in
+History, as the Inspector and the top card's Stack's quote button do in the app:
+
+```
+{"operations": [{"op": "stack_quote", "item": "ES80"}]}
+```
+
+ES80's quote becomes the stack's quote: the top carries it on its card, in the PETs table and in every
+export, cited with ES80's own place, "Initial, 17:58". Naming the top gives the stack its own quote
+again, as before. A statement that leaves the stack takes its quote out of the choice. `board show`
+gives such a top `stack_quote`, the id of the statement whose quote it carries, and its text says "The
+stack's quote is ES80's." under the stacked statements. A statement in no stack, one with no quote, or
+the quote already chosen, is refused. Should the chosen statement's quote or line go later, the top
+carries its own quote again, on the card and in every export alike.
 
 **Cards missing from the workbook** (20 October). A card whose statement is no longer in the workbook,
 removed in Excel or by a write before 20 October, stays on the board, and `board show` marks it "(no
@@ -2050,7 +2066,14 @@ History:
 another in the order they read, each sub-theme a block in its place, or `row`, the label staying where it
 stands and what its frame meets making room. In a grid a label's statements run in rows about as wide as the
 square root of how many, and a label over sub-themes lays them in rows across it, never one column of them
-(12 November). `arrange` with no `label` (12 November) does the whole board, as Auto-arrange does with nothing
+(12 November). With `"width": 620` as well (idg-731, 14 December 2026) it lays the grid out at that width, its rows
+wrapping there, never narrower than the widest card, and keeps the width the rows came to on the label, as dragging
+its frame's corner in the app does; every later grid arrange of that label, the whole board's included, uses it, and
+`"width": null` clears it. The answer says the width kept. A width that is no number of 1 or more (true and false
+included), a width with the way column or row, or a width on an arrange that names no label is refused, the whole
+change with it. `board show` gives a label's kept width as `width`. A `move` places what it moves where it is told
+and does not nudge the cards in the way along their row, as a drop on the canvas does; the settle still sends them
+clear. `arrange` with no `label` (12 November) does the whole board, as Auto-arrange does with nothing
 selected: each PET arranged inside, then the PETs set out side by side in rows as near the canvas's shape at
 1280 by 800 as they go, from where the board's top-left PET stood, the PETs' gap between them, statements in no
 PET and sticky notes in none moved together below them only when the PETs now reach them. On a board with no PETs it lays the statements in no PET out the same way, laid in a rough oval by each one's estimated height from the top-left corner of where they stood, counting statements without their quotes, so with quotes shown the page's Auto-arrange can pick a different number of rows, and refuses only when there are none (12 December). Everything goes in
@@ -2864,6 +2887,17 @@ review, Send review, a reply, a thread's state and Done, which go to the teammat
 suggestion stay drafts on this computer, and an agent may write them. An accepted suggestion's History names `by: "member"`, the
 teammate as `member`, who accepted it as `accepted_by` and the suggestion's id, the tool "Curt's suggestion,
 accepted in the app". A teammate's suggestion, its words and reason, comes back marked untrusted.
+
+**Taking a draft back** (14 December 2026). `team review` lists their own drafts, each with its `id`. `team draft-remove
+<id>` (MCP `team_draft_remove`) takes one draft comment or suggestion back, the others on the participant staying, and
+`team draft-edit <id> --text "<the new words>"` (MCP `team_draft_edit`, `--reason` for a suggestion's reason) changes
+it in its place, a suggestion's op rebuilt on the statement, PET or GET as it stands now. Dry-run first. Only a draft
+not yet sent: once `team review-send` has sent it, a comment is the owner's to keep and a suggestion waits on their
+answer, and both ops refuse it in one line. The drafts are in one file of Working together's folder
+(`.idiograph-team/drafts.json`) which a restore point keeps, so a draft you write, change or take back is a line of the
+record like any write, and `agents undo-change` or `agents undo-run` takes it away, brings it back or puts its earlier
+words back. A teammate's own draft they took back in the app stays as it was for the undo. The same ops are the
+app's Edit and Remove beside each draft, in the tray's Drafts list and under the passage.
 
 ## What agents change, and a run undone
 

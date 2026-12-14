@@ -136,7 +136,7 @@ def test_themes_feedback(scratch):
           and "thLeaveThemes([leave.dataset.leave])" in js)
     check("every move settles so nothing overlaps, a drop where it is let go and a put back shifting clear",
           "thSettle(TH.v, thSize, opts.settle, was, opts.labels, TH_PASSES, !!opts.stay)" in fn(js, "thDone")
-          and "{ settle: d.moving, stay: true, was: d.was, from: shown, lifted, lean: d.lean }" in fn(js, "thDragEnd")
+          and "{ settle, stay: true, was: d.was, from: shown, lifted, lean: d.lean }" in fn(js, "thDragEnd")
           and "{ settle: [key] }" in fn(js, "thPutBack"))
 
     node = shutil.which("node")

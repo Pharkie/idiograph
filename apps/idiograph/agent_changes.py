@@ -106,6 +106,11 @@ NAMES = "idiograph-names.json"
 # folders never walked: archive copies, which a run only adds to, and every hidden folder, this store and Working
 # together's among them
 SKIP_DIRS = frozenset(("_Archive",))
+# the one file of a hidden folder a restore point keeps (draftwithdraw, 14 December 2026): the drafts a reviewer has not
+# sent, a comment's or a suggestion's, in Working together's folder (`review.DRAFTS`), so an agent's draft, its edit and
+# its removal are changes of the record, undone alone or with their run. It holds nothing a teammate sends, and the
+# rest of the folder, what came and what was sent, is in no restore point
+DRAFTS = ".idiograph-team/drafts.json"
 # A participant's Source folder, every file in it whatever its kind (undosource, 17 November 2026): the transcripts
 # as given to Add transcripts or an import, the raw source workbook, memos, recordings and their offsets, so a run
 # that adds a participant is undone whole. Its files are kept by their contents like the rest, but for a recording
@@ -310,6 +315,16 @@ def tracked(root, since: "Marks | None" = None) -> Marks:
                 got = sha_of(path)
                 if got is not None:
                     out.hashes[rel] = got
+    # the drafts file, in the hidden team folder the walk never enters
+    try:
+        st = (root / DRAFTS).stat()
+    except OSError:
+        return out
+    out[DRAFTS] = [st.st_mtime_ns, st.st_size]
+    if COARSE and (abs(time.time_ns() - st.st_mtime_ns) <= TICK_NS or (since is not None and DRAFTS in since.hashes)):
+        got = sha_of(root / DRAFTS)
+        if got is not None:
+            out.hashes[DRAFTS] = got
     return out
 
 
@@ -1014,6 +1029,7 @@ KIND_SAID = {"project": lambda: i18n.t("agentchanges.kind.project"), "gets": lam
              "trajectories": lambda: i18n.t("agentchanges.kind.trajectories"),
              "codes": lambda: i18n.t("agentchanges.kind.codes"),
              "names": lambda: i18n.t("agentchanges.kind.names"),
+             "drafts": lambda: i18n.t("agentchanges.kind.drafts"),
              "project_files": lambda: i18n.t("agentchanges.kind.project_files")}
 PART_SAID = {"transcript": lambda: i18n.t("agentchanges.part.transcript"),
              "boards": lambda: i18n.t("agentchanges.part.boards"),
@@ -1039,6 +1055,8 @@ def kind_of(rel: str, names: dict) -> tuple[str, str]:
     """A file as a line says it: its kind and whose, ("boards", "Juno"), ("gets", ""), never its folder's second
     name."""
     parts = rel.split("/")
+    if rel == DRAFTS:
+        return "drafts", ""
     if len(parts) == 1:
         return ROOT_KINDS.get(parts[0], "project_files"), ""
     # a root boards file's History, `idiograph-gets.history/<chunk>`, is that file's kind
@@ -1355,6 +1373,14 @@ def through(p, args, run_op, writes: frozenset):
     if key == ("project", "remove"):
         return removing(p, args, run_op)
     via = getattr(args, "via", "") or "cli"
+    # a review file of before that still holds drafts is moved to the drafts file first, outside any run, so the run's
+    # restore point is taken with that file there and its undo never takes the researcher's earlier drafts away
+    # (draftwithdraw2, 14 December 2026)
+    try:
+        import review
+        review.migrate(root)
+    except Exception:  # noqa: BLE001 (a project with no team, or a review file unreadable, is not this write's to stop)
+        pass
     with held(root):
         run = current_run(root, args)
         fresh = run is None

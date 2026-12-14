@@ -181,9 +181,16 @@ def _card(**given) -> dict:
     out = {"key": "", "x": 0, "y": 0, "text": "", "time": "", "sheet": "", "mark": "", "missing": False,
            "stack": "", "edges": 0, "more": False, "quote": "", "why": "", "in": False, "hue": "#8C8C8C", "step": 0,
            "drawn": True, "kind": "es", "badge": "", "case": "", "kicker": "", "desc": "", "from": "", "count": "",
-           "fold": False, "marks": [], "empty": False}
+           "fold": False, "marks": [], "empty": False, "qfrom": ""}
     out.update(given)
     return out
+
+
+def _quote_of(state: dict, key: str) -> dict | None:
+    """A statement's own quote as the board's state keeps it, with its row's timecode where it has none."""
+    row = (state.get("quotes") or {}).get(key.rsplit(":", 1)[0]) or {}
+    q = next((x for x in row.get("quotes") or [] if x.get("key") == key), None)
+    return dict(q, time=q.get("time") or row.get("time") or "") if q else None
 
 
 def typst_data(state: dict, heading: str, *, gets: bool = False, lgets: bool = False, lpets: bool = False,
@@ -214,6 +221,7 @@ def typst_data(state: dict, heading: str, *, gets: bool = False, lgets: bool = F
     stacked = {k for keys in stacks.values() for k in keys}
     parents = {m: g["id"] for g in groups for m in g.get("members") or []}
     raw = state.get("cards") or []
+    by_key = {c["key"]: c for c in raw}
 
     def on_canvas(c: dict) -> bool:
         key = c["key"]
@@ -251,9 +259,20 @@ def typst_data(state: dict, heading: str, *, gets: bool = False, lgets: bool = F
             if held:
                 item.update(stack=i18n.t("themes.stack.count", n=held), edges=min(4, held), more=held > 4)
             if way != "off":
-                kept = (state.get("quotes") or {}).get(f"{c.get('sheet')}:{c.get('row')}") or {}
-                q = next((x for x in kept.get("quotes") or [] if x.get("key") == key), None)
+                # a top carries its stack's chosen quote, a statement's under it, with that one's timecode and
+                # "from ES24" as the card on screen has it (idg-j9g), and its own while the chosen statement has no
+                # quote or its line has gone, as the Word, PDF and draft exports do
+                said = (state.get("stack_quotes") or {}).get(key)
+                said = said if said in (stacks.get(key) or []) else key
+                q = _quote_of(state, said)
+                gone = said != key and (said not in by_key or bool(by_key[said].get("missing")))
+                if said != key and (gone or not bare_quote(q and q.get("text"))):
+                    said, q = key, _quote_of(state, key)
                 item["quote"] = bare_quote(q and q.get("text"))
+                if said != key and item["quote"]:
+                    sid = (state.get("sids") or {}).get(said) or said
+                    item["qfrom"] = " ".join(x for x in (q.get("time") or (by_key.get(said) or {}).get("time") or "",
+                                                         i18n.t("themes.stackquote.from", sid=sid)) if x)
         else:
             item.update(_gets_card(c, state, gets_cases, order, parents, groups, lgets, way, gets_print))
             item["drawn"] = c.get("kind") != "pn" or notes

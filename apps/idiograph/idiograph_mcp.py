@@ -39,7 +39,10 @@ OPERATIONS = {
         "stands for them in the PETs table and the exports, one point said several ways close together in the "
         'transcript kept under the statement that says it best, {"op": "unstack", "items": ["ES79"]} takes one out '
         'again straight after its top, in its top\'s label, and {"op": "top", "item": "ES79"} puts one on top of the stack it '
-        "is in, in its top's place. A stack is one level deep. A close pair that says different things: "
+        "is in, in its top's place, and "
+        '{"op": "stack_quote", "item": "ES80"} makes ES80\'s quote the quote of the stack '
+        "it is in, which its top carries in the PETs table and the exports, naming the top giving it its own again. "
+        "A stack is one level deep. A close pair that says different things: "
         '{"op": "not_same", "items": ["ES11", "ES12"]} marks it Not the same, so the board no longer links the two, and '
         '{"op": "show_again", "items": ["ES11", "ES12"]} takes that off. The sidebar, only when the researcher asks: '
         '{"op": "set_aside", "items": ["ES5"]} sets statements aside, as X does on the canvas, a top taking its stack, '
@@ -165,7 +168,9 @@ TOOLS = [
          "stand refuses the whole change. The board as it stood is kept first in its History, so Restore "
          "undoes the change. The toolbar's tools run last: "
          '{"op": "arrange", "label": "g2", "way": "grid"} arranges a label\'s cards as Auto-arrange does, way grid '
-         '(the default), column or row, and {"op": "arrange", "way": "grid"} with no label the whole board as '
+         '(the default), column or row. With "width": 620 it keeps that width on the label, as dragging its corner '
+         'in the app does, and every grid arrange lays it out at it, "width": null clearing it. '
+         '{"op": "arrange", "way": "grid"} with no label arranges the whole board as '
          "Auto-arrange with nothing selected does, the PETs side by side in rows, every place in the order it reads. "
          "Finish a board you built with it, unless the researcher laid the board out. "
          '{"op": "align", "items": ["ES4", "ES5"], "to": "left"} lines cards up, to left, centre, right, '
@@ -1793,6 +1798,20 @@ TOOLS = [
           "decline": {"type": "boolean", "description": "Decline it: nothing is written."},
           "reason": {"type": "string", "description": "A line saying why, which goes back with the answer."}},
          ["suggestion"], writes="changes"),
+    # a draft taken back or changed before Send review (draftwithdraw, 14 December 2026)
+    mcp.tool("team_draft_remove", "Take back a draft comment or suggestion", ("team", "draft-remove"),
+         "Take back one draft comment or suggestion of the researcher's review, by the id team_review gave, before it is "
+         "sent. The other drafts stay. A comment or suggestion already sent is its owner's and is refused. Undo from "
+         "agent_undo_change or agent_undo_run brings it back. Run dry_run first.",
+         {"draft": dict(mcp.TEXT, description="The draft's id, as team_review gave it.")}, ["draft"], writes="changes"),
+    mcp.tool("team_draft_edit", "Change a draft comment or suggestion", ("team", "draft-edit"),
+         "Change one draft comment or suggestion of the researcher's review in its place, by the id team_review gave, before "
+         "it is sent: the comment's words, or a suggestion's new wording or title and its reason. A comment or "
+         "suggestion already sent is refused. Undo brings the earlier words back. Run dry_run first, and change a "
+         "draft only on their word, in their words.",
+         {"draft": dict(mcp.TEXT, description="The draft's id, as team_review gave it."),
+          "text": {"type": "string", "description": "The new words: the comment, or the suggested wording or title."},
+          "reason": {"type": "string", "description": "A suggestion's new reason."}}, ["draft"], writes="changes"),
 ]
 
 TIMEPOINT = {"type": ["string", "integer"],
@@ -1971,6 +1990,11 @@ def arguments(t: dict, given: dict, args):
         if act in ("suggest", "suggestion-answer"):
             args.board, args.reason = given.get("board") or "", given.get("reason") or ""
             args.suggestion = given.get("suggestion") or ""
+        # a draft taken back or changed (draftwithdraw, 14 December 2026): text and reason as given, None for each left out
+        if act in ("draft-remove", "draft-edit"):
+            args.draft = given.get("draft") or ""
+            args.text = given["text"] if act == "draft-edit" and given.get("text") is not None else None
+            args.reason = given["reason"] if act == "draft-edit" and given.get("reason") is not None else None
     if command == "import":
         args.file, args.columns = given["file"], given.get("columns")
         args.interviewer, args.name = given.get("interviewer"), given.get("name")

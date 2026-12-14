@@ -213,7 +213,7 @@ AGENT_OPS = {
     # Working together's comments and review (wtreview, 8 November 2026)
     "/api/team-review": [("team", "review"), ("team", "ask"), ("team", "comment"), ("team", "review-send"),
                          ("team", "reply"), ("team", "thread"), ("team", "review-done"), ("team", "suggest"),
-                         ("team", "suggestion-answer")],
+                         ("team", "suggestion-answer"), ("team", "draft-remove"), ("team", "draft-edit")],
     "/api/rename": [("participant", "rename")],
     # each participant's picture, label and pen portrait (pbiobuild, 11 November 2026)
     "/api/participant": [("participant", "set"), ("participant", "show")],

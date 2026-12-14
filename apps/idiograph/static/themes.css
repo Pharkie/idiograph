@@ -647,6 +647,20 @@
   font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--hue-base, var(--hue)) 65%, var(--ink)); background: var(--paper);
   border: 1px solid color-mix(in srgb, var(--hue) 70%, transparent); border-radius: var(--th-frame-r);
 }
+/* The grip on a frame's bottom-right corner (idg-731): dragged, it lays what the frame holds out wider or narrower, the
+   cards re-flowing in their order as it goes. Two short strokes in the tint, inside the frame's padding, so it never covers
+   a card; it takes the pointer though the frames do not, and shows only where the board can be changed. */
+.th-grip {
+  position: absolute; right: 1px; bottom: 1px; width: 13px; height: 13px; pointer-events: auto; cursor: nwse-resize;
+  border-bottom-right-radius: calc(var(--th-frame-r) - 2px); opacity: .55; transition: opacity .14s;
+  background:
+    linear-gradient(135deg, transparent 0 46%, color-mix(in srgb, var(--hue) 80%, var(--ink)) 46% 54%, transparent 54% 66%,
+      color-mix(in srgb, var(--hue) 80%, var(--ink)) 66% 74%, transparent 74%);
+}
+.th-frame:hover > .th-grip, .th-grip:hover, .th-gripping .th-grip { opacity: 1; }
+.th-stage.th-gripping, .th-stage.th-gripping * { cursor: nwse-resize !important; }
+.carrying .th-grip, .th-stage.th-viewing .th-grip { display: none; }
+
 /* the theme a drop there joins */
 .th-frame.target { border: 1.5px solid var(--hue); background: color-mix(in srgb, var(--hue) 10%, transparent); }
 .th-frame.target .th-badge { bottom: -8.5px; }
@@ -2903,9 +2917,7 @@ input.tj-title:focus { outline: 0; border-color: var(--field-edge); background: 
 /* Find on a board (find, 13 December 2026): the statement cards and Table rows the Search card's words find, and the one
    in turn from Next and Previous. An outline, so a card's selection, its PET's edge and its lift keep theirs. */
 .th-card.find-hit { outline: 3px solid var(--find-edge); outline-offset: 2px; }
-.th-card.find-hit .th-text { background: var(--find-wash); border-radius: var(--r-tag); }
 .th-card.find-now { outline-width: 4px; outline-color: var(--ink); }
-.tb-st.find-hit, .tb-item.find-hit { background: var(--find-wash); border-radius: 4px; }
 .tb-st.find-now, .tb-item.find-now { outline: 2px solid var(--ink); outline-offset: -2px; }
 
 .tb-words, .tb-quote, [data-trim] { cursor: text; }
@@ -2921,3 +2933,45 @@ input.tj-title:focus { outline: 0; border-color: var(--field-edge); background: 
 .th-aside-head.movable { touch-action: none; cursor: grab; user-select: none; }
 .th-aside-frame.moving { z-index: 9999; pointer-events: auto; background: var(--card); }
 .th-aside-frame.moving .th-aside-head { cursor: grabbing; }
+
+/* A stack's quote (Adam, 12-14 December 2026, idg-j9g, drawings A and C): one list of the stack, the top first and
+   then the statements under it in transcript order, each with its short id and timecode in the mono face, its words,
+   its quote in the reading face in italic, two lines at most, and one round button for the stack's quote. The one
+   chosen carries a rule of the accent down its left and a wash of it. The same list stands in the Inspector under a
+   top's statement, as "Stack of 4", and over the board from the top card's Stack's quote button. */
+.th-sq { margin-top: 18px; }
+.th-sqhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
+.th-sqhead .section-label { margin: 0; }
+.th-sqkicker { margin: 0 0 2px; text-align: right; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--ink-soft); }
+.th-sqlist { list-style: none; margin: 0; padding: 0; display: grid; }
+.th-sqrow { display: grid; grid-template-columns: minmax(0, 1fr) 22px; gap: 10px; padding: 9px 4px 9px 10px;
+  border-top: 1px solid var(--rule); border-left: 3px solid transparent; }
+.th-sqrow.on { border-left-color: var(--hue, var(--accent)); background: color-mix(in srgb, var(--hue, var(--accent)) 8%, transparent); }
+.th-sqbody { min-width: 0; }
+.th-sqmeta { margin: 0 0 2px; font-family: var(--mono); font-size: 10px; color: var(--ink-soft); }
+.th-sqtext { margin: 0 0 4px; font-size: 13px; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.th-sqquote { margin: 0; font-family: var(--serif); font-style: italic; font-size: 13.5px; line-height: 1.4; color: var(--ink-soft);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.th-sqquote.th-qnone { font-family: inherit; font-style: normal; font-size: 12px; }
+/* the round button, drawn: a ring, and a dot of the ink in it when chosen */
+.th-sqpick { flex: none; width: 18px; height: 18px; margin-top: 1px; padding: 0; border-radius: 50%; cursor: pointer;
+  background: var(--card); border: 1.5px solid var(--ink-faint); position: relative; transition: border-color .14s; }
+.th-sqpick:hover:not(:disabled) { border-color: var(--ink); }
+.th-sqpick[aria-checked="true"] { border-color: var(--ink); }
+.th-sqpick[aria-checked="true"]::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--ink); }
+.th-sqpick:disabled { cursor: default; opacity: .45; }
+.th-sqpick:focus-visible { outline: 0; box-shadow: var(--focus-small); }
+/* the card's button beside its count, filled while its list shows, and on a narrow foot, a long timecode or a
+   sheet's name beside it, the foot takes a second line for it rather than running past the card's edge */
+.th-card.stacked .th-foot { flex-wrap: wrap; row-gap: 4px; column-gap: 4px; }
+.th-stackn.th-sqbtn { margin-left: 0; padding: 0 4px; white-space: nowrap; }
+.th-stackn.th-sqbtn.on { background: var(--ink); border-color: var(--ink); color: var(--card); }
+/* the list over the board: the quote's pop-up, a little wider, its list scrolling inside the canvas */
+.th-kqpop.th-sqpop { width: min(360px, calc(100vw - 32px)); }
+.th-kqpop.th-sqpop .th-sqlist { max-height: min(60vh, 520px); overflow-y: auto; }
+.th-kqpop.th-sqpop .th-sqrow:first-child { border-top: 0; }
+/* on the top card, under its quote, whose it is: "17:58 from ES24", quiet, so it is never read as the top's own */
+.th-kq-from { margin: 3px 0 0; padding-left: 10px; font-family: var(--mono); font-size: 10px; line-height: 1.3; color: var(--ink-soft); }
+.th-kq-from .th-time { margin-right: 2px; }
+.th-qfrom { font-family: var(--mono); font-size: 10px; color: var(--ink-soft); }

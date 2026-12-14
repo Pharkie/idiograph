@@ -62,6 +62,7 @@
   "server.board_needs_name_nothing_changed": "A board needs a name, so nothing was changed.",
   "server.another_board_called_already_nothing": "Another board is called {name} already, so nothing was changed.",
   "server.last_board_cannot_deleted_nothing": "The last board cannot be deleted, so nothing was changed.",
+  "server.copy_to_archived_board": "{board} is archived, so nothing was copied. Unarchive it first or copy to an active board.",
   "server.only_active_board_cannot_archived_nothing": "The only active board cannot be archived, so nothing was changed.",
   "server.something_board_can_do_nothing": "That is not something a board can do, so nothing was changed.",
   "server.revision_longer_board_s_history": "That revision is no longer in the board's history, so nothing was changed.",

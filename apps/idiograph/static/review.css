@@ -16,6 +16,14 @@
 .wt-tray[hidden] { display: none; }
 .wt-tray-in { display: flex; align-items: center; gap: 12px; }
 .wt-tray b { color: var(--ink); font-weight: 600; }
+/* the Drafts button's list, under the tray at its right: each draft with Edit and Remove beside it (draftwithdraw) */
+.wt-tray-list { position: absolute; top: 100%; right: var(--gutter); z-index: 5; width: min(480px, calc(100vw - 32px));
+  max-height: 60vh; overflow-y: auto; box-sizing: border-box; display: grid; gap: 10px; padding: 12px; white-space: normal;
+  background: var(--card); border: 1px solid var(--rule-firm); border-radius: var(--r-card); box-shadow: var(--lift); }
+.wt-tray-list[hidden] { display: none; }
+.wt-note .wt-k { display: block; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; font-weight: 600;
+  color: var(--ink-soft); }
+.wt-note .wt-draft { margin: 6px 0 0; }
 .wt-tray button.primary { padding: 5px 12px; font-size: 12.5px; white-space: nowrap; }
 
 /* Comment under a statement, and the box a comment is written in */

@@ -36,8 +36,8 @@ now, and on quit. A new computer on the roster gets every participant this membe
 it is his, at once: the first full copy. With nobody else on the team nothing is sent and nothing waits.
 
 **Taking one in.** A version is applied only when its `n` is higher than the one held, and only from the member who
-works on that participant (another's, or one for a participant this member works on, is dropped and noted in the
-team log). Each file is checked against its SHA-256, written beside its place under a new name and renamed into
+works on that participant (another's is dropped and noted in the team log; his own from another of his computers is
+taken like anyone's, and when both computers changed one version each keeps its work, idg-2v1). Each file is checked against its SHA-256, written beside its place under a new name and renamed into
 place under the case's lock, and left out of the files the app noted as its own writes, so the screens' "changes
 made elsewhere" picks it up as any outside change. A version whose files are the ones here already moves the count
 on and says nothing. Each arrival is kept by participant, with whose it was and when, for the line under the
@@ -115,6 +115,8 @@ MOST_FILE = 200 * 1024 * 1024
 LATER_DAYS = 3
 # seconds a participant's list of recordings is kept between looks when its folders have not changed
 RECORDINGS_KEPT = 300
+# days the page says that a computer's changes and another of the same member's crossed
+CLASH_DAYS = 7
 # a new name beside a file's place, written then renamed into place
 INCOMING = ".incoming"
 GETS = "gets"
@@ -296,7 +298,8 @@ def load_state(root: Path, strict: bool = True) -> dict:
             raise
         data = {}
     data = data if isinstance(data, dict) else {}
-    for key in ("sent", "held", "arrivals", "gave", "recordings", "too_large", "hold", "files_hold", "list_refused", "copying", "rec_copying"):
+    for key in ("sent", "held", "held_by", "clashes", "arrivals", "gave", "recordings", "too_large", "hold", "files_hold",
+                "list_refused", "copying", "rec_copying"):
         data[key] = data.get(key) if isinstance(data.get(key), dict) else {}
     data["copied"] = list(data.get("copied") or [])
     # the computers given every recording. A state from before relayopen has none, and its versions carried the
@@ -501,15 +504,17 @@ def mine(root: Path, data: dict, every: bool = False) -> list[dict]:
     return out
 
 
-def waiting(root: Path, data: dict, state: dict, items: list | None = None) -> list[dict]:
+def waiting(root: Path, data: dict, state: dict, items: list | None = None, forced: bool = True) -> list[dict]:
     """What of this member's has changed since it last went, each item of `mine` (or of `items`, `mine` already
-    read) with its prints."""
+    read) with its prints. With `forced`, one marked to be sent again after two computers crossed (`resend`) is
+    among them though nothing changed; it is not changes here, so `take_version` asks without it."""
     out = []
     for item in mine(root, data) if items is None else items:
-        was = (state["sent"].get(item["what"]) or {}).get("print") or {}
+        sent = state["sent"].get(item["what"]) or {}
+        was = sent.get("print") or {}
         now = prints(item["files"], was)
-        if not same_content(now, was):
-            out.append(dict(item, print=now))
+        if not same_content(now, was) or (forced and sent.get("resend") is True):
+            out.append(dict(item, print=now, resend=bool(forced and sent.get("resend") is True)))
     return out
 
 
@@ -551,7 +556,8 @@ def on_file(exc: Exception) -> Exception:
     return exc
 
 
-def send_one(root: Path, data: dict, dev: dict, way, item: dict, n: int, files_held: bool = False) -> None:
+def send_one(root: Path, data: dict, dev: dict, way, item: dict, n: int, files_held: bool = False,
+             crossed: bool = False) -> None:
     """One version, of a participant or of the GETs board, sealed and sent: its files read under their lock. One
     that needs a blob while files are held raises FilesHeld, and a refusal of its blob is marked `on_file`."""
     team = str(data.get("team") or "")
@@ -562,6 +568,9 @@ def send_one(root: Path, data: dict, dev: dict, way, item: dict, n: int, files_h
     with srv._lock, locks.held(item["lock"]):
         packed, listed = zipped(item["files"])
     body = {"n": int(n), "files": listed}
+    if crossed:
+        # this computer kept its own copy over another computer's of the same member: the other says so where it takes it
+        body["crossed"] = True
     if item["what"] != GETS:
         body["participant"] = item["what"]
     blob = None
@@ -818,7 +827,7 @@ def push(root: Path, now: bool = False, dry_run: bool = False, recordings: bool 
         items = waiting(root, data, state, own)
     items = [item for item in items if state["too_large"].get(item["what"]) != print_key(item["print"])]
     first_left = {item["what"] for item in items if item.get("first")}
-    due = [item for item in items if now or item.get("first") or newest(item["files"]) <= time.time() - WAIT]
+    due = [item for item in items if now or item.get("first") or item.get("resend") or newest(item["files"]) <= time.time() - WAIT]
     # the recordings of this member's own participants, each whose SHA-256 has not gone, every one for a computer
     # that has not had them all (the review's A5: owners send their own, the lead no one else's)
     rec_fresh = [d for d in others if d not in state["rec_copied"]]
@@ -850,7 +859,8 @@ def push(root: Path, now: bool = False, dry_run: bool = False, recordings: bool 
             # another's participant in the lead's first copy keeps the count it came with, so theirs comes after
             n = max(1, int(state["held"].get(what) or 0))
         try:
-            send_one(root, data, dev, way, item, n, files_held=bool(files_held))
+            send_one(root, data, dev, way, item, n, files_held=bool(files_held),
+                     crossed=bool((state["sent"].get(what) or {}).get("crossed")))
         except (WorkbookError, FilesHeld):
             continue
         except Exception as exc:  # noqa: BLE001 - the route's refusal, or no connection
@@ -940,6 +950,7 @@ def push(root: Path, now: bool = False, dry_run: bool = False, recordings: bool 
             state["rec_copying"] = rec_copying
     offline = offline or kept_back
     state["failed"] = now_iso() if offline else ""
+    prune_clashes(state)
     save_state(root, state)
     left = (sum(1 for item in items if item.get("own", True) and item["what"] not in sent_now) + len(read_out(root))
             + recs_left)
@@ -1206,9 +1217,68 @@ def same_files(files: dict[str, bytes], base: Path) -> bool:
     return True
 
 
+def archive_name(archive: Path, name: str, label: str) -> Path:
+    """A file's name in an `_Archive`, `<stem> (<label> <date-time>)<suffix>`, with a number after when the second
+    is taken, so two copies made in a minute each keep a place of their own (as `workbook.archive_copy` does)."""
+    stem, suffix = os.path.splitext(name)
+    label = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", label)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = archive / f"{stem} ({label} {stamp}){suffix}"
+    n = 2
+    while target.exists():
+        target = archive / f"{stem} ({label} {stamp}-{n}){suffix}"
+        n += 1
+    return target
+
+
+def keep_aside(root: Path, base: Path, gets: bool, files: dict[str, bytes], label: str, incoming: bool) -> int:
+    """What differs between a version's files and the ones in place, kept in the `_Archive` (the participant's, the
+    GETs board's at the project's root) before anything is written over: the files in place as they stand, or with
+    `incoming` the version's own files, set aside unwritten. A board file's History chunks are left, as `place`
+    leaves them. Answers how many files were kept."""
+    archive = (Path(root) if gets else Path(base)) / "_Archive"
+    kept = 0
+    for rel, content in sorted(files.items()):
+        parts = PurePosixPath(rel).parts
+        if pack_mod.history_chunk(parts) or pack_mod.gets_chunk(parts):
+            continue
+        target = Path(base) / Path(*parts)
+        try:
+            here = target.read_bytes()
+        except OSError:
+            here = None
+        if here is not None and hashlib.sha256(here).digest() == hashlib.sha256(content).digest():
+            continue
+        if not incoming and here is None:
+            continue
+        archive.mkdir(parents=True, exist_ok=True)
+        tmp = archive_name(archive, parts[-1], label)
+        tmp.write_bytes(content if incoming else here)
+        kept += 1
+    return kept
+
+
+def of_mine(root: Path, data: dict, what: str) -> dict | None:
+    return next((item for item in mine(root, data) if item["what"] == what), None)
+
+
+def device_label(roster: dict, dev_id: str, member: str) -> str:
+    """The name of the computer a version came from as the list of people has it, else its member's."""
+    who, dev = team_mod.device_on(roster, dev_id)
+    name = str((dev or {}).get("name") or "")
+    return name or member_name(roster, member)
+
+
 def take_version(root: Path, data: dict, way, inner: dict, state: dict) -> str:
     """A participant's or the GETs board's version, applied when it is newer and from the member who works on it.
-    Answers what came of it: "applied", "same", "older" or why it was dropped."""
+    Answers what came of it: "applied", "same", "older", "clash" or why it was dropped.
+
+    A version from another of the same member's computers is taken as anyone's is, by its number, with the files it
+    replaces kept in the _Archive first (idg-2v1). When this computer holds changes that have not gone, or has sent a
+    version of that number or higher that this one does not contain, the two computers changed it from one version:
+    neither's work is lost. The lower of the two computers' ids keeps its copy and sends it again, numbered above
+    both, and the other takes the one that came after keeping its own in the _Archive; where the changes had not gone
+    here, they stay and what came is kept in the _Archive. Either way the page says so (`clashes`)."""
     roster = data["roster"]
     body = inner.get("body") if isinstance(inner.get("body"), dict) else {}
     n = body.get("n")
@@ -1231,9 +1301,21 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict) -> str:
     first = inner.get("member") == roster.get("lead") and held_n == 0 and not there
     if not first and inner.get("member") != owner:
         return "not_owner"
-    if not first and owner == str(data.get("member") or ""):
-        return "own"
-    if n <= held_n:
+    me = str(data.get("member") or "")
+    # this member's own work, sent from another of his computers
+    twin = not first and owner == me
+    sender = str(inner.get("device") or "")
+    held_by = str((state["held_by"] or {}).get(what) or "")
+    sent_n = int((state["sent"].get(what) or {}).get("n") or 0) if twin else 0
+    stale = n <= max(held_n, sent_n)
+    # a number held or sent already is news only where this computer sent it itself, between held and sent, or, on
+    # another install, the same number from a computer other than the one the held one came from: two computers
+    # crossed. A lower number, or the same one sent again, is only late
+    if twin:
+        contested = stale and n > held_n
+    else:
+        contested = stale and n == held_n and bool(held_by and sender and sender != held_by)
+    if stale and not contested:
         return "older"
     listed = body.get("files") if isinstance(body.get("files"), list) else []
     names = [str((f or {}).get("name") or "") for f in listed]
@@ -1244,20 +1326,89 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict) -> str:
     lock = locks.root_lock(root) if gets else base / "Working" / locks.NAME
     if not gets:
         (base / "Working").mkdir(parents=True, exist_ok=True)
+    unsent = False
+    if twin and there:
+        item = of_mine(root, data, what)
+        unsent = bool(item and waiting(root, data, state, [item], forced=False))
+    # a version made on the files this computer last sent is no crossing, whatever has changed here since: the
+    # re-send after a crossing, the first copy's bump, the project's restart (the review's REAL 2)
+    prior = state["sent"].get(what) or {}
+    base_print = {k: v[2] for k, v in (prior.get("print") or {}).items() if isinstance(v, list) and len(v) == 3}
+    on_base = twin and bool(base_print) and {rel: hashlib.sha256(c).hexdigest() for rel, c in files.items()} == base_print
+    crossed = (contested or unsent) and not on_base
+    tell = {"member": str(inner.get("member") or ""), "device": sender, "n": n, "at": now_iso(),
+            "computer": device_label(roster, sender, str(inner.get("member") or ""))}
     with srv._lock, locks.held(lock):
-        if same_files(files, base):
-            state["held"][what] = n
+        if same_files(files, base) or on_base:
+            state["held"][what] = max(held_n, n)
+            state["held_by"][what] = sender
+            if twin:
+                # what is here is what he holds, or what the changes here were made on: the count moves on, so the
+                # next one goes above it, and nothing is sent twice
+                state["sent"][what] = dict(prior, n=max(n, int(prior.get("n") or 0))) if on_base and not same_files(files, base) \
+                    else {"n": max(n, int(prior.get("n") or 0)), "print": prints([(base / Path(*PurePosixPath(rel).parts), rel)
+                                                                                 for rel in files], {}), "at": now_iso()}
             return "same"
+        if crossed:
+            # keep this computer's copy when it has changes that have not gone, or sent a number above; between
+            # two that sent the same number the lower id keeps, the same answer on both
+            keep = bool(unsent or not twin or n < sent_n or str((team_mod.device() or {}).get("id") or "") < sender)
+            if keep:
+                keep_aside(root, base, gets, files, f"from {tell['computer']} n{n}", incoming=True)
+                if twin:
+                    state["held"][what] = max(held_n, n)
+                    if unsent or n >= sent_n:
+                        # sent again, numbered above both, so the other computer takes it and keeps its own aside
+                        state["sent"][what] = {"n": max(int(prior.get("n") or 0), n), "print": prior.get("print") or {},
+                                               "at": now_iso(), "crossed": True, "resend": True}
+                    state["clashes"][what] = dict(tell, kept="yours")
+                    log_clash(root, "kept", what, sender)
+                else:
+                    # not this member's: the other's copy is set aside and the log says so, nothing on the page
+                    log_clash(root, "aside", what, sender)
+                return "clash"
+            keep_aside(root, base, gets, files, "before the other computer's n%d" % n, incoming=False)
+            state["clashes"][what] = dict(tell, kept="theirs")
+            log_clash(root, "taken", what, sender)
+        elif twin and there and body.get("crossed") is True:
+            # the other computer kept its own copy over this one's: this one's is put aside, and said here
+            if keep_aside(root, base, gets, files, "before the other computer's n%d" % n, incoming=False):
+                state["clashes"][what] = dict(tell, kept="theirs")
+                log_clash(root, "taken", what, sender)
         place(files, base)
-    state["held"][what] = n
-    if owner == str(data.get("member") or ""):
-        # his own participant's first copy: what came is what he holds, so nothing waits to go back
-        prior = (state["sent"].get(what) or {})
+    state["held"][what] = max(n, held_n)
+    state["held_by"][what] = sender
+    if owner == me:
+        # his own participant's copy, or from his other computer: what came is what he holds, so nothing waits to go back
         on_disk = [(base / Path(*PurePosixPath(rel).parts), rel) for rel in files]
         state["sent"][what] = {"n": max(n, int(prior.get("n") or 0)), "print": prints(on_disk, {}), "at": now_iso()}
     elif not first:
         state["arrivals"][what] = {"member": str(inner.get("member") or ""), "at": now_iso(), "n": n}
     return "applied"
+
+
+def log_clash(root: Path, how: str, what: str, device_from: str) -> None:
+    """Two computers of one member crossed, noted in `.idiograph-team/log.jsonl` as a clash, not as a message dropped:
+    `kept` (this computer kept its own), `taken` (it took the other's, its own set aside), `aside` (another install
+    set the second of two equal numbers aside)."""
+    folder = Path(root) / team_mod.LOG_DIR
+    try:
+        folder.mkdir(exist_ok=True)
+        with open(folder / "log.jsonl", "a", encoding="utf-8", newline="\n") as out:
+            out.write(json.dumps({"at": now_iso(), "clash": how, "what": what, "device": device_from}) + "\n")
+    except OSError:
+        pass
+
+
+def prune_clashes(state: dict) -> None:
+    """The page's lines about two computers crossing, those past their days taken away."""
+    for what, came in list(state["clashes"].items()):
+        try:
+            at = datetime.fromisoformat(str((came or {}).get("at")))
+        except (ValueError, TypeError):
+            at = None
+        if at is None or datetime.now(timezone.utc) - at.astimezone(timezone.utc) > timedelta(days=CLASH_DAYS):
+            state["clashes"].pop(what, None)
 
 
 def builds() -> None:
@@ -1380,7 +1531,7 @@ def take_one(root: Path, data: dict, dev: dict, way, team: str, state: dict, sen
             came_of = take_version(root, data, way, inner, state)
             if came_of == "applied":
                 applied.append(GETS if kind == "gets_version" else str(inner["body"]["participant"]))
-            elif came_of not in ("same", "older"):
+            elif came_of not in ("same", "older", "clash"):
                 team_mod.note_dropped(root, came_of, str(inner.get("device") or ""))
             return team_on(root) or data
         if kind == "recording":
@@ -1551,6 +1702,20 @@ def status(root: Path) -> dict | None:
                          "participant": "" if what == GETS else pseudonym(label_of(root, what)),
                          "gets": what == GETS, "at": at.isoformat()})
     arrivals.sort(key=lambda a: a["at"], reverse=True)
+    # two computers of one member changed a participant from one version: a copy kept in its _Archive, said for a
+    # week (idg-2v1)
+    clashes = []
+    for what, came in state["clashes"].items():
+        try:
+            at = datetime.fromisoformat(str(came.get("at")))
+        except (ValueError, TypeError):
+            continue
+        if datetime.now(timezone.utc) - at.astimezone(timezone.utc) > timedelta(days=CLASH_DAYS):
+            continue
+        clashes.append({"name": member_name(roster, str(came.get("member") or "")), "computer": str(came.get("computer") or ""),
+                        "participant": "" if what == GETS else pseudonym(label_of(root, what)),
+                        "gets": what == GETS, "at": at.isoformat(), "kept": str(came.get("kept") or "yours")})
+    clashes.sort(key=lambda a: a["at"], reverse=True)
     # what the lead handed this member today, still his (teamsmall)
     gave = []
     for what, over in state["gave"].items():
@@ -1591,7 +1756,7 @@ def status(root: Path) -> dict | None:
         held = list_refused_line(state)
     lead = me == str(roster.get("lead") or "")
     # the lead's line for a project gone from the relay carries Start it again (relayrestart)
-    return {"tags": tags, "arrivals": arrivals, "gave": gave, "lead": lead,
+    return {"tags": tags, "arrivals": arrivals, "clashes": clashes, "gave": gave, "lead": lead,
             "waiting": count, "offline": bool(state.get("failed")) and count > 0,
             "held": held, "too_large": too_large_line(root, data, state),
             "restart": (gone or unfinished) and lead and str(data.get("route") or "relay") == "relay"}

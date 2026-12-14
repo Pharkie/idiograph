@@ -128,6 +128,70 @@ try {
   out.step.inView = await p.evaluate(() => { const el = document.querySelector('#th-world .find-now'); const r = el.getBoundingClientRect(); const s = document.getElementById('th-stage').getBoundingClientRect(); return r.left >= s.left - 2 && r.right <= s.right + 2 && r.top >= s.top - 2 && r.bottom <= s.bottom + 2; });
   out.step.panned = out.step.panned && out.step.inView;
 
+
+  // only the matched letters are marked inside a card (find, idg-huy, 14 December 2026): "regre" in "Regretting", no wash over the text
+  const kinds = () => p.evaluate(() => {
+    const cs = getComputedStyle;
+    const hits = [...document.querySelectorAll('#th-world .th-card.find-hit')];
+    const now = document.querySelector('#th-world .th-card.find-now');
+    const clear = (bg) => bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent';
+    return {
+      hits: hits.length,
+      okMarks: hits.every((h) => { const m = [...h.querySelectorAll('.th-text mark')]; return m.length >= 1 && m.every((x) => x.textContent.toLowerCase() === SEARCH.q.trim().toLowerCase()); }),
+      washOff: hits.every((h) => clear(cs(h.querySelector('.th-text')).backgroundColor)),
+      textKept: hits.every((h) => h.querySelector('.th-text').textContent === TH.v.cards[h.dataset.key || Object.keys(TH.v.cards).find((k) => TH.els.cards[k] === h)].text),
+      outline: hits.every((h) => cs(h).outlineStyle === 'solid' && parseFloat(cs(h).outlineWidth) >= 3),
+      nowDark: !!now && cs(now).outlineColor !== cs(hits.find((h) => h !== now) || now).outlineColor || hits.length < 2,
+      saved: JSON.stringify(TH.v).includes('search-mark'),
+    };
+  });
+  await type('regre');
+  await until('regre found', () => document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
+  const regre = await p.evaluate(() => {
+    const hit = [...document.querySelectorAll('#th-world .th-card.find-hit')].find((h) => /regretting/i.test(h.querySelector('.th-text').textContent));
+    const t = hit && hit.querySelector('.th-text');
+    return { cards: document.querySelectorAll('#th-world .th-card.find-hit').length, has: !!hit, marks: t ? [...t.querySelectorAll('mark')].map((m) => m.textContent) : [], text: t ? t.textContent : '', bg: t ? getComputedStyle(t).backgroundColor : '', markBg: t && t.querySelector('mark') ? getComputedStyle(t.querySelector('mark')).backgroundColor : '' };
+  });
+  out.regre = { ...regre, ...(await kinds()) };
+  if (shots) {
+    // the board at a reading zoom, the first card found brought to the middle, two more in view
+    await p.evaluate(() => { TH.view = { x: TH.view.x, y: TH.view.y, z: 0.9 }; thView(); document.getElementById('search-next').click(); });
+    await until('regre step', () => TH.find.at === 0);
+    await p.wait(400); await p.shot(`${shots}/find-regre-canvas.png`);
+  }
+  // the Table: the letters only, the row in turn marked, no wash on the row
+  await p.evaluate(() => thFace('table'));
+  await until('table marked', () => document.querySelectorAll('#th-table .find-hit .tb-words mark').length > 0);
+  await p.evaluate(() => { document.getElementById('search-next').click(); });
+  await until('table in turn', () => document.querySelectorAll('#th-table .find-now').length > 0);
+  out.regreTable = await p.evaluate(() => {
+    const rows = [...document.querySelectorAll('#th-table .find-hit')];
+    const clear = (bg) => bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent';
+    const w = rows.map((r) => r.querySelector('.tb-words')).filter(Boolean);
+    return { rows: rows.length, onlyLetters: w.every((e) => [...e.querySelectorAll('mark')].every((m) => m.textContent.toLowerCase() === 'regre') && e.querySelector('mark')), rowClear: rows.every((r) => clear(getComputedStyle(r).backgroundColor)), wordsClear: w.every((e) => clear(getComputedStyle(e).backgroundColor)), now: document.querySelectorAll('#th-table .find-now').length, nowOutline: (() => { const n = document.querySelector('#th-table .find-now'); return n ? getComputedStyle(n).outlineStyle : ''; })() };
+  });
+  if (shots) {
+    await p.wait(300); await p.shot(`${shots}/find-regre-table.png`);
+  }
+  await p.evaluate(() => thFace('canvas'));
+  await until('canvas marked again', () => document.querySelectorAll('#th-world .th-card.find-hit mark').length > 0);
+  // a double click while Find is open: the box holds the plain statement, and letting go leaves no mark in the data
+  out.edit = await p.evaluate(async () => {
+    const hit = document.querySelector('#th-world .th-card.find-hit');
+    const key = Object.keys(TH.els.cards).find((k) => TH.els.cards[k] === hit);
+    await thCardEditOpen(key);
+    const box = TH.cardEdit && TH.cardEdit.box;
+    const r = { opened: !!box, plain: !!box && box.value === TH.v.cards[key].text && !/</.test(box.value) && !/search-mark/.test(box.value) };
+    thCardEditDone(false);
+    r.dataClean = !JSON.stringify(TH.v).includes('search-mark');
+    return r;
+  });
+  await until('marks back after the edit', () => document.querySelectorAll('#th-world .th-card.find-hit mark').length > 0);
+  const originals = await p.evaluate(() => { const o = {}; for (const el of document.querySelectorAll('#th-world .th-card .th-text')) o[el.closest('.th-card').id || el.textContent] = el.textContent; return o; });
+  out.marked = { before: Object.keys(originals).length };
+  await type(pick.stem);
+  await until('stem again', () => document.querySelectorAll('#th-world .find-hit').length > 0);
+
   // the ways out: Escape, the close button, a click outside, each takes the wash off
   out.gone = {};
   const gone = async (name, way) => {
@@ -141,6 +205,11 @@ try {
   await gone('close', () => p.evaluate(() => document.getElementById('search-close').click()));
   await openCard(); await until('washed again', () => document.querySelectorAll('#th-world .find-hit').length > 0);
   await gone('outside', () => p.evaluate(() => document.getElementById('th-stage').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))));
+
+  out.afterClose = await p.evaluate((o) => {
+    const now = {}; for (const el of document.querySelectorAll('#th-world .th-card .th-text')) now[el.closest('.th-card').id || el.textContent] = el.textContent;
+    return { marks: document.querySelectorAll('#th-stage mark, #th-table mark, [data-find-plain]').length, same: Object.keys(o).every((k) => now[k] === o[k]), n: Object.keys(now).length };
+  }, originals);
 
   // the close button: named, and the caret back where it was (the bar's Search button, opened from it by a click)
   await p.evaluate(() => { const bt = document.getElementById('th-search'); bt.focus(); bt.click(); });

@@ -1065,6 +1065,14 @@ function wtPageDraw(team) {
     said.push(['', WT_DOWN, came.gets ? t('team.page.came_in_gets', { name: came.name, time: at })
       : t('team.page.came_in', { name: came.name, participant: came.participant, time: at })]);
   }
+  // two computers of one member changed a participant from one version: which was kept, and where the other is (idg-2v1)
+  for (const c of team.clashes || []) {
+    const kept = c.kept === 'yours';
+    const text = kept
+      ? (c.gets ? t('team.page.clash_kept_gets', { computer: c.computer }) : t('team.page.clash_kept', { computer: c.computer, participant: c.participant }))
+      : (c.gets ? t('team.page.clash_taken_gets', { computer: c.computer }) : t('team.page.clash_taken', { computer: c.computer, participant: c.participant }));
+    said.push(['', WT_UP, text]);
+  }
   // what was handed to this member today, and the invites that have been answered (teamsmall)
   for (const gave of team.gave || []) {
     said.push(['', WT_DOWN, gave.gets ? t('team.page.gave_gets', { name: gave.name })

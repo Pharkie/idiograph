@@ -131,6 +131,8 @@ def themes_items(workbook: Path, labels: str) -> list[dict]:
         groups = [g for g in board.get("groups") or [] if isinstance(g, dict) and g.get("id")]
         order = {gid: n for n, gid in enumerate(marks)}
         go = {"screen": "pets", "board": bid}
+        if th.archived_of(board):
+            go["archived"] = True
         for n, g in enumerate(groups):
             gid = str(g["id"])
             depth, mark = marks.get(gid, (0, ""))
@@ -169,6 +171,8 @@ def gets_items(path: Path) -> list[dict]:
         name = " ".join(str(board.get("name") or gets_mod.FIRST_NAME).split())
         head = f"GETs · {name}"
         go = {"screen": "gets", "board": bid}
+        if th.archived_of(board):
+            go["archived"] = True
         groups = [g for g in board.get("groups") or [] if isinstance(g, dict) and g.get("id")]
         titles = {}
         for n, g in enumerate(groups):

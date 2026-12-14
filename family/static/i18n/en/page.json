@@ -13,6 +13,7 @@
   "page.search.label": "Search",
   "page.search.title": "Search (Cmd + F)",
   "page.search.in": "Search in",
+  "page.search.archived": "Archived",
   "page.search.whole_word": "Whole word",
   "page.search.match_case": "Match case",
   "page.search.more": "More",

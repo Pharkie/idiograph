@@ -28,6 +28,8 @@ const RVW = {
   editor: null,      // the comment or suggestion being written, { kind, key, words, time, label, line, board, suggest }
   reply: null,       // the reply box open on the card, by thread id
   decline: null,     // the suggestion whose Decline asks why, on the card, by id
+  edit: null,        // the draft whose words are being changed, { id }, in the tray's list or under the passage
+  list: false,       // the tray's list of drafts open
   review: null,      // the review open on the card
   rows: new Map(),   // each project's state on Home, by its id
   rowAsk: new Map(),
@@ -194,8 +196,114 @@ function rvwTrayDraw() {
     if (tray.previousElementSibling !== dock) dock.after(tray);
     tray.hidden = false;
   }
+  if (typeof rvwListDraw === 'function') rvwListDraw(drafts, offered);
   if (typeof measureBand === 'function') measureBand();
   if (typeof thBandMeasure === 'function' && $('th-band')) thBandMeasure();
+}
+
+/* ── taking a draft back, or changing it (draftwithdraw, 14 December 2026) ──
+   Each draft, a comment or a suggestion not yet sent, stands in the tray's list and under its passage with Edit and
+   Remove beside it. Edit opens its words in its place, with Cancel and Save; Remove goes at once, as the app's other
+   removals do, with the foot's Undo, which writes the draft again. Only drafts have them: what is sent is its owner's. */
+
+/* the draft as one note: what it is on (in the tray's list), its words, and Edit and Remove, or its words open */
+function rvwDraftHtml(d, sug, head) {
+  const id = escAttr(d.id);
+  const words = sug ? d.suggested : d.text;
+  const quote = sug ? d.seen : d.quote;
+  const k = sug ? (d.on === 'statement' ? 'review.page.your_wording' : 'review.page.your_title') : 'review.page.your_comment';
+  const label = head ? `<span class="wt-k">${esc(sug ? rvwSuggestHead(d) : rvwHead({ on: d.on, label: d.label, time: d.time }))}</span>` : '';
+  const quoted = quote ? `<span class="wt-on">${esc(!sug && d.on === 'passage' ? `"${quote}"` : quote)}</span>` : '';
+  if (RVW.edit && RVW.edit.id === d.id) {
+    // the draft being changed stands in the tray's list and under its passage at once, so each box has an id of its
+    // own place, and Save reads the boxes of the note it was pressed in
+    const at = head ? 'l' : 'e';
+    return `<div class="wt-note" data-draft="${id}">${label}${quoted}<div class="wt-draft"><label class="wt-d-label" for="wt-edit-${at}">${esc(t(k))}</label>`
+      + `<textarea id="wt-edit-${at}" class="wt-edit-box" rows="2">${esc(words)}</textarea>`
+      + (sug ? `<label class="wt-d-why" for="wt-edit-why-${at}">${esc(t('review.page.why'))}</label><textarea id="wt-edit-why-${at}" class="wt-edit-why" rows="1">${esc(d.reason || '')}</textarea>` : '')
+      + `<div class="wt-d-acts"><button type="button" class="ghost small" data-wt="edit-cancel">${esc(t('review.page.cancel'))}</button>`
+      + `<button type="button" class="ghost small" data-wt="edit-save" data-draft="${id}">${esc(t('review.page.save'))}</button></div></div></div>`;
+  }
+  const said = sug ? `<p class="wt-said"><b>${esc(t(k))}:</b> ${esc(words)}</p>${d.reason ? `<p class="wt-said">${esc(d.reason)}</p>` : ''}`
+    : `<p class="wt-said"><b>${esc(t('review.page.you'))}:</b> ${esc(words)}</p>`;
+  return `<div class="wt-note" data-draft="${id}">${label}${quoted}${said}<div class="wt-i-acts">`
+    + `<button type="button" class="ghost small" data-wt="edit" data-draft="${id}">${esc(t('review.page.edit'))}</button>`
+    + `<button type="button" class="ghost small" data-wt="remove" data-draft="${id}" data-sug="${sug ? '1' : ''}">${esc(t('review.page.remove'))}</button></div></div>`;
+}
+
+/* the tray's Drafts button and its list: every draft on this participant, a comment's or a suggestion's */
+function rvwListDraw(drafts, offered) {
+  const list = $('wt-tray-list');
+  const btn = $('wt-tray-drafts');
+  if (!list || !btn) return;
+  const open = RVW.list && (drafts.length || offered.length) && !$('wt-tray').hidden;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  list.hidden = !open;
+  if (!open) { if (RVW.edit && !rvwEditHere()) RVW.edit = null; list.innerHTML = ''; return; }
+  const html = drafts.map((d) => rvwDraftHtml(d, false, true)).join('') + offered.map((s) => rvwDraftHtml(s, true, true)).join('');
+  const typing = list.contains(document.activeElement) && /TEXTAREA/.test(document.activeElement.tagName);
+  if (typing && list.innerHTML && html.includes('<textarea')) return;
+  list.innerHTML = html;
+}
+
+/* whether the draft being changed is standing in the page now */
+function rvwEditHere() {
+  if (!RVW.edit || !RVW.st) return false;
+  return (RVW.st.drafts || []).concat(RVW.st.suggested || []).some((d) => d.id === RVW.edit.id);
+}
+
+function rvwDraftOf(id) {
+  const d = (RVW.st.drafts || []).find((x) => x.id === id);
+  if (d) return { d, sug: false };
+  const s = (RVW.st.suggested || []).find((x) => x.id === id);
+  return s ? { d: s, sug: true } : null;
+}
+
+async function rvwDraftSave(id, note) {
+  const found = rvwDraftOf(id);
+  const box = note ? note.querySelector('.wt-edit-box') : null;
+  if (!found || !box || RVW.busy) return;
+  const text = box.value.trim();
+  if (!text) { box.focus(); return; }
+  RVW.busy = true;
+  try {
+    const body = Object.assign({ op: 'draft_edit', draft: id, text }, rvwBody());
+    const why = note.querySelector('.wt-edit-why');
+    if (found.sug && why) body.reason = why.value.trim();
+    const done = await rvwCall(body);
+    RVW.edit = null;
+    say((done.changes || [])[0] || '');
+  } catch (err) {
+    say(err.message, 9000);
+  } finally {
+    RVW.busy = false;
+    await rvwTick();
+  }
+}
+
+/* Remove goes at once, and Undo puts the draft back exactly as it was, its id and its agent mark kept, by the screen
+   it was removed on, not the one in view when Undo is pressed */
+async function rvwDraftRemove(id) {
+  const found = rvwDraftOf(id);
+  if (!found || RVW.busy) return;
+  const { sug } = found;
+  const from = rvwBody();
+  RVW.busy = true;
+  try {
+    const gone = await rvwCall(Object.assign({ op: 'draft_remove', draft: id }, from));
+    if (RVW.edit && RVW.edit.id === id) RVW.edit = null;
+    sayUndo(t(sug ? 'review.page.suggestion_removed' : 'review.page.comment_removed'), async () => {
+      try {
+        await rvwCall(Object.assign({ op: 'draft_restore', draft_kind: sug ? 'suggestion' : 'comment', was: gone.was }, from));
+      } catch (err) { say(err.message, 9000); }
+      rvwTick();
+    });
+  } catch (err) {
+    say(err.message, 9000);
+  } finally {
+    RVW.busy = false;
+    await rvwTick();
+  }
 }
 
 async function rvwSend() {
@@ -416,16 +524,16 @@ function rvwEsDraw() {
   const drafts = (RVW.st.drafts || []).filter((d) => d.case === RVW.st.case && (d.on === 'passage' || d.on === 'statement') && here(d.key));
   const threads = (RVW.st.threads || []).filter((th) => th.case === RVW.st.case && here(th.key) && th.status !== 'resolved');
   let html = '';
-  html += drafts.map((d) => `<div class="wt-note">${d.quote ? `<span class="wt-on">${esc(d.on === 'passage' ? `"${d.quote}"` : d.quote)}</span>` : ''}`
-    + `<p class="wt-said"><b>${esc(t('review.page.you'))}:</b> ${esc(d.text)}</p></div>`).join('');
+  html += drafts.map((d) => rvwDraftHtml(d, false, false)).join('');
   html += threads.map((th) => rvwThreadHtml(th, false)).join('');
   // his own suggestions on this passage's statements: a draft, then sent with its answer once it comes, a
   // declined one staying
   const mine = (RVW.st.suggested || []).concat(RVW.st.suggestions || [])
     .filter((s) => s.case === RVW.st.case && s.on === 'statement' && here(s.key));
-  html += mine.map((s) => `<div class="wt-note"><span class="wt-on">${esc(s.seen)}</span>`
+  html += mine.map((s) => (s.status === 'draft' ? rvwDraftHtml(s, true, false)
+    : `<div class="wt-note"><span class="wt-on">${esc(s.seen)}</span>`
     + `<p class="wt-said"><b>${esc(t('review.page.your_wording'))}:</b> ${esc(s.suggested)}</p>`
-    + (s.status === 'draft' ? '' : `<p class="wt-said wt-answer">${esc(rvwMineSaid(s))}</p>`) + '</div>').join('');
+    + `<p class="wt-said wt-answer">${esc(rvwMineSaid(s))}</p></div>`)).join('');
   // the box keeps what is typed in it while the screen asks again
   const typing = box.contains(document.activeElement) && /TEXTAREA/.test(document.activeElement.tagName);
   if (typing && box.innerHTML && html.includes('<textarea')) return;
@@ -639,6 +747,10 @@ function rvwClick(e) {
   const act = b.dataset.wt;
   if (act === 'cancel') rvwEditorClose();
   else if (act === 'add') rvwAdd();
+  else if (act === 'edit') { RVW.edit = { id: b.dataset.draft }; rvwDraw(); const box = $(b.closest('#wt-tray-list') ? 'wt-edit-l' : 'wt-edit-e'); if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }
+  else if (act === 'edit-cancel') { RVW.edit = null; if (document.activeElement) document.activeElement.blur(); rvwDraw(); }
+  else if (act === 'edit-save') rvwDraftSave(b.dataset.draft, b.closest('.wt-note'));
+  else if (act === 'remove') rvwDraftRemove(b.dataset.draft);
   else if (act === 'reply') { RVW.reply = b.dataset.thread; rvwDraw(); rvwReviewDraw(); const box = $('wt-reply'); if (box) box.focus(); }
   else if (act === 'reply-cancel') { RVW.reply = null; if (document.activeElement) document.activeElement.blur(); rvwEsDraw(); rvwReviewDraw(); }
   else if (act === 'reply-send') {
@@ -666,12 +778,18 @@ function rvwKeys(e) {
   if (RVW.reply && document.activeElement && document.activeElement.id === 'wt-reply') {
     e.preventDefault(); RVW.reply = null; document.activeElement.blur(); rvwEsDraw(); rvwReviewDraw(); return true;
   }
+  if (RVW.edit && document.activeElement && /^wt-edit/.test(document.activeElement.id)) {
+    e.preventDefault(); RVW.edit = null; document.activeElement.blur(); rvwDraw(); return true;
+  }
   if (RVW.decline && document.activeElement && document.activeElement.id === 'wt-no-why') {
     e.preventDefault(); RVW.decline = null; document.activeElement.blur(); rvwReviewDraw(); return true;
   }
   if ($('wt-review') && !$('wt-review').hidden) { e.preventDefault(); rvwReviewClose(); return true; }
   if ($('wt-ask') && !$('wt-ask').hidden) { e.preventDefault(); hide('wt-ask'); return true; }
   if (RVW.editor) { e.preventDefault(); rvwEditorClose(); return true; }
+  if (RVW.list && $('wt-tray-list') && !$('wt-tray-list').hidden && !RVW.editor) {
+    e.preventDefault(); RVW.list = false; rvwDraw(); if ($('wt-tray-drafts')) $('wt-tray-drafts').focus(); return true;
+  }
   return false;
 }
 
@@ -681,6 +799,8 @@ function rvwBoot() {
   $('wt-ask-go').onclick = () => rvwAskGo();
   $('wt-ask-who').addEventListener('change', rvwAskLabel);
   $('wt-tray-send').onclick = () => rvwSend();
+  $('wt-tray-drafts').onclick = () => { RVW.list = !RVW.list; rvwDraw(); };
+  $('wt-tray-list').addEventListener('click', rvwClick);
   $('wt-line-review').onclick = () => rvwReviewOpen($('wt-line').dataset.review);
   $('wt-rv-close').onclick = () => rvwReviewClose();
   $('wt-rv-done').onclick = () => rvwDone();

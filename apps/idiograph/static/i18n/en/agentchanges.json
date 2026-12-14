@@ -39,6 +39,7 @@
   "agentchanges.kind.trajectories": "Trajectories",
   "agentchanges.kind.codes": "the code list",
   "agentchanges.kind.names": "the list of names to replace",
+  "agentchanges.kind.drafts": "the drafts of a review",
   "agentchanges.kind.project_files": "the project's own files",
   "agentchanges.part.transcript": "transcript",
   "agentchanges.part.boards": "boards",

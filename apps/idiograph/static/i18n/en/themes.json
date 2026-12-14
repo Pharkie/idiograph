@@ -59,6 +59,8 @@
     "one": "One quote picked",
     "other": "{n} quotes picked"
   },
+  "themes.grip.tip": "Drag to lay its cards out wider or narrower",
+  "themes.step.resized": "Resized {label}",
   "themes.label.arrange_tip": "Auto-arrange: lay out its cards under the label the way you last chose, in their current order",
   "themes.label.arrange_label": "Auto-arrange",
   "themes.label.delete_tip": "Delete this label. What it holds stays on the canvas.",
@@ -77,6 +79,16 @@
     "other": "Stack the other {n} under this one"
   },
   "themes.stack.select_two": "Select two statements or more, then press S.",
+  "themes.stackquote.button": "Stack's quote",
+  "themes.stackquote.button_tip": "Choose the stack's quote from any statement in it",
+  "themes.stackquote.head": "Stack's quote",
+  "themes.stackquote.stack_of": {
+    "one": "Stack of {n}",
+    "other": "Stack of {n}"
+  },
+  "themes.stackquote.from": "from {sid}",
+  "themes.stackquote.pick_label": "Make {sid}'s quote the stack's quote",
+  "themes.stackquote.pick_tip": "Make this the stack's quote",
   "themes.pair.same": "Same passage",
   "themes.pair.rows": {
     "one": "{n} row apart",
@@ -242,6 +254,7 @@
   "themes.step.removed_missing": "Removed a missing card",
   "themes.step.picked": "Picked a quote",
   "themes.step.unpicked": "Took a pick off",
+  "themes.step.stack_quote": "Chose the stack's quote",
   "themes.step.joined": "Joined {label}",
   "themes.step.moved": {
     "one": "Moved one item",
@@ -348,6 +361,7 @@
   "themes.board.tip": "{name}. Boards (V)",
   "themes.board.tip_current": "{name} is the primary board. Boards (V)",
   "themes.board.active_boards": "Active boards",
+  "themes.board.archived_mark": "Archived",
   "themes.board.archived_fold": "Archived boards ({n})",
   "themes.board.archive": "Archive",
   "themes.board.archive_last_tip": "The only active board cannot be archived",
@@ -523,6 +537,7 @@
   "themes.menu.delete_label": "Delete this label",
   "themes.menu.group": "Group",
   "themes.menu.ungroup": "Ungroup",
+  "themes.menu.others_archived": "The other boards are archived. Unarchive one from the board menu to copy to it.",
   "themes.menu.no_other_board": "There is no other board. Duplicate this one or make a new one from the board menu.",
   "themes.menu.its_colour": "Its colour",
   "themes.copy.head": "Copy {label} to",

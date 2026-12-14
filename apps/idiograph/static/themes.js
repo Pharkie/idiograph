@@ -181,6 +181,7 @@ function thTopOf(v, key) {
 }
 function thStacksTidy(v) {
   for (const top of Object.keys(thStacks(v))) if (!v.stacks[top].length) delete v.stacks[top];
+  thStackQuotesTidy(v);
 }
 
 /* `items` stacked under `top`, as a drop on its middle or S does: each leaves its label, the bin or
@@ -230,10 +231,58 @@ function thMakeTop(v, key) {
   const rest = [top].concat(v.stacks[top].filter((k) => k !== key));
   delete v.stacks[top];
   v.stacks[key] = rest;
+  // a quote chosen from another statement stays the stack's under its new top, and one chosen from the new top is
+  // its own now. With none chosen the stack's quote is its top's own, so it follows the new top
+  const chosen = thStackQuotes(v)[top];
+  if (v.stack_quotes) delete v.stack_quotes[top];
+  if (chosen && chosen !== key) v.stack_quotes[key] = chosen;
   for (const g of v.groups) g.members = g.members.map((m) => (m === top ? key : m));
   v.discarded = v.discarded.map((k) => (k === top ? key : k));
   Object.assign(v.cards[key], { x: v.cards[top].x, y: v.cards[top].y });
   return top;
+}
+
+/* ── a stack's quote (Adam, 12-14 December 2026, idg-j9g) ── */
+
+/* The top's words describe its stack best, but the quote that carries it best may be any statement's in it.
+   `stack_quotes` names, by its top, the statement under it whose quote is the stack's; a top with none
+   carries its own. The choice is made in the Inspector or from the top card's Stack's quote button, one
+   list in both, and a statement leaving the stack takes its quote out of the choice. */
+const thStackQuotes = (v) => (v && v.stack_quotes && typeof v.stack_quotes === 'object' ? v.stack_quotes : {});
+function thStackQuoteOf(v, key) {
+  const chosen = thStackQuotes(v)[key];
+  return chosen && thStackOf(v, key).includes(chosen) ? chosen : key;
+}
+function thStackQuotesTidy(v) {
+  if (!v || !v.stack_quotes || typeof v.stack_quotes !== 'object') return;
+  for (const top of Object.keys(v.stack_quotes)) if (!thStackOf(v, top).includes(v.stack_quotes[top])) delete v.stack_quotes[top];
+}
+/* The statement whose quote a card carries: a top its stack's chosen one while that one still has its line and
+   a quote, else its own, the rule the Word, PDF and draft exports and the canvas PDF keep too */
+function thQuoteSaid(v, key) {
+  if (TH.mode === 'gets') return key;
+  const said = thStackQuoteOf(v, key);
+  const c = said !== key && v.cards[said];
+  return c && !c.missing && thCardQuote(v, said) ? said : key;
+}
+/* `key`'s quote made its stack's, the top's own when `key` is the top. True when it changed. A statement with
+   no quote has none to give, as the agents' stack_quote refuses it. */
+function thSetStackQuote(v, top, key) {
+  if (thLocked(v) || !thStackOf(v, top).length || (key !== top && !thStackOf(v, top).includes(key))) return false;
+  if (key !== top && !thCardQuote(v, key)) return false;
+  if (thStackQuoteOf(v, top) === key) return false;
+  if (!v.stack_quotes || typeof v.stack_quotes !== 'object') v.stack_quotes = {};
+  if (key === top) delete v.stack_quotes[top]; else v.stack_quotes[top] = key;
+  return true;
+}
+/* a stack as its list sets it out: the top first, then the statements under it in transcript order */
+function thStackList(v, top) {
+  const place = (s) => { const i = (TH.sheets || []).indexOf(s); return i < 0 ? (TH.sheets || []).length : i; };
+  const under = thStackOf(v, top).filter((k) => v.cards[k]).sort((a, b) => {
+    const x = v.cards[a], y = v.cards[b];
+    return place(x.sheet) - place(y.sheet) || (x.row || 0) - (y.row || 0) || (x.line || 0) - (y.line || 0);
+  });
+  return [top].concat(under);
 }
 
 /* ── sticky notes: his own words to himself on the canvas, never a statement and never a member ── */
@@ -618,8 +667,10 @@ function thRowOf(key) {
   return parts.join(':');
 }
 
-/* the rows a group's cards sit on, at any depth, once each */
-const thRowsUnder = (v, gid) => [...new Set(thCardsUnder(v, gid).map(thRowOf))];
+/* the rows a group's cards sit on, at any depth, once each, a top's stacked statements with it, as the server's
+   `with_stacked` keeps a pick on a stacked statement's quote */
+const thWithStacked = (v, keys) => keys.flatMap((k) => [k].concat(TH.mode === 'gets' ? [] : thStackOf(v, k)));
+const thRowsUnder = (v, gid) => [...new Set(thWithStacked(v, thCardsUnder(v, gid)).map(thRowOf))];
 
 /* A group's picks keep only quotes of a row with a card under it, once each, so a card that leaves
    takes its row's picks with it and a label that goes takes its own. Undo puts them back. */
@@ -629,7 +680,7 @@ function thPrunePicks(v) {
   for (const [gid, keys] of Object.entries(v.picks || {})) {
     if (!thIsGroup(v, gid)) continue;
     const rows = new Set(v.groups.some((g) => g.aside)
-      ? thDescendants(v, gid).filter((k) => v.cards[k]).map(thRowOf) : thRowsUnder(v, gid));
+      ? thWithStacked(v, thDescendants(v, gid).filter((k) => v.cards[k])).map(thRowOf) : thRowsUnder(v, gid));
     const kept = [...new Set(keys)].filter((k) => rows.has(thRowOf(k)));
     if (kept.length) out[gid] = kept;
   }
@@ -655,14 +706,27 @@ function thTogglePick(v, gid, qkey) {
    server's map of rows that have any, `sheets` the sheets in workbook order. A label lists every
    card under it at any depth, so a label over labels has the quotes of all of them. */
 function thPanelRows(v, item, quotes, sheets) {
-  const keys = item.kind === 'card' ? (v.cards[item.id] ? [item.id] : []) : thCardsUnder(v, item.id);
   const picked = new Set(item.kind === 'card' ? [] : ((v.picks || {})[item.id] || []));
+  // each statement listed, [the statement whose quote it offers, the one whose words name it]: a label's panel offers
+  // a stack's top by its stack's quote, named by the top's words, and a pick kept on another statement of a stack
+  // under it stays in sight by its own, so whatever the exports print can be seen and unticked here (idg-j9g)
+  const shown = [];
+  if (item.kind === 'card') {
+    if (v.cards[item.id]) shown.push([item.id, item.id]);
+  } else {
+    const under = thCardsUnder(v, item.id);
+    for (const k of under) shown.push([thQuoteSaid(v, k), k]);
+    const offered = new Set(shown.map((x) => x[0]));
+    const held = new Set(thWithStacked(v, under));
+    for (const k of picked) if (!offered.has(k) && held.has(k) && v.cards[k]) { shown.push([k, k]); offered.add(k); }
+  }
   const rows = {};
-  for (const key of keys) {
+  for (const [key, named] of shown) {
     const c = v.cards[key];
     const at = thRowOf(key);
-    if (!rows[at]) rows[at] = { row: at, sheet: c.sheet, n: c.row, cards: [], seconds: c.seconds, time: c.time };
-    rows[at].cards.push(key);
+    if (!rows[at]) rows[at] = { row: at, sheet: c.sheet, n: c.row, cards: [], said: [], seconds: c.seconds, time: c.time };
+    if (!rows[at].cards.includes(named)) rows[at].cards.push(named);
+    rows[at].said.push(key);
   }
   const place = (s) => { const i = (sheets || []).indexOf(s); return i < 0 ? (sheets || []).length : i; };
   return Object.values(rows)
@@ -671,7 +735,7 @@ function thPanelRows(v, item, quotes, sheets) {
       const held = (quotes || {})[r.row];
       r.cards.sort((a, b) => (v.cards[a].line || 0) - (v.cards[b].line || 0));
       if (held) Object.assign(r, { seconds: held.seconds, time: held.time });
-      r.quotes = held ? held.quotes.filter((q) => r.cards.includes(q.key) || picked.has(q.key)) : [];
+      r.quotes = held ? held.quotes.filter((q) => r.said.includes(q.key) || picked.has(q.key)) : [];
       return r;
     });
 }
@@ -1175,6 +1239,11 @@ function thRowWidth(sizes, gap, aim = TH_ARRANGE_ASPECT) {
   return chosen;
 }
 
+/* The width a label's corner was dragged to (idg-731, Adam 14 December 2026: "Yes, as drawn"), kept on the label as
+   `width`, the width of the rows of what it holds, which Auto-arrange's grid lays it out at, its rows wrapping there; 0
+   for a label that keeps none, whose grid is as near square as it goes. themes.py's kept_width is the same. */
+const thKeptWidth = (g) => (g && typeof g.width === 'number' && Number.isFinite(g.width) && Math.round(g.width) >= 1 ? Math.round(g.width) : 0);
+
 /* What Auto-arrange lays a label out by: `block(gid)`, the label's cards, sticky notes and labels inside it laid
    out `way` in the order they read now (see thArrange), each place from the corner of what it holds, a label's
    size taken over the body it will hold, `size(id, bodyW)`, since one with a description runs as wide as that
@@ -1191,7 +1260,11 @@ function thArranger(v, size, way, layout) {
     });
     if (!units.length) return { w: 0, h: 0, places: [] };
     let width;
-    if (way === 'grid' && !units.every((u) => u.card)) {
+    const kept = way === 'grid' ? thKeptWidth(thGroup(v, id)) : 0;
+    if (kept) {
+      // the width its corner was dragged to (idg-731), never narrower than the widest of what it holds
+      width = Math.max(...units.map((u) => u.w), kept);
+    } else if (way === 'grid' && !units.every((u) => u.card)) {
       // a label over labels: its sub-PETs in rows across it, as near the canvas's shape as they go
       width = thRowWidth(units.map((u) => [u.w, u.h]), TH_MARGIN, TH_LABEL_ASPECT);
     } else {
@@ -1426,7 +1499,7 @@ function thGrew(was, id, box) {
 /* How firmly each thing stands while the canvas settles: what the act moved and that yields, then a
    sub-theme the act moved inside its theme, then a theme that grew, then what a push moved, the
    earlier the firmer. What stands firmer stays, and what stands less firmly gives way to it. */
-const TH_FIRM = { yields: 4000, leads: 3000, grew: 2000, pushed: 1000 };
+const TH_FIRM = { yields: 4000, leads: 3000, holds: 2500, grew: 2000, pushed: 1000 };
 
 /* Nothing overlaps, and nothing comes to rest inside another's margin. Neighbours, as thNeighbours
    names them, keep the margin clear between them: on the canvas every card in no theme and every
@@ -1445,7 +1518,8 @@ const TH_FIRM = { yields: 4000, leads: 3000, grew: 2000, pushed: 1000 };
    theme left at rest inside a frame, which only a push that ran out of passes can leave, joins
    that theme, as a drop there does. With `stay`, a drag's drop, what the act moved lands where it
    was let go and none of it yields: all of it leads, its neighbours having made way already (see
-   thMakeWay). True when anything moved. */
+   thMakeWay). A theme that grew round what the act put in it stands firmer than another that grew. True when anything
+   moved. */
 function thSettle(v, size, acted, was, labels, rounds = TH_PASSES, stay = false) {
   if (thLocked(v)) return false;
   const block = thBlock(v, acted || []);
@@ -1459,6 +1533,10 @@ function thSettle(v, size, acted, was, labels, rounds = TH_PASSES, stay = false)
   const yields = top.filter((id) => !thIsGroup(v, id) || parents[id] === undefined);
   if (stay) yields.splice(0);
   const leads = new Set(top.filter((id) => !yields.includes(id)));
+  // a theme that grew round what the act put in it stands firmer than one that grew for what it lost (idg-azn: a
+  // statement dropped into a PET sent that PET away when the PET it came from, its title now standing out past what it
+  // still held, grew too)
+  const homes = new Set(top.flatMap((id) => thAncestors(v, id, parents)));
   const depth = (h) => (h === '' ? 0 : thAncestors(v, h, parents).length + 1);
   const places = [...kids.keys()].sort((a, b) => depth(b) - depth(a));
   const pushed = new Map();
@@ -1487,7 +1565,7 @@ function thSettle(v, size, acted, was, labels, rounds = TH_PASSES, stay = false)
         if (yields.includes(id)) firm = TH_FIRM.yields;
         else if (leads.has(id)) firm = TH_FIRM.leads;
         else if (pushed.has(id)) firm = TH_FIRM.pushed - pushed.get(id);
-        else if (!block.has(id) && thIsGroup(v, id) && (extra.has(id) || thGrew(was, id, box))) firm = TH_FIRM.grew;
+        else if (!block.has(id) && thIsGroup(v, id) && (extra.has(id) || thGrew(was, id, box))) firm = homes.has(id) ? TH_FIRM.holds : TH_FIRM.grew;
         return { id, i, box, firm };
       });
       // what stands as the pass finds it pushes, and what that pushes waits for the next pass
@@ -1713,6 +1791,52 @@ function thMakeWay(v, size, moving, home, alt = false, rounds = TH_PASSES, pins 
   return moved;
 }
 
+/* The nudge on a drop (idg-azn, Adam 14 December 2026: "Nothing re-flows on a drop", nudgedraw's A). Statements and
+   sticky notes let go in a PET, a sub-PET or a group over cards of it: only the cards in the way move, along their row.
+   The one the drop lands most over, its row being every member whose top is within TH_ROW of its own, sets where the
+   dropped block goes: level with that row, and in the place of that card when let go over its left half, else just
+   after it. The members of the row from there on each move right only as far as the one before them now needs, a
+   margin apart, and stop at the first that is clear already, so the order reads as it did with the dropped block in
+   its place, and nothing else is moved or laid out again. Let go clear of every member, nothing moves and it stays
+   where it was let go. What is still in the way afterwards, a row below a taller card or a sub-PET beside the row,
+   the drop's settle sends clear (see thSettle), and the frame grows to hold it all. Run on the board with every
+   neighbour back where it stood as the drag began. The ids it moved. */
+function thNudge(v, size, moving) {
+  const parents = thParents(v);
+  const top = [...moving].filter((id) => !moving.has(parents[id]));
+  if (!top.length || top.some((id) => thIsGroup(v, id))) return [];
+  const home = parents[top[0]];
+  if (home === undefined || !thIsGroup(v, home) || top.some((id) => parents[id] !== home)) return [];
+  const layout = thLayout(v, size, null);
+  const boxes = top.map((id) => thSolid(v, size, layout, id)).filter(Boolean);
+  if (!boxes.length) return [];
+  const block = thUnion(boxes);
+  const kids = (thNeighbours(v, parents).get(home) || []).filter((id) => !moving.has(id))
+    .map((id) => ({ id, box: thSolid(v, size, layout, id) })).filter((k) => k.box);
+  const hits = kids.filter((k) => boxes.some((b) => thMeets(b, k.box, TH_MARGIN)));
+  if (!hits.length) return [];
+  const mid = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+  const over = (b) => Math.max(0, Math.min(b.x + b.w, block.x + block.w) - Math.max(b.x, block.x))
+    * Math.max(0, Math.min(b.y + b.h, block.y + block.h) - Math.max(b.y, block.y));
+  const far = (b) => Math.hypot(mid(b).x - mid(block).x, mid(b).y - mid(block).y);
+  const anchor = hits.slice().sort((a, b) => over(b.box) - over(a.box) || far(a.box) - far(b.box))[0];
+  const before = mid(block).x < mid(anchor.box).x;
+  const x = before ? anchor.box.x : anchor.box.x + anchor.box.w + TH_MARGIN;
+  thShift(v, top.flatMap((id) => [...thBlock(v, [id])]), x - block.x, anchor.box.y - block.y);
+  const row = kids.filter((k) => Math.abs(k.box.y - anchor.box.y) < TH_ROW
+    && (before ? k.box.x >= anchor.box.x : k.box.x > anchor.box.x)).sort((a, b) => a.box.x - b.box.x);
+  const moved = [];
+  let edge = x + block.w + TH_MARGIN;
+  for (const k of row) {
+    if (k.box.x >= edge) break;
+    const dx = edge - k.box.x;
+    thShift(v, thBlock(v, [k.id]), dx, 0);
+    moved.push(k.id);
+    edge = k.box.x + dx + k.box.w + TH_MARGIN;
+  }
+  return moved;
+}
+
 /* The board as it stood when the drag began, `d.from`, a copy, each label a copy too, with what is
    dragged at `at` when given, a map of id to place. */
 function thAtStart(v, d, at = null) {
@@ -1833,6 +1957,8 @@ function thSnap(v, removed) {
     discarded: v.discarded.slice(),
     picks: JSON.parse(JSON.stringify(v.picks || {})),
     stacks: JSON.parse(JSON.stringify(thStacks(v))),
+    // each stack's chosen quote
+    stack_quotes: JSON.parse(JSON.stringify(thStackQuotes(v))),
     // the close pairs marked Not the same
     not_same: JSON.parse(JSON.stringify(thNotSame(v))),
     // the sticky notes, or null on a board from a server before them
@@ -1869,6 +1995,7 @@ function thPut(v, snap) {
   v.discarded = snap.discarded.filter((key) => key in cards);
   v.picks = JSON.parse(JSON.stringify(snap.picks || {}));
   if (snap.stacks) v.stacks = JSON.parse(JSON.stringify(snap.stacks));
+  if (snap.stack_quotes) v.stack_quotes = JSON.parse(JSON.stringify(snap.stack_quotes));
   if (Array.isArray(snap.not_same)) v.not_same = JSON.parse(JSON.stringify(snap.not_same));
   if (Array.isArray(snap.stickies)) v.stickies = JSON.parse(JSON.stringify(snap.stickies));
   if (snap.rows) v.rows = JSON.parse(JSON.stringify(snap.rows));
@@ -1913,6 +2040,8 @@ function thBody(v, meta) {
   // the stacks, even none, so a stack taken apart goes from the file too. A server from before them
   // keeps none, and the page sends none to it
   if (TH.stackable && TH.mode !== 'gets') out.stacks = JSON.parse(JSON.stringify(thStacks(v)));
+  // and each stack's quote, even none, so one taken back goes from the file too, to a server that keeps them
+  if (TH.stackQuotable && TH.mode !== 'gets') out.stack_quotes = JSON.parse(JSON.stringify(thStackQuotes(v)));
   // and the close pairs marked Not the same, even none, so one shown again goes from the file too
   if (TH.pairable && TH.mode !== 'gets') out.not_same = JSON.parse(JSON.stringify(thNotSame(v)));
   // his sticky notes go as the file's `notes`, even none, so a note deleted goes from the file too.
@@ -1996,13 +2125,19 @@ function thHistoryDays(history, now = new Date()) {
   return out;
 }
 
-/* Where Copy to board sends a theme: every other board of the case, and while a revision is on
-   view, the board it is a revision of, first. */
+/* Whether the only boards besides the one on the canvas are archived, which Copy to board leaves out. */
+function thOthersArchived() {
+  const here = TH.meta && TH.meta.id;
+  return (TH.boards || []).some((b) => b.id !== here && b.archived);
+}
+
+/* Where Copy to board sends a theme: every other active board of the case, and while a revision is on
+   view, the board it is a revision of, first, archived or not. */
 function thCopyTargets(boards, current, viewing) {
   const out = [];
   const here = (boards || []).find((b) => b.id === current);
   if (viewing && here) out.push({ id: here.id, name: here.name, here: true });
-  for (const b of boards || []) if (b.id !== current) out.push({ id: b.id, name: b.name, here: false });
+  for (const b of boards || []) if (b.id !== current && !b.archived) out.push({ id: b.id, name: b.name, here: false });
   return out;
 }
 
@@ -2070,6 +2205,8 @@ const TH = {
   unfolded: new Set(), // on GETs, the PET and sub-theme cards unfolded in place, kept with the board's view (21 October)
   roomShown: null,    // where everything showed once the room was last made, to tell what an act moved since
   kqpop: null,        // the card whose quote shows whole beside it
+  sqpop: null,        // the top whose stack's quote list shows beside it, in the same place
+  kqgo: null,         // the statement whose passage Show in passage opens from the quote shown whole
   qmenu: false,       // the quotes' menu of Off, Short and Full is open (30 October)
   tmenu: false,       // the statement text's menu of Full and Short is open (cardtext)
   pairs: [],          // the board's close pairs as the canvas last drew them (20 October)
@@ -2426,6 +2563,8 @@ function thLoad(data, opts = {}) {
     stickies: Array.isArray(data.stickies) ? data.stickies.map((n) => Object.assign({}, n)) : null,
     // the statements stacked under each top, and none from a server before the stacks
     stacks: data.stacks && typeof data.stacks === 'object' ? JSON.parse(JSON.stringify(data.stacks)) : {},
+    // each stack's chosen quote, and none from a server before them
+    stack_quotes: data.stack_quotes && typeof data.stack_quotes === 'object' ? JSON.parse(JSON.stringify(data.stack_quotes)) : {},
     // the close pairs marked Not the same, and none from a server before them
     not_same: Array.isArray(data.not_same) ? JSON.parse(JSON.stringify(data.not_same)) : [],
     // the sidebar's Not placed, on the PETs board alone (20 October)
@@ -2439,6 +2578,8 @@ function thLoad(data, opts = {}) {
   TH.pairAt = null;
   // a server from before the stacks sends none, and the page stacks nothing on it
   TH.stackable = Object.prototype.hasOwnProperty.call(data, 'stacks');
+  // and one from before the stack's quote sends none, and the page offers no choice on it
+  TH.stackQuotable = Object.prototype.hasOwnProperty.call(data, 'stack_quotes');
   // a stack shown open stays open while the same board is on the canvas
   if (!TH.meta || TH.meta.id !== (data.version || {}).id) TH.opened = new Set();
   TH.shifts = [];
@@ -2693,7 +2834,8 @@ function thRender() {
     el.title = thCardTitle(c) + (owner === undefined && thWhy(v, key) ? t('themes.card.left_out_tip', { why: thWhy(v, key) }) : '');
     const sheet = c.sheet && c.sheet !== first ? `<span class="th-sheet">${esc(c.sheet)}</span>` : '';
     const mark = c.missing ? `<span class="th-mark">${esc(t('themes.card.missing'))}</span>` : c.changed ? `<span class="th-mark">${esc(t('themes.card.changed'))}</span>` : '';
-    const count = held ? `<button type="button" class="th-stackn" tabindex="-1" data-stackn="${escAttr(key)}" title="${escAttr(open ? t('themes.stack.again_tip') : t('themes.stack.show_tip'))}">${esc(t('themes.stack.count', { n: held }))}</button>` : '';
+    const count = held ? `<button type="button" class="th-stackn" tabindex="-1" data-stackn="${escAttr(key)}" title="${escAttr(open ? t('themes.stack.again_tip') : t('themes.stack.show_tip'))}">${esc(t('themes.stack.count', { n: held }))}</button>`
+      + thSqButtonHtml(v, key) : '';
     el.innerHTML = `<p class="th-text">${esc(c.text)}</p>${TH.mode === 'gets' ? '' : thKqHtml(v, key)}`
       + `<div class="th-foot"><span class="th-time">${esc(c.time || '')}</span>${sheet}${mark}${count}</div>`
       + thWhyHtml(v, key, owner) + TH_MORE;
@@ -2748,8 +2890,12 @@ function thRender() {
     const frame = document.createElement('div');
     frame.className = `th-frame ${tint}`;
     frame.dataset.frame = g.id;
-    // its count, the statements at any depth, in a small badge on the frame's bottom-left corner
-    frame.innerHTML = `<span class="th-badge" aria-hidden="true">${thBadgeText(v, g.id)}</span>`;
+    // its count, the statements at any depth, in a small badge on the frame's bottom-left corner, and the grip on its
+    // bottom-right corner that sets how wide it lays out what it holds (idg-731, see thGripDown), on a board that can be
+    // changed only
+    frame.innerHTML = `<span class="th-badge" aria-hidden="true">${thBadgeText(v, g.id)}</span>`
+      + (thLocked(v) || TH.viewing ? ''
+        : `<span class="th-grip" data-grip="${escAttr(g.id)}" title="${escAttr(t('themes.grip.tip'))}" aria-hidden="true"></span>`);
     frames.appendChild(frame);
     TH.els.frames[g.id] = frame;
   }
@@ -2960,10 +3106,98 @@ const thQuoted = (text) => `“${thSpeech(text)}”`;
 function thKqHtml(v, key) {
   const way = thQuotesWay();
   if (way === 'off') return '';
-  const q = thCardQuote(v, key);
+  const q = thShownQuote(v, key);
   if (!q) return '';
-  if (way === 'full') return `<p class="th-kq th-kq-full">${esc(thQuoted(q.text))}</p>`;
-  return `<p class="th-kq" data-kq="1" title="${escAttr(thQuoted(q.text))}">${esc(thQuoted(q.text))}</p>`;
+  // a stack's quote from a statement under its top says whose it is, with that statement's own timecode
+  const from = q.from ? `<p class="th-kq-from"><span class="th-time">${esc(q.time || '')}</span> ${esc(t('themes.stackquote.from', { sid: q.from }))}</p>` : '';
+  if (way === 'full') return `<p class="th-kq th-kq-full">${esc(thQuoted(q.text))}</p>${from}`;
+  return `<p class="th-kq" data-kq="1" title="${escAttr(thQuoted(q.text))}">${esc(thQuoted(q.text))}</p>${from}`;
+}
+
+/* The quote a card carries: a top its stack's chosen quote, `from` the short id of the statement it is from when
+   that is not the top, and every other card its own (see thCardQuote). */
+function thShownQuote(v, key) {
+  if (TH.mode === 'gets') return thCardQuote(v, key);
+  const said = thQuoteSaid(v, key);
+  const q = thCardQuote(v, said);
+  if (q && said !== key) q.from = (TH.sids || {})[said] || said;
+  return q;
+}
+
+/* Stack's quote on a top card's foot, beside its count, which opens the stack's list over the board. A board
+   from a server before the stack's quote, a revision on view and a stack shown open have none. */
+function thSqButtonHtml(v, key) {
+  if (!TH.stackQuotable || TH.mode === 'gets' || thLocked(v) || (TH.opened && TH.opened.has(key))) return '';
+  const on = TH.sqpop === key;
+  return `<button type="button" class="th-stackn th-sqbtn${on ? ' on' : ''}" tabindex="-1" data-sqopen="${escAttr(key)}" aria-expanded="${on}" `
+    + `title="${escAttr(t('themes.stackquote.button_tip'))}">${esc(t('themes.stackquote.button'))}</button>`;
+}
+
+/* The stack's list, one chooser for the Inspector and the card's popover: each statement, the top first, with
+   its short id, timecode, words and quote, and one round button for the stack's quote. A statement with no
+   quote cannot be chosen. On a revision on view the buttons show the choice and do nothing. */
+function thSqListHtml(v, top) {
+  const chosen = thQuoteSaid(v, top);
+  const locked = thLocked(v);
+  return `<ul class="th-sqlist" role="radiogroup" aria-label="${escAttr(t('themes.stackquote.head'))}">${thStackList(v, top).map((k) => {
+    const c = v.cards[k];
+    const q = thCardQuote(v, k);
+    const on = k === chosen;
+    const sid = (TH.sids || {})[k];
+    const meta = [sid, c.time].filter(Boolean).map(esc).join(' · ');
+    return `<li class="th-sqrow${on ? ' on' : ''}${q ? '' : ' none'}">`
+      + `<div class="th-sqbody"><p class="th-sqmeta">${meta}${thSheetTag(c.sheet)}</p><p class="th-sqtext">${esc(c.text)}</p>`
+      + (q ? `<p class="th-sqquote" title="${escAttr(thQuoted(q.text))}">${esc(thQuoted(q.text))}</p>` : `<p class="th-sqquote th-qnone">${esc(t('themes.inspector.no_quote'))}</p>`)
+      + '</div>'
+      + `<button type="button" class="th-sqpick" role="radio" tabindex="-1" data-sqpick="${escAttr(k)}" data-sqtop="${escAttr(top)}" aria-checked="${on}"`
+      + `${!q || locked ? ' disabled' : ''} aria-label="${escAttr(t('themes.stackquote.pick_label', { sid: sid || c.text }))}" title="${escAttr(t('themes.stackquote.pick_tip'))}"></button></li>`;
+  }).join('')}</ul>`;
+}
+
+/* The Inspector's Stack of N, on a top card: the list and Show stack, or Stack again while it shows open */
+function thSqPanelHtml(v, top) {
+  if (!TH.stackQuotable || TH.mode === 'gets' || !thStackOf(v, top).length) return '';
+  const n = thStackList(v, top).length;
+  const open = TH.opened && TH.opened.has(top);
+  return `<section class="th-sq"><div class="th-sqhead"><h3 class="section-label">${esc(t('themes.stackquote.stack_of', { n }))}</h3>`
+    + `<button type="button" class="ghost small" tabindex="-1" data-sqshow="${escAttr(top)}">${esc(open ? t('themes.stack.again') : t('themes.stack.show'))}</button></div>`
+    + `<p class="th-sqkicker">${esc(t('themes.stackquote.head'))}</p>${thSqListHtml(v, top)}</section>`;
+}
+
+/* A choice made, in either place: one step of undo, the card, the Inspector and the popover drawn afresh */
+function thSqPick(top, key) {
+  if (!TH.live || TH.busy || !TH.v || thRefuse('pick')) return;
+  const before = thSnap(TH.v, TH.removed);
+  if (!thSetStackQuote(TH.v, top, key)) return;
+  thDone(before, t('themes.step.stack_quote'), { settle: [top] });
+  if (TH.sqpop === top) thSqOpen(top, true);
+}
+
+/* The card's Stack's quote: the same list over the board, beside the card, put away as a quote shown whole is */
+function thSqOpen(top, keep = false) {
+  const v = TH.v;
+  const el = TH.els.cards[top];
+  const pop = $('th-kqpop');
+  if (!v || !el || !pop || !thStackOf(v, top).length) return;
+  if (!keep && TH.sqpop === top) { thKqClose(); return; }
+  // another top's list put away first, its button released
+  if (TH.sqpop && TH.sqpop !== top) thKqClose();
+  TH.kqpop = top;
+  TH.sqpop = top;
+  pop.classList.add('th-sqpop');
+  pop.innerHTML = `<p class="th-kqpop-head"><span class="th-kqpop-kicker">${esc(t('themes.stackquote.head'))}</span></p>${thSqListHtml(v, top)}`
+    + `<div class="th-kqpop-foot"><span></span><span class="th-kqpop-esc" aria-hidden="true">${esc(t('themes.key.esc'))}</span></div>`;
+  pop.hidden = false;
+  const stage = $('th-stage');
+  const s = stage && stage.getBoundingClientRect ? stage.getBoundingClientRect() : null;
+  const foot = stage && stage.classList && stage.classList.contains('th-status-on') ? parseFloat(stage.style.getPropertyValue('--th-status-h')) || 0 : 0;
+  const area = s && s.width ? { left: s.left, top: s.top, right: s.right, bottom: s.bottom - foot }
+    : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  const at = thKqSpot(el.getBoundingClientRect(), pop.offsetWidth, pop.offsetHeight, area, thKqOthers(el, area));
+  pop.style.left = `${at.left}px`;
+  pop.style.top = `${at.top}px`;
+  const btn = el.querySelector('.th-sqbtn');
+  if (btn) { btn.classList.add('on'); btn.setAttribute('aria-expanded', 'true'); }
 }
 
 /* The button: each click the next way, Off to Short to Full and back to Off */
@@ -3023,7 +3257,7 @@ function thQuotesDraw() {
   const notes = $('th-notes-btn');
   if (notes) notes.setAttribute('aria-pressed', String(thNotesOn()));
   thCompactButton();
-  if (!TH.v || TH.drag || !$('th-world')) return;
+  if (!TH.v || TH.drag || TH.grip || !$('th-world')) return;
   const from = thSpots(TH.v);
   thRender();
   thEase(from);
@@ -3034,11 +3268,15 @@ function thQuotesDraw() {
    double-click does, and Esc. Esc, a press anywhere else or the wheel puts it away. */
 function thKqOpen(key) {
   const v = TH.v;
-  const q = thCardQuote(v, key);
+  const q = thShownQuote(v, key);
   const el = (TH.els.under || {})[key] || TH.els.cards[key];
   const pop = $('th-kqpop');
   if (!q || !el || !pop) return;
+  if (TH.sqpop) thKqClose();
   TH.kqpop = key;
+  // Show in passage opens the passage of the quote shown, a stack's from the statement it is from
+  TH.kqgo = TH.mode === 'gets' ? key : q.key;
+  pop.classList.remove('th-sqpop');
   const timed = TH.mode !== 'gets' && q.seconds !== null && q.seconds !== undefined && q.seconds !== '';
   const play = timed
     ? `<button type="button" class="th-play" tabindex="-1" data-play="${escAttr(q.key)}" data-sheet="${escAttr(q.sheet || '')}" data-at="${Number(q.seconds) || 0}" aria-label="${escAttr(t('themes.play.label', { time: q.time }))}" title="${escAttr(t('themes.play.tip', { time: q.time }))}">${PLAY_GLYPH}</button>`
@@ -3096,13 +3334,20 @@ function thKqOthers(own, area) {
 
 function thKqClose() {
   TH.kqpop = null;
+  TH.kqgo = null;
   const pop = $('th-kqpop');
-  if (pop) pop.hidden = true;
+  if (pop) { pop.hidden = true; pop.classList.remove('th-sqpop'); }
+  if (TH.sqpop) {
+    const el = TH.els && TH.els.cards ? TH.els.cards[TH.sqpop] : null;
+    const btn = el && el.querySelector('.th-sqbtn');
+    if (btn) { btn.classList.remove('on'); btn.setAttribute('aria-expanded', 'false'); }
+    TH.sqpop = null;
+  }
 }
 
 /* Show in passage: the quote put away and the card's passage opened, as Go to the passage in its menu opens it */
 function thKqGo() {
-  const key = TH.kqpop;
+  const key = TH.kqgo || TH.kqpop;
   thKqClose();
   if (key) thToPassage(key);
 }
@@ -3369,8 +3614,10 @@ function thRoomMake(v) {
 function thRoomClear(v, size) {
   const out = [];
   // a drag in hand, or a card lifted out of an open stack to be dragged, leaves the board as it is held: what it
-  // makes room for is settled at the drop
-  if (TH.drag || TH.lifting) return out;
+  // makes room for is settled at the drop, and so does a drop until its settle has run (TH.dropping, idg-azn: a frame
+  // the drop grew into the PET beside it was moved here as a view before the settle sent that PET clear, and the
+  // room then put the cards let go far from where they were let go)
+  if (TH.drag || TH.lifting || TH.dropping || TH.grip) return out;
   const move = (id, dy) => {
     const one = (kind, o, key) => { o.y += dy; out.push({ kind, id: key, dy, at: { x: Math.round(o.x), y: Math.round(o.y) } }); };
     if (thIsGroup(v, id)) {
@@ -3591,7 +3838,7 @@ function thStackHit(clientX, clientY) {
    cards below move down to make room, and back as it is stacked again. A view, so no step of undo and
    nothing saved. */
 function thStackShow(top) {
-  if (!TH.v || TH.drag) return;
+  if (!TH.v || TH.drag || TH.grip) return;
   if (!TH.opened) TH.opened = new Set();
   const from = thSpots(TH.v);
   if (top === null) TH.opened.clear();
@@ -5552,7 +5799,9 @@ function thFitTo(box, corner = false) {
    are the same screens), wash the statement cards that hold them, on the canvas and in the Table, whichever shows,
    and the card says how many. Next and Previous, and Enter and Shift + Enter in its field, move from one to the next,
    the view panned to it. Under Whole word each word is found only whole, else a part of a longer word finds it, as
-   the card's list does (searchHasAll in search.js). The wash is the board drawn again, as every redraw makes it
+   the card's list does (searchHasAll in search.js). The cards found keep a yellow outline and the one in turn a dark
+   one, and inside each only the matched letters are marked yellow (thFindMark, idg-huy, 14 December 2026, Adam: "only highlight
+   the text that's matched"), on the canvas and in the Table. The mark is the board drawn again, as every redraw makes it
    (thFindRedraw), and goes with the card (Esc, its close, a click outside). It marks and moves nothing on the board:
    no selection, no step of undo, nothing saved. */
 
@@ -5591,6 +5840,7 @@ function thFindShown() {
 /* the wash and the one in turn put on the cards and rows now drawn, and taken off the rest */
 function thFindApply() {
   for (const el of document.querySelectorAll('#th-stage .find-hit, #th-table .find-hit, #th-stage .find-now, #th-table .find-now')) el.classList.remove('find-hit', 'find-now');
+  thFindUnmark();
   const f = TH.find;
   if (!f || !TH.v) return 0;
   const shown = thFindShown();
@@ -5600,9 +5850,33 @@ function thFindApply() {
     ? [...$('th-table').querySelectorAll('[data-trow][data-tkind="statement"]')].filter((row) => row.dataset.trow === key)
     : [thCardEl(key)].filter(Boolean));
   shown.forEach((key, n) => {
-    for (const el of els(key)) { el.classList.add('find-hit'); if (n === f.at) el.classList.add('find-now'); }
+    for (const el of els(key)) {
+      el.classList.add('find-hit'); if (n === f.at) el.classList.add('find-now');
+      thFindMark(el);
+    }
   });
   return shown.length;
+}
+
+/* Only the letters the words match are marked inside a card or a Table row, as the Search card's list marks them
+   (searchMarked in search.js), never the whole text. The words' own element (a card's .th-text, a row's .tb-words)
+   holds only text, so it is set again with the marks in it and, taken off, set back to the text it had: the marks
+   are never in the card's data, nor in the box a double click opens (that is filled from the card's text). */
+function thFindMark(el) {
+  const f = TH.find;
+  const words = el.matches('.th-card') ? el.querySelector('.th-text') : el.querySelector('.tb-words');
+  if (!f || !words || words.dataset.findPlain !== undefined) return;
+  const plain = words.textContent;
+  words.dataset.findPlain = plain;
+  words.innerHTML = searchMarked(plain, f.q, f.forms || [], f.opts || {});
+}
+
+/* every mark taken off: the text put back exactly as it was, no span left */
+function thFindUnmark() {
+  for (const words of document.querySelectorAll('#th-stage [data-find-plain], #th-table [data-find-plain]')) {
+    words.textContent = words.dataset.findPlain;
+    delete words.dataset.findPlain;
+  }
 }
 
 /* the board drawn again with a find standing: its wash put back and the Search card's line made true */
@@ -5621,7 +5895,7 @@ function thFindBoard(here, q, opts, forms) {
     return null;
   }
   const keep = TH.find && TH.find.q === q ? TH.find.at : -1;
-  TH.find = { q, keys: thFindKeys(q, opts, forms), shown: [], at: -1 };
+  TH.find = { q, opts: opts || {}, forms: forms || [], keys: thFindKeys(q, opts, forms), shown: [], at: -1 };
   const n = thFindApply();
   TH.find.at = keep >= 0 && keep < n ? keep : -1;
   thFindApply();
@@ -6310,6 +6584,7 @@ function thStep(before, what, note) {
 function thUndo(backwards) {
   if (typeof unsayUndo === 'function') unsayUndo();
   if (!TH.live || TH.editing || TH.cardEdit || TH.writing || TH.drag || TH.busy) return;
+  if (TH.grip) return;
   if (thRefuse('undo')) return;
   const stack = backwards ? TH.undo : TH.redo;
   if (!stack.length) { if (typeof sayNothingToUndo === 'function') sayNothingToUndo(backwards); return; }
@@ -6601,8 +6876,10 @@ function thSoon() {
 async function thSaveOnce() {
   const v = thLiveV();
   if (!v || !TH.path) return;
-  // a drag under way holds a preview of the canvas, never the board, so its save waits for the drop
+  // a drag under way holds a preview of the canvas, never the board, so its save waits for the drop, and so does a
+  // corner's drag (idg-731)
   if (TH.drag) { TH.dirty = true; return; }
+  if (TH.grip) { TH.dirty = true; return; }
   // a save refused since the board changed under the page waits for Reload or Overwrite
   if (TH.stale) { TH.dirty = true; return; }
   const path = TH.path;
@@ -6933,6 +7210,94 @@ function thArrangeGroup(gid, way = thArrangeWay()) {
   if (!thInFile(() => thArrange(v, gid, thSizeAt, way))) { say(t('themes.arrange.nothing_under')); return; }
   thAck(thCardsUnder(v, gid));
   thDone(before, t('themes.step.arranged', { label: thGroup(v, gid).label }), { settle: [], was, from, labels: [gid] });
+}
+
+/* Whether a drop is one the nudge takes (see thNudge): statements and sticky notes alone, all of them now in one PET,
+   sub-PET or group. */
+function thNudgeWants(v, moving) {
+  const parents = thParents(v);
+  const top = [...moving].filter((id) => !moving.has(parents[id]));
+  return !!top.length && !top.some((id) => thIsGroup(v, id)) && parents[top[0]] !== undefined
+    && top.every((id) => parents[id] === parents[top[0]]);
+}
+
+/* A PET's, a sub-PET's or a group's corner dragged (idg-731, Adam 14 December 2026: "Yes, as drawn"): the grip on its
+   frame's bottom-right corner sets the width it lays what it holds out at, and as it is dragged its cards re-flow
+   into as many columns as that width takes, in the order they read, row by row, the frame shorter or taller, a label
+   over labels re-flowing its sub-PETs as blocks. It never goes narrower than the widest thing it holds, and the
+   frame never narrower than the title nor shorter than what it holds needs, so nothing is cut off or overlaps. The
+   first drag lays a hand-made layout inside it out as Auto-arrange's grid does (Adam approved). The width is kept on
+   the label (`width`, see thKeptWidth), the width its rows came to, and Auto-arrange's grid lays it out at it after.
+   On let go, a neighbour its new frame reaches is sent clear, as one a theme that grows reaches is, and the whole drag
+   is one step of undo. Esc while it lasts puts it back. Nothing outside it moves while it is dragged. */
+function thGripDown(e, gid) {
+  if (!TH.live || TH.busy || TH.drag || TH.grip || !thIsGroup(TH.v, gid) || thRefuse('arrange')) return;
+  const v = TH.v;
+  const layout = thLayout(v, thSize, null);
+  const at = layout[gid];
+  if (!at || !at.body) return;
+  e.preventDefault();
+  e.stopPropagation();
+  thMenuClose();
+  thTitleDone(true);
+  thNoteDone(true);
+  const g = thGroup(v, gid);
+  // the narrowest it lays out at: one of what it holds to a row, the widest of them
+  const had = g.width;
+  g.width = 1;
+  const least = thArranger(v, thSizeAt, 'grid', layout).block(gid).w;
+  if (had === undefined) delete g.width; else g.width = had;
+  const pt = thToWorld(e.clientX, e.clientY);
+  TH.grip = { gid, before: thSnap(v, TH.removed), was: thLabelBoxes(layout), held: thBoardHeld(v), x0: pt.x,
+    right: at.frame.x + at.frame.w, left: at.body.x, least: Math.ceil(least), want: null };
+  const stage = thStage();
+  stage.classList.add('th-gripping');
+  try { stage.setPointerCapture(e.pointerId); } catch { /* a nicety */ }
+}
+
+/* The width the pointer asks for, and what it holds laid out again at it from where it all stood as the drag began. */
+function thGripMove(e) {
+  const gr = TH.grip;
+  const v = TH.v;
+  const pt = thToWorld(e.clientX, e.clientY);
+  const want = Math.max(gr.least, Math.round(gr.right + (pt.x - gr.x0) - TH_FRAME_X - gr.left));
+  if (want === gr.want) return;
+  gr.want = want;
+  thBoardBack(v, gr.held);
+  thGroup(v, gr.gid).width = want;
+  thArrange(v, gr.gid, thSizeAt, 'grid');
+  thPlace();
+}
+
+/* Let go, or Esc (`cancel`): the board back as it stood, then, unless put back, laid out at the width asked for where
+   the file keeps the board, the width its rows came to kept, and one step of undo. */
+function thGripEnd(e, cancel = false) {
+  const gr = TH.grip;
+  const v = TH.v;
+  TH.grip = null;
+  const stage = thStage();
+  stage.classList.remove('th-gripping');
+  try { if (e) stage.releasePointerCapture(e.pointerId); } catch { /* already gone */ }
+  const from = thSpots(v);
+  thBoardBack(v, gr.held);
+  if (cancel || gr.want === null) { thRender(); thEase(from); if (TH.dirty) thSoon(); return; }
+  const g = thGroup(v, gr.gid);
+  const had = thKeptWidth(g);
+  g.width = gr.want;
+  thInFile(() => {
+    thArrange(v, gr.gid, thSizeAt, 'grid');
+    const body = thLayout(v, thSize, null)[gr.gid].body;
+    if (body) g.width = Math.max(1, Math.round(body.w));
+  });
+  if (thBoardHeld(v) === gr.held || (thKeptWidth(g) === had && JSON.stringify(thSpots(v)) === JSON.stringify(thSpots(JSON.parse(gr.held))))) {
+    thBoardBack(v, gr.held);
+    thRender();
+    thEase(from);
+    if (TH.dirty) thSoon();
+    return;
+  }
+  thAck(thCardsUnder(v, gr.gid));
+  thDone(gr.before, t('themes.step.resized', { label: thLabelShown(g.label) }), { settle: [], was: gr.was, from, labels: [gr.gid] });
 }
 
 /* A card thrown away from its menu, as x does for the selection. */
@@ -8251,7 +8616,8 @@ function thPanelDraw() {
       + `<p class="th-panel-meta"><span class="th-time">${esc(c.time || '')}</span>${thSheetTag(c.sheet)}${thSidHtml(item.id)}</p>`
       + thLeftOutHtml(v, item.id, owner)
       + thLeaveHtml(v, item.id, owner)
-      + thDrawnHtml(item);
+      + thDrawnHtml(item)
+      + thSqPanelHtml(v, item.id);
   } else {
     // the head carries the title, so the body starts with what kind of theme it is and its count
     const g = thGroup(v, item.id);
@@ -8270,7 +8636,9 @@ function thPanelDraw() {
   if (!TH.hasQuotes) {
     html += `<p class="fineprint th-restart">${esc(RESTART_LINE)}</p>`;
   } else {
-    const rows = thPanelRows(v, item, TH.quotes, TH.sheets);
+    // a top's quote is its stack's, from whichever statement in it was chosen, cited with that one's timecode
+    const said = item.kind === 'card' ? thQuoteSaid(v, item.id) : item.id;
+    const rows = thPanelRows(v, said !== item.id ? { kind: 'card', id: said } : item, TH.quotes, TH.sheets);
     for (const r of rows) {
       html += '<section class="th-qrow">';
       if (picks) html += `<ul class="th-qcards">${r.cards.map((k) => `<li>${esc(v.cards[k].text)}</li>`).join('')}</ul>`;
@@ -8287,8 +8655,9 @@ function thPanelDraw() {
         const tick = picks
           ? `<button type="button" class="th-tick${on ? ' on' : ''}" tabindex="-1" data-pick="${escAttr(q.key)}" aria-pressed="${on}"${thLocked(v) ? ' disabled' : ''} title="${escAttr(t(on ? 'themes.pick.picked_tip' : 'themes.pick.pick_tip', { unit: thUnit(v, item.id) }))}">${TH_TICK_ICON}</button>`
           : '';
+        const from = said !== item.id ? `<span class="th-qfrom">${esc(t('themes.stackquote.from', { sid: (TH.sids || {})[said] || said }))}</span>` : '';
         return `<li class="th-q${on ? ' on' : ''}">${play}<div class="th-qbody"><p class="th-qtext" data-trim="${escAttr(q.key)}">${esc(thQuoted(thBareQuote(q.text)))}</p>`
-          + `<span class="th-time">${esc(q.time || r.time || '')}</span>${thSheetTag(r.sheet)}</div>${tick}</li>`;
+          + `<span class="th-time">${esc(q.time || r.time || '')}</span>${thSheetTag(r.sheet)}${from}</div>${tick}</li>`;
       }).join('')}</ul></section>`;
     }
     if (!rows.length) html += `<p class="th-qnone">${esc(t('themes.inspector.no_statements'))}</p>`;
@@ -9085,6 +9454,7 @@ async function thViewRevision(rid) {
     ai: { discarded: Object.assign({}, data.discard_reasons || {}) },
     stickies: Array.isArray(data.stickies) ? data.stickies.map((n) => Object.assign({}, n)) : null,
     stacks: data.stacks && typeof data.stacks === 'object' ? JSON.parse(JSON.stringify(data.stacks)) : {},
+    stack_quotes: data.stack_quotes && typeof data.stack_quotes === 'object' ? JSON.parse(JSON.stringify(data.stack_quotes)) : {},
     not_same: Array.isArray(data.not_same) ? JSON.parse(JSON.stringify(data.not_same)) : [],
     waits: TH.mode !== 'gets',
     readonly: true,
@@ -9820,7 +10190,8 @@ const thTableSelCls = (kind, id) => ((kind === 'label' ? TH.sel.groups : TH.sel.
 function thTableStatement(v, key, parent, under = false, num = 0) {
   const c = v.cards[key];
   const where = [c.sheet, c.time].filter(Boolean).join(', ');
-  const quote = thOwnQuote(key);
+  const said = under ? key : thQuoteSaid(v, key);
+  const quote = thOwnQuote(said);
   const stacked = !under && typeof thStackOf === 'function' ? thStackOf(v, key) : [];
   const open = stacked.length && TH.opened && TH.opened.has(key);
   let html = `<div class="tb-st${under ? ' tb-under' : ''}${thTableSelCls('statement', key)}" data-trow="${escAttr(key)}" data-tkind="${under ? 'under' : 'statement'}" data-tparent="${escAttr(parent || '')}">`
@@ -9829,7 +10200,7 @@ function thTableStatement(v, key, parent, under = false, num = 0) {
     + `<div class="tb-cols"><p class="tb-text"><span class="tb-words">${esc(c.text)}</span>${where ? ` <span class="tb-ref">(${esc(where)})</span>` : ''}`
     + `${stacked.length ? ` <button type="button" class="tb-stacked" data-tstack="${escAttr(key)}" aria-expanded="${open ? 'true' : 'false'}" title="${escAttr(open ? t('themes.stack.again') : t('themes.stack.show'))}">${esc(t('themes.stack.count', { n: stacked.length }))}</button>` : ''}`
     + `${c.missing ? ` <span class="tb-gone">${esc(t('themes.table.gone'))}</span>` : ''}${under ? '' : thTablePairHtml(v, key)}</p>`
-    + `<p class="tb-quote">${quote ? esc(thQuoted(quote)) : ''}</p></div>${thTableMore()}</div>`;
+    + `<p class="tb-quote">${quote ? esc(thQuoted(quote)) : ''}${quote && said !== key ? ` <span class="tb-ref">(${esc([v.cards[said] && ((thCardQuote(v, said) || {}).time || v.cards[said].time), t('themes.stackquote.from', { sid: (TH.sids || {})[said] || said })].filter(Boolean).join(' '))})</span>` : ''}</p></div>${thTableMore()}</div>`;
   if (open) html += stacked.filter((k) => v.cards[k]).map((k) => thTableStatement(v, k, parent, true)).join('');
   return html;
 }
@@ -11255,6 +11626,8 @@ async function thStampTick(now) {
   // by what it brings
   if (TH.stale || TH.taking) return;
   if (now !== true &&(TH.busy || TH.chain || TH.saveTimer || TH.dirty || TH.drag || TH.viewing)) return;
+  // a corner's drag changes the board itself, so another window's change waits for its let go (idg-731)
+  if (TH.grip) return;
   const ask = ++TH.stampAsk;
   const path = TH.path;
   const mode = TH.mode;
@@ -11263,6 +11636,8 @@ async function thStampTick(now) {
     data = await api('/api/stamp', { workbook: path, gets: mode === 'gets' });
   } catch { return; }
   if (ask !== TH.stampAsk || path !== TH.path || mode !== TH.mode || !TH.live) return;
+  // and a corner's drag pressed while the stamp was asked for waits too
+  if (TH.grip) return;
   const seen = thStampSeen(data, TH.known, TH.meta ? TH.meta.id : null);
   // on GETs, the cases whose PETs changed since they came in, each made in a window of this app or outside it
   const cases = mode === 'gets' && Array.isArray(data.cases) ? data.cases : [];
@@ -11308,15 +11683,19 @@ async function thStampTick(now) {
    starts afresh, since the steps before it no longer lead to what is there. */
 async function thOwnLoad(seen) {
   if (!TH.live || TH.busy || TH.viewing || TH.drag || TH.editing || TH.cardEdit || TH.writing) return;
+  if (TH.grip) return;
   const id = TH.meta ? TH.meta.id : null;
   await thFlush();
   if (TH.dirty || !TH.meta || TH.meta.id !== id) return;
+  if (TH.grip) return;
   let data;
   try {
     data = TH.mode === 'gets' ? await api('/api/gets', { workbook: TH.path, board: id })
       : await api('/api/themes', { workbook: TH.path, board: id });
   } catch { return; }
   if (!TH.live || !TH.meta || TH.meta.id !== id || TH.dirty || TH.drag) return;
+  // a corner's drag pressed while the board was asked for keeps its board (idg-731)
+  if (TH.grip) return;
   if (seen.changed) {
     delete TH.stacks[id];
     if (TH.undoBoard === id) { TH.undoBoard = null; TH.undo = []; TH.redo = []; }
@@ -12255,9 +12634,31 @@ function thDragEnd(e) {
   else if (left.length) what = thIsGroup(v, left[0]) ? t('themes.step.took_sub_out') : t('themes.step.took_card_out');
   if (!joined.length && left.length === 1 && thIsSticky(v, left[0])) what = t('themes.step.took_note_out');
   if (d.lifted) what = t('themes.step.unstacked');
+  // statements and notes let go over cards of their PET, sub-PET or group: the neighbours go back where they stood as
+  // the drag began and only the cards in the way move along their row (the nudge, idg-azn), which then lead with what
+  // was dropped
+  let nudged = [];
+  if (!alt && thNudgeWants(v, d.moving)) {
+    const back = (o, at) => { if (o && at) { o.x = at.x; o.y = at.y; } };
+    for (const [key, c] of Object.entries(v.cards)) if (!d.moving.has(key)) back(c, d.from.cards[key]);
+    for (const g of v.groups) if (!d.moving.has(g.id)) back(g, d.from.groups[g.id]);
+    for (const n of thStickies(v)) if (!d.moving.has(n.id)) back(n, (d.from.stickies || {})[n.id]);
+    // where the cards show, as the drop's own place is, the settle after it weighing them where the file keeps them
+    nudged = thNudge(v, thSize, d.moving);
+  }
   // what was dragged lands where it was let go and the neighbours stay where they made way, a frame
   // that grew sends its own neighbours clear, and the one step records where it all ended up
-  thDone(d.before, what, { settle: d.moving, stay: true, was: d.was, from: shown, lifted, lean: d.lean });
+  TH.dropping = true;
+  try {
+    // the cards the nudge moved settle with what was dropped, staying where it put them, and only what was dropped
+    // lands with the lift
+    const settle = nudged.length ? new Set([...d.moving, ...nudged]) : d.moving;
+    thDone(d.before, what, { settle, stay: true, was: d.was, from: shown, lifted, lean: d.lean });
+  } finally {
+    TH.dropping = false;
+  }
+  // the room the view makes, once the drop has settled
+  thPlace();
 }
 
 function thLassoMove(e) {
@@ -12319,6 +12720,9 @@ function thPointerDown(e) {
     return;
   }
   if (e.button !== 0) return;
+  // a frame's corner grip sets how wide it lays out what it holds (idg-731)
+  const grip = e.target.closest('.th-grip');
+  if (grip) { thGripDown(e, grip.dataset.grip); return; }
   if (e.target.closest('.th-aside-frame')) {
     const frame = TH.asideFrame;
     if (frame?.box && frame.head.contains(e.target) && !TH.asidePull && !thLocked(TH.v)) {
@@ -12368,6 +12772,7 @@ function thPointerDown(e) {
 
 function thPointerMove(e) {
   if (TH.asidePull) { thAsidePullMove(e); return; }
+  if (TH.grip) { thGripMove(e); return; }
   if (TH.pan) {
     TH.view.x = TH.pan.x + (e.clientX - TH.pan.x0);
     TH.view.y = TH.pan.y + (e.clientY - TH.pan.y0);
@@ -12387,6 +12792,7 @@ function thPointerMove(e) {
 
 function thPointerUp(e) {
   if (TH.asidePull) { thAsidePullEnd(e); return; }
+  if (TH.grip) { thGripEnd(e, e.type === 'pointercancel'); return; }
   const stage = thStage();
   try { stage.releasePointerCapture(e.pointerId); } catch { /* already gone */ }
   if (TH.pan) { TH.pan = null; stage.classList.remove('th-panning'); return; }
@@ -12568,7 +12974,7 @@ function thMenuOpen(item, clientX, clientY) {
   pop.className = 'row-menu th-cmenu';
   pop.setAttribute('role', 'menu');
   pop.innerHTML = items.map((it, i) => `${it.rule && i ? '<div class="row-menu-rule" role="separator"></div>' : ''}`
-    + `<button type="button" class="ghost small${TH_TAKES.includes(it.act) ? ' btn-remove' : TH_OUTS.includes(it.act) ? ' btn-out' : ''}" role="menuitem" tabindex="-1" data-cmenu="${i}"${it.off ? ` disabled title="${escAttr(t('themes.menu.no_other_board'))}"` : ''}>`
+    + `<button type="button" class="ghost small${TH_TAKES.includes(it.act) ? ' btn-remove' : TH_OUTS.includes(it.act) ? ' btn-out' : ''}" role="menuitem" tabindex="-1" data-cmenu="${i}"${it.off ? ` disabled title="${escAttr(thOthersArchived() ? t('themes.menu.others_archived') : t('themes.menu.no_other_board'))}"` : ''}>`
     + `${it.colour ? `<span class="th-dot sticky-${it.colour}${it.on ? ' on' : ''}" aria-hidden="true"></span>` : ''}<span>${esc(it.label)}</span>`
     + `${it.key ? `<span class="th-mkey" aria-hidden="true">${esc(it.key)}</span>` : ''}`
     + `${it.sub ? '<span class="th-mkey th-msub" aria-hidden="true">&#8250;</span>' : ''}`
@@ -12798,6 +13204,10 @@ function thKeyDown(e) {
   if ($('themes').hidden) { if (TH.kqpop) thKqClose(); return; }
   if (TH.asidePull) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); thAsidePullEnd(); }
+    return;
+  }
+  if (TH.grip) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); thGripEnd(null, true); }
     return;
   }
   if (e.target?.closest?.('#th-phase, .th-aside-frame button')) return;
@@ -17044,6 +17454,8 @@ function themesBoot() {
   window.addEventListener('keydown', thKeyDown, true);
   window.addEventListener('keyup', thKeyUp, true);
   window.addEventListener('blur', () => { TH.space = false; stage.classList.remove('th-grab'); thDragAlt(false); });
+  // a corner's drag the window loses mid-way is put back, as Esc does (idg-731)
+  window.addEventListener('blur', () => { if (TH.grip) thGripEnd(null, true); });
   // a press anywhere outside the right-click menu puts it away
   document.addEventListener('pointerdown', (e) => {
     if (TH.menu && !TH.menu.el.contains(e.target) && !(TH.menu.sub && TH.menu.sub.contains(e.target))) thMenuClose();
@@ -17216,12 +17628,14 @@ function themesBoot() {
   $('th-world').addEventListener('pointerleave', () => { if (TH.linkHot && !TH.pmenu) { TH.linkHot = null; thLinksLit(); } });
   $('th-kqpop').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   $('th-kqpop').addEventListener('click', (e) => {
+    const sq = e.target.closest('[data-sqpick]');
+    if (sq) { if (!sq.disabled) thSqPick(sq.dataset.sqtop, sq.dataset.sqpick); return; }
     const play = e.target.closest('[data-play]');
     if (play) { thPlayQuote(play.dataset.play, play.dataset.sheet, Number(play.dataset.at)); return; }
     if (e.target.closest('[data-kqgo]')) thKqGo();
   });
   document.addEventListener('pointerdown', (e) => {
-    if (TH.kqpop && !e.target.closest('#th-kqpop')) thKqClose();
+    if (TH.kqpop && !e.target.closest('#th-kqpop') && !(TH.sqpop && e.target.closest('.th-sqbtn'))) thKqClose();
   }, true);
   stage.addEventListener('wheel', () => { if (TH.kqpop) thKqClose(); }, { passive: true });
   const mapArea = $('th-map-area');
@@ -17307,6 +17721,10 @@ function themesBoot() {
     if (play) { thPlayQuote(play.dataset.play, play.dataset.sheet, Number(play.dataset.at)); return; }
     const pick = e.target.closest('[data-pick]');
     if (pick && TH.panel && TH.panel.kind === 'group') { thPick(TH.panel.id, pick.dataset.pick); return; }
+    const sq = e.target.closest('[data-sqpick]');
+    if (sq) { if (!sq.disabled) thSqPick(sq.dataset.sqtop, sq.dataset.sqpick); return; }
+    const sqshow = e.target.closest('[data-sqshow]');
+    if (sqshow) { thStackShow(sqshow.dataset.sqshow); thPanelDraw(); return; }
     const names = e.target.closest('[data-names]');
     if (names && names.dataset.names === 'go') { thNamesAsk(); return; }
     if (names && names.dataset.names === 'close') { TH.names = null; TH.namesAsk += 1; thPanelDraw(); return; }
@@ -17525,6 +17943,8 @@ function themesBoot() {
     const paper = e.target.closest('.th-strip-dot');
     if (paper) { thStickyRecolour(paper.closest('.th-sticky').dataset.sticky, paper.dataset.colour); return; }
     // a top's count, and Stack again under a stack shown open, show it or stack it again
+    const sq = e.target.closest('.th-sqbtn');
+    if (sq) { if (TH.live && !TH.busy) thSqOpen(sq.dataset.sqopen); return; }
     const shut = e.target.closest('.th-stackn, .th-restack');
     if (shut) { thStackShow(shut.dataset.stackn || shut.dataset.restack); return; }
     // a PET card's chevron on its count unfolds it in place, or folds it again
@@ -17543,6 +17963,8 @@ function themesBoot() {
   // a page closed with a save still to go sends it on the way out
   window.addEventListener('pagehide', () => {
     if (!TH.live || !TH.dirty || !TH.v) return;
+    // a corner dragged as the page closes: the board as it was last let go is sent, never the drag's preview
+    if (TH.grip) thBoardBack(TH.v, TH.grip.held);
     try {
       const sent = thCloseBody();
       if (TH.closeSent === sent.json) return;

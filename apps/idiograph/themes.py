@@ -63,6 +63,12 @@ stands for them in the PETs table and the exports. Each top names the statements
 in their order. A stacked statement is in no group and not in the bin: it goes where its top goes,
 into a PET, Not placed or the bin, and the exports leave it out unless asked (see `stacked_keys`).
 A board with none carries none, so a file from before them reads and writes as it did.
+`stack_quotes` names, for a top, the statement in its stack whose quote is the stack's quote (Adam,
+12-14 December 2026, idg-j9g): the top's own words best describe the stack, but the quote that best
+carries it may be any statement's under it. The stack carries that quote to its top card, the PETs
+table and every export, cited with its own statement's timecode. A top with none chosen carries its own
+quote, as before, and a statement that leaves the stack takes its quote out of the choice (see
+`stack_quotes_kept`). A board with none carries none.
 
 `not_same` are the close pairs he has marked Not the same (Adam, 20 October): two statements in one
 group from one passage of one sheet that say different things, so the board stops marking them as a
@@ -1784,6 +1790,21 @@ def _number(value, fallback: float = 0) -> int:
     return int(round(number)) if math.isfinite(number) else int(fallback)
 
 
+# A label's kept width (idg-731, Adam 14 December 2026: "Yes, as drawn"): the width of the rows of what it holds, set by
+# dragging its frame's corner on the canvas or by an `arrange` with `width`, which Auto-arrange's grid lays it out at
+WIDTH = "width"
+
+
+def kept_width(group: dict) -> int:
+    """The width a label keeps for what it holds, 0 for none. The page's thKeptWidth is the same."""
+    width = group.get(WIDTH)
+    if isinstance(width, bool) or not isinstance(width, (int, float)) or not math.isfinite(width):
+        return 0
+    # rounded half up, as the page's Math.round is
+    width = math.floor(width + 0.5)
+    return width if width >= 1 else 0
+
+
 def label_kept(group: dict, gid: str) -> dict:
     """A label as the file holds it, by its id, the one place that says what a label carries: its title,
     `Untitled` when it has none, its note stripped, its description on one line (see `description_of`), an
@@ -1802,6 +1823,9 @@ def label_kept(group: dict, gid: str) -> dict:
     domain = " ".join(str(group.get(DOMAIN) or "").split())[:40]
     if domain:
         kept[DOMAIN] = domain
+    # the width its corner was dragged to (idg-731), which Auto-arrange's grid lays what it holds out at
+    if kept_width(group):
+        kept[WIDTH] = kept_width(group)
     kept.update(members=[str(m) for m in group.get("members") or []],
                 x=_number(group.get("x")), y=_number(group.get("y")))
     return kept
@@ -1811,9 +1835,9 @@ def label_kept(group: dict, gid: str) -> dict:
 # its description and what it holds. The rest of the label is the board's, its domain and its place among it.
 CHANGE_SAYS = ("id", "label", "note", DESCRIPTION, "members")
 # What a page's save says of every label it sends, whatever the label holds: its id, title, members and place, and
-# its note, which the page leaves out for none (`thLabelOut`). Any other field it sends no key for at all it never
-# spoke of.
-PAGE_SAYS = ("id", "label", "note", "members", "x", "y")
+# its note and its kept width, which the page leaves out for none (`thLabelOut`). Any other field it sends no key for
+# at all it never spoke of.
+PAGE_SAYS = ("id", "label", "note", "members", "x", "y", WIDTH)
 
 
 def label_landed(old: dict | None, said: dict, made: bool = False) -> dict:
@@ -1988,6 +2012,9 @@ def normalise(version: dict, live: set[str] | None = None) -> dict:
            "cards": cards, "groups": groups, "discarded": discarded, "picks": picks}
     if stacks:
         out["stacks"] = stacks
+    chosen_quotes = stack_quotes_kept(version.get(STACK_QUOTES), stacks)
+    if chosen_quotes:
+        out[STACK_QUOTES] = chosen_quotes
     apart = not_same_kept(version.get("not_same"), cards)
     if apart:
         out["not_same"] = apart
@@ -2290,6 +2317,50 @@ def top_of(version: dict, key: str) -> str | None:
     return next((t for t, keys in (version.get("stacks") or {}).items() if key in keys), None)
 
 
+# the board's field naming each stack's quote, by its top (idg-j9g)
+STACK_QUOTES = "stack_quotes"
+
+
+def stack_quotes_kept(raw, stacks: dict) -> dict[str, str]:
+    """Each stack's chosen quote as the file keeps it, `{top: key}`: the key of a statement stacked under
+    that top, whose own quote is the stack's. A top whose own quote is the stack's carries none, and so
+    does a choice whose statement has left the stack, or a top with no stack."""
+    out: dict[str, str] = {}
+    for top, key in (raw.items() if isinstance(raw, dict) else ()):
+        top, key = str(top), str(key)
+        if key in (stacks.get(top) or []):
+            out[top] = key
+    return out
+
+
+def stack_quote_of(version: dict, key: str) -> str:
+    """The statement whose quote a card carries: for a top whose stack has a chosen quote, that
+    statement's key, and for any other card its own key."""
+    chosen = (version.get(STACK_QUOTES) or {}).get(key)
+    return chosen if chosen and chosen in ((version.get("stacks") or {}).get(key) or []) else key
+
+
+def set_stack_quote(version: dict, key: str) -> tuple[dict, str | None]:
+    """A board with the quote of `key`'s statement as its stack's quote, and the top of that stack: `key`
+    a statement stacked under a top, or a top, whose own quote it then carries again. None for the top
+    when `key` is in no stack, with the board unchanged. Nothing is written."""
+    v = json.loads(json.dumps(normalise(version)))
+    stacks = v.get("stacks") or {}
+    top = key if stacks.get(key) else top_of(v, key)
+    if top is None:
+        return v, None
+    chosen = dict(v.get(STACK_QUOTES) or {})
+    if key == top:
+        chosen.pop(top, None)
+    else:
+        chosen[top] = key
+    if chosen:
+        v[STACK_QUOTES] = chosen
+    else:
+        v.pop(STACK_QUOTES, None)
+    return normalise(v), top
+
+
 def stack_onto(version: dict, items: list[str], top: str) -> dict:
     """A board with `items` stacked under `top`, as a drop on a card's middle does on the canvas: each
     leaves its label, the bin or another stack, and one that was a top brings its own stack with it,
@@ -2396,6 +2467,11 @@ def make_top(version: dict, key: str) -> dict:
         return v
     rest = [top] + [k for k in v["stacks"].pop(top) if k != key]
     v["stacks"][key] = rest
+    # a quote chosen from another statement stays the stack's under its new top, and one chosen from the new top
+    # is now its own. With none chosen the stack's quote is its top's own, so it follows the new top (idg-j9g)
+    chosen = (v.get(STACK_QUOTES) or {}).pop(top, None)
+    if chosen and chosen != key:
+        v[STACK_QUOTES][key] = chosen
     for g in v["groups"]:
         g["members"] = [key if m == top else m for m in g["members"]]
     v["discarded"] = [key if k == top else k for k in v["discarded"]]
@@ -2726,6 +2802,8 @@ def follow(version: dict, cards: list[dict], quotes: dict | None = None, moves: 
         v["discarded"] = [keymap.get(k, k) for k in v["discarded"]]
         if v.get("stacks"):
             v["stacks"] = {keymap.get(t, t): [keymap.get(k, k) for k in ks] for t, ks in v["stacks"].items()}
+        if v.get(STACK_QUOTES):
+            v[STACK_QUOTES] = {keymap.get(t, t): keymap.get(k, k) for t, k in v[STACK_QUOTES].items()}
         if v.get("not_same"):
             v["not_same"] = [[keymap.get(a, a), keymap.get(b, b)] for a, b in v["not_same"]]
         if v.get("ai"):
@@ -2904,7 +2982,8 @@ def merge(cards: list[dict], version: dict, quotes=None) -> dict:
     return {**aside_fields(version), "cards": out, "groups": version["groups"], "discarded": version["discarded"],
             "picks": version["picks"], "discard_reasons": (version.get("ai") or {}).get("discarded") or {},
             "stickies": version.get("notes") or [],
-            "stacks": version.get("stacks") or {}, "not_same": version.get("not_same") or []}
+            "stacks": version.get("stacks") or {}, STACK_QUOTES: version.get(STACK_QUOTES) or {},
+            "not_same": version.get("not_same") or []}
 
 
 def decided_of(cards: list[dict], version: dict | None) -> dict:
@@ -3168,6 +3247,9 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
         # and a page from before the stacks sends no `stacks`, so the file's stay as they were
         if "stacks" not in sent and normalise(was).get("stacks"):
             kept = normalise(dict(kept, stacks=normalise(was)["stacks"]))
+        # and one from before the stack's quote sends no `stack_quotes`, so the quotes chosen stay chosen
+        if STACK_QUOTES not in sent and normalise(was).get(STACK_QUOTES):
+            kept = normalise(dict(kept, **{STACK_QUOTES: normalise(was)[STACK_QUOTES]}))
         # and one from before the close pairs sends no `not_same`, so the pairs he marked stay marked
         if "not_same" not in sent and normalise(was).get("not_same"):
             kept = normalise(dict(kept, not_same=normalise(was)["not_same"]))
@@ -3255,9 +3337,9 @@ def words_kept(kept: dict, was: dict, workbook: Path, read: dict | None = None) 
 # ------------------------------------------------------------- the history
 
 # `why`, his reasons no LPET draws on a PET, is held by a revision of a participant's LPETs board (drawswordfix)
-STATE_KEYS = ("cards", "groups", "discarded", "picks", "stacks", "not_same", "notes", "ai", "quoted", "cut", WHY)
+STATE_KEYS = ("cards", "groups", "discarded", "picks", "stacks", "stack_quotes", "not_same", "notes", "ai", "quoted", "cut", WHY)
 # what a board holds only when it has some, which a revision and a change through the API carry the same way
-STATE_OPTIONAL = ("stacks", "not_same", "notes", "ai", "quoted", "cut", WHY)
+STATE_OPTIONAL = ("stacks", "stack_quotes", "not_same", "notes", "ai", "quoted", "cut", WHY)
 
 
 def state_of(kept: dict) -> dict:
@@ -3799,6 +3881,16 @@ def copy_into(source: dict, gid: str, target: dict) -> tuple[dict, str]:
         extra = stacks.pop(k, []) + [y for x in xs for y in stacks.pop(x, [])]
         stacks[k] = xs + [x for x in extra if x not in xs and x != k]
     tgt["stacks"] = {t: xs for t, xs in stacks.items() if xs}
+    # and each stack's chosen quote with it, or its top's own where the source chose none (idg-j9g)
+    chosen = dict(tgt.get(STACK_QUOTES) or {})
+    for k in under:
+        chosen.pop(k, None)
+        if (src.get(STACK_QUOTES) or {}).get(k) in under[k]:
+            chosen[k] = src[STACK_QUOTES][k]
+    if chosen:
+        tgt[STACK_QUOTES] = chosen
+    else:
+        tgt.pop(STACK_QUOTES, None)
     reasons = (tgt.get("ai") or {}).get("discarded") or {}
     for k in moved:
         reasons.pop(k, None)
@@ -4952,7 +5044,11 @@ def _arranger(v: dict, way: str, height=None):
                           "inner": inner, "dx": FRAME_X, "dy": FRAME_Y + lh + LABEL_GAP, "card": False})
         if not units:
             return {"w": 0, "h": 0, "places": []}
-        if way == "grid" and not all(u["card"] for u in units):
+        kept = kept_width(by_id[g]) if way == "grid" and g in by_id else 0
+        if kept:
+            # the width its corner was dragged to (idg-731), never narrower than the widest of what it holds
+            width = max(max(u["w"] for u in units), kept)
+        elif way == "grid" and not all(u["card"] for u in units):
             # a label over labels: its sub-PETs in rows across it, as near the canvas's shape as they go
             width = row_width([(u["w"], u["h"]) for u in units], MARGIN, LABEL_ASPECT)
         else:
@@ -5198,6 +5294,8 @@ def board_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = Fal
         target = next((b for b in boards if str(b.get("id")) == to), None)
         if target is None:
             raise WorkbookError(i18n.t("server.board_gone_themes_copied"))
+        if archived_of(target) and target is not board:
+            raise WorkbookError(i18n.t("server.copy_to_archived_board", board=str(target.get("name") or FIRST_NAME)))
         gid = str(body.get("group") or "")
         if target is board and revision is None:
             raise WorkbookError(i18n.t("server.board_already_nothing_copied", unit=unit(board, gid)))
@@ -5347,6 +5445,9 @@ def _moved(board: dict, mapper, cut: str | None = None, back: str | None = None)
     if v.get("stacks"):
         out["stacks"] = {card(t): [card(k) for k in ks if card(k) is not None]
                          for t, ks in v["stacks"].items() if card(t) is not None}
+    if v.get(STACK_QUOTES):
+        out[STACK_QUOTES] = {card(t): card(k) for t, k in v[STACK_QUOTES].items()
+                             if card(t) is not None and card(k) is not None}
     if v.get("not_same"):
         out["not_same"] = [[card(a), card(b)] for a, b in v["not_same"] if card(a) is not None and card(b) is not None]
     for key in ("ai", "quoted", "cut"):
@@ -5848,6 +5949,8 @@ def keys_renamed(version: dict, cmap: dict, qmap: dict) -> dict:
     v["discarded"] = [card(k) for k in v["discarded"]]
     if v.get("stacks"):
         v["stacks"] = {card(t): [card(k) for k in ks] for t, ks in v["stacks"].items()}
+    if v.get(STACK_QUOTES):
+        v[STACK_QUOTES] = {card(t): card(k) for t, k in v[STACK_QUOTES].items()}
     if v.get("not_same"):
         v["not_same"] = [[card(a), card(b)] for a, b in v["not_same"]]
     if v.get("ai"):
@@ -6519,6 +6622,15 @@ def where_said(item: dict) -> str:
     return where
 
 
+def quote_place(s: dict) -> str:
+    """Where a statement's quote was said when it is another statement's, the quote a stack's top carries
+    from a statement under it (idg-j9g), "Initial, 17:58", and "" for a statement's own quote, which its
+    statement's place already cites."""
+    if not s.get("quote_key") or s.get("quote_key") == s.get("key"):
+        return ""
+    return ", ".join(p for p in (s.get("quote_sheet"), s.get("quote_time")) if p)
+
+
 def said_line(s: dict) -> list[str]:
     """A statement as the PET draft lists it, the lines of one list item: its words and where it is,
     "- Statement (Initial, 12:04)", and when it has a quote of its own, the quote on the next line in
@@ -6527,7 +6639,8 @@ def said_line(s: dict) -> list[str]:
     out = [f"- {s['text']} ({where_said(s)})"]
     said = speech(bare(s.get("quote")))
     if said:
-        out = [out[0] + "\\", f"  \u201c{said}\u201d"]
+        cite = quote_place(s)
+        out = [out[0] + "\\", f"  \u201c{said}\u201d" + (f" ({cite})" if cite else "")]
     # the statements stacked under it, when the export asks for them, a list a step in under a line
     # of their own, "Stacked under it (3)", each with its reference and no quote
     if s.get("stacked"):
@@ -6675,6 +6788,11 @@ def _outline(read: dict, version: dict) -> dict:
         gone = bool(c.get("missing"))
         out = {"key": key, "sheet": c["sheet"], "time": c.get("time") or "", "text": c["text"],
                "missing": gone, "quote": "" if gone or key not in quotes else quotes[key][1]}
+        # a top whose stack has a chosen quote carries that one, cited with its own statement's place (idg-j9g)
+        said = stack_quote_of(merged, key) if top else key
+        if said != key and said in cards and said in quotes and not cards[said].get("missing"):
+            out.update(quote=quotes[said][1], quote_key=said, quote_sheet=cards[said]["sheet"],
+                       quote_time=spans.get(said) or quotes[said][0].get("time") or cards[said].get("time") or "")
         # the statements stacked under a top go with it, in their order, which an export shows only
         # when its tick asks for them
         if top and stacks.get(key):
@@ -6698,6 +6816,9 @@ def _outline(read: dict, version: dict) -> dict:
             out["note"] = by_id[gid]["note"]
         if description_of(by_id[gid]):
             out[DESCRIPTION] = description_of(by_id[gid])
+        # the width its corner was dragged to, which Auto-arrange lays it out at (idg-731)
+        if kept_width(by_id[gid]):
+            out[WIDTH] = kept_width(by_id[gid])
         return out
 
     gone = set(merged["discarded"])

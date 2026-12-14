@@ -118,7 +118,9 @@ def statement_blocks(s: dict) -> list[dict]:
     said = bare(s.get("quote"))
     out = [{"style": STATEMENT, "keep": bool(said), "runs": [run(f"{s['text']} ({where})" if where else s["text"])]}]
     if said:
-        out.append({"style": QUOTE, "runs": [run(f"“{said}”")]})
+        # a stack's quote from a statement under its top is cited with that statement's own place (idg-j9g)
+        cite = th.quote_place(s)
+        out.append({"style": QUOTE, "runs": [run(f"“{said}”" + (f" ({cite})" if cite else ""))]})
     # the statements stacked under it, when the export asks for them, set in as a quote is, under a
     # line of their own, "Stacked under it (3)", each with where it is and no quote
     if s.get("stacked"):

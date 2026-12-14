@@ -28,7 +28,8 @@ def test_make_way(scratch):
           and "el.closest('.th-card')" not in fn("thTargetAt"))
     check("172: the drop lands where it is let go, the neighbours where they made way, and one step of undo for it all",
           end.index("thPreview(v, thSize, d, thWayHome(v, d.moving, d.nest, hit, d.alt));") < end.index("TH.drag = null;")
-          and "thDone(d.before, what, { settle: d.moving, stay: true, was: d.was, from: shown, lifted, lean: d.lean });" in end
+          and "thDone(d.before, what, { settle, stay: true, was: d.was, from: shown, lifted, lean: d.lean });" in end
+          and "const settle = nudged.length ? new Set([...d.moving, ...nudged]) : d.moving;" in end
           and end.count("thDone(") == 3 and "thStep(" not in end
           and "thSettle(TH.v, thSize, opts.settle, was, opts.labels, TH_PASSES, !!opts.stay)" in fn("thDone")
           and "if (stay) yields.splice(0);" in fn("thSettle") and "before: lifted || thSnap(v, TH.removed)" in start)

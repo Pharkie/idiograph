@@ -221,6 +221,13 @@ it best. That statement is the top, and it stands for the stack in the PETs tabl
 stay one click away for the audit trail, and the statements CSV lists them under their top. A stack is not a
 PET, and it is one level deep.
 
+The top's words describe the stack, but the quote that carries it best may be any statement's in it. Select the
+top and the Inspector lists the whole stack, each statement with its quote and a round button: the one you choose
+is the stack's quote. Stack's quote on the top card opens the same list on the board. The top card then shows
+that quote with its timecode and the statement it is from, "17:58 from ES24", and the PETs table and the exports
+carry it, cited with its own place. With none chosen, the top's own quote stands for the stack. A statement taken
+out of the stack takes its quote out of the choice.
+
 ### Close pair
 
 A close pair is two statements in the same PET or sub-theme, from the same sheet and within a minute of each
@@ -461,6 +468,11 @@ GETs, their notes and sticky notes, participants' names and the research questio
 participant, This project or Everything. It finds other forms of a word, so "sleep" also finds "slept". Words
 in quotation marks are found exactly as typed. It leaves out AI suggestions.
 
+On a board, Search finds the statements on its cards. Each card that holds your words gets a yellow outline, the
+one you are on a dark outline, and only the letters that match are marked yellow inside it, on the canvas and in
+the Table alike. Next and Previous, or Enter and Shift + Enter, move from one card to the next. Escape, the close
+button or a click outside takes every mark off.
+
 ## Boards
 
 A board holds one grouping of a participant's statements. On a new board, the cards start loose on
@@ -473,6 +485,10 @@ PET does not put it in (see [PET](#pet)).
 Inside a PET, higher means a better example or better quotes. Idiograph reads a PET top to bottom, and left to
 right along a row, and that order is the order in every table, print, Word file and CSV. A sub-theme comes
 where its top edge sits among the cards. Table view shows that order.
+
+Drag the small grip at a PET's or sub-theme's bottom-right corner to make it wider or narrower: its cards
+re-flow into more or fewer columns as you drag, in the same order, and Auto-arrange keeps that width. A card
+dropped onto cards in a PET goes in beside them, and only the cards after it on that row move along.
 
 ### Why keep several boards
 
@@ -487,7 +503,7 @@ Choose Archive on a board's row to move it from Active boards to Archived. Expan
 board there or choose Unarchive on its row to bring it back. If you archive the open board, Idiograph
 opens the active board you used most recently. Archiving keeps the board's contents and History intact.
 An archived board can still supply an export or the next phase if you select it, make it primary or
-mark the phase complete on it. Agents can archive and unarchive boards too.
+mark the phase complete on it. Search still finds an archived board and marks it Archived, but Copy to board does not list it. Agents can archive and unarchive boards too.
 
 Delete on a row removes that board. You cannot undo a deletion. Idiograph keeps the deleted board's
 History in `_Archive`. You must keep at least one active board.

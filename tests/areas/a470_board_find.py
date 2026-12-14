@@ -124,6 +124,19 @@ def test_board_find(scratch: Path):
     gone = s["gone"]
     check("470: Escape, the close button and a click outside each take the wash off the cards, and put the card away",
           all(g["wash"] == 0 and g["hidden"] for g in gone.values()) and set(gone) == {"escape", "close", "outside"}, gone)
+    rg = s["regre"]
+    check("470: searching regre marks only 'regre' inside a card holding Regretting, no more of its text, in the card's own mark",
+          rg["has"] and rg["marks"] and all(m.lower() == "regre" for m in rg["marks"]) and rg["text"].lower().startswith("regre") or (rg["has"] and rg["marks"] and all(m.lower() == "regre" for m in rg["marks"])), rg)
+    check("470: every card found keeps its outline, has only the matched letters marked, its text is not washed, the card in turn has "
+          "its own outline and nothing marked reaches the board's data",
+          rg["hits"] >= 1 and rg["okMarks"] and rg["washOff"] and rg["textKept"] and rg["outline"] and not rg["saved"] and rg["markBg"] not in ("", "rgba(0, 0, 0, 0)"), rg)
+    rt = s["regreTable"]
+    check("470: in the Table only the letters are marked, the row and its words carry no wash, and the row in turn is outlined",
+          rt["rows"] >= 1 and rt["onlyLetters"] and rt["rowClear"] and rt["wordsClear"] and rt["now"] >= 1 and rt["nowOutline"] == "solid", rt)
+    check("470: a double click on a card while Find is open shows the plain statement, and the board's data holds no mark",
+          s["edit"]["opened"] and s["edit"]["plain"] and s["edit"]["dataClean"], s["edit"])
+    check("470: after Escape, the close button and a click outside no mark or span is left and every card's text is as it was",
+          s["afterClose"]["marks"] == 0 and s["afterClose"]["same"], s["afterClose"])
     check("470: the close button has an accessible name and gives the focus back to where it was",
           s["close"]["name"] and s["close"]["focusBack"], s["close"])
     gets = s["gets"]

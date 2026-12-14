@@ -42,6 +42,11 @@ import team as team_mod
 import team_sync
 
 STATE = "review.json"
+# the drafts not yet sent, a comment's and a suggestion's, kept apart from what came and what was sent (draftwithdraw,
+# 14 December 2026), in the one file of the hidden team folder a restore point keeps (`agent_changes.tracked`), so an
+# agent's draft, its edit and its removal are in the record of agents' changes and undone with their run. Nothing
+# arrives in it from a teammate, so no other computer's message ever changes it behind a restore point
+DRAFTS = "drafts.json"
 LOCK = ".review.lock"
 SCHEMA = 2
 KINDS_ON = ("passage", "statement", "pet", "get")
@@ -202,24 +207,66 @@ def _blank() -> dict:
     return {"schema": SCHEMA, "applied": [], "drafts": [], "asks": [], "threads": {}, "reviews": [], "suggestions": []}
 
 
-def load(root: Path) -> dict:
+def _read(path: Path) -> dict:
     try:
-        held = json.loads((folder(root) / STATE).read_text(encoding="utf-8"))
+        held = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        held = {}
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def load(root: Path) -> dict:
+    """What this install holds: the review file's, with the drafts from their own file added. A draft a review file of
+    before still holds is read too, and goes to the drafts file at the next save."""
+    held = _read(folder(root) / STATE)
     st = _blank()
-    for k, v in (held if isinstance(held, dict) else {}).items():
+    for k, v in held.items():
         if k in st and isinstance(v, type(st[k])):
             st[k] = v
+    kept = _read(folder(root) / DRAFTS)
+    # a draft whose id is a thread's comment now was sent: the drafts file, restored to before, does not bring it back
+    sent = {c.get("id") for th in st["threads"].values() if isinstance(th, dict) for c in th.get("comments") or []
+            if isinstance(c, dict)}
+    for d in kept.get("drafts") if isinstance(kept.get("drafts"), list) else []:
+        if isinstance(d, dict) and d.get("id") not in sent and not any(x.get("id") == d.get("id") for x in st["drafts"]):
+            st["drafts"].append(d)
+    for s in kept.get("suggestions") if isinstance(kept.get("suggestions"), list) else []:
+        if isinstance(s, dict) and not any(x.get("id") == s.get("id") for x in st["suggestions"]):
+            st["suggestions"].append(s)
     return st
 
 
-def _save(root: Path, st: dict) -> None:
-    target = folder(root) / STATE
+def _write(target: Path, data: dict) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     locks.replace(tmp, target)
+
+
+def _save(root: Path, st: dict) -> None:
+    """The drafts file with the drafts, then the review file without them. The drafts file is written first and only
+    when its words change, so a message coming in leaves it, and the restore points' reading of it, as it was, and a
+    write that fails between the two leaves a draft in both, which `load` reads once."""
+    held = dict(st, drafts=[], suggestions=[s for s in st["suggestions"] if s.get("status") != "draft"])
+    target = folder(root) / DRAFTS
+    kept = {"schema": 1, "drafts": st["drafts"], "suggestions": [s for s in st["suggestions"] if s.get("status") == "draft"]}
+    if _read(target) != kept and (target.is_file() or kept["drafts"] or kept["suggestions"]):
+        _write(target, kept)
+    _write(folder(root) / STATE, held)
+
+
+def migrate(root: Path) -> bool:
+    """A review file of before, which still holds drafts, moved to the drafts file: the drafts file written first, then
+    the review file without them. Called before any run's restore point is made and when the page first asks, never
+    inside a run, so a restore point is taken with the drafts file already there and an undo of the run never takes it
+    away (draftwithdraw2, 14 December 2026, the review's finding 1). True when it moved any."""
+    held = _read(folder(root) / STATE)
+    if not (held.get("drafts") or any(isinstance(s, dict) and s.get("status") == "draft"
+                                      for s in held.get("suggestions") or [])):
+        return False
+    with _lock(root):
+        _save(root, load(root))
+    return True
 
 
 def _lock(root: Path):
@@ -788,6 +835,151 @@ def suggest(root: Path, participant: str, on: dict, text: str, reason: str = "",
     return {"dry_run": False, "changes": [change], "id": s["id"], "op": op, "seen": seen}
 
 
+# ------------------------------------------------------------------ taking a draft back (draftwithdraw, 14 December 2026)
+#
+# A draft stays on its writer's computer until Send review, so he can take it back or change it: the comment or the
+# suggestion alone, never the others on the participant. Remove goes at once, as the app's other removals do, and Undo
+# brings the draft back (the drafts file is in the restore points, `DRAFTS`, so an agent's draft, its edit and its
+# removal are lines of the record of agents' changes and undone alone or with their run). Once sent a comment is its
+# owner's to keep, and a suggestion is waiting on his answer: neither can be taken back here.
+
+def _draft(t: dict, st: dict, did: str) -> tuple[str, dict]:
+    """A draft by its id, a comment's or a suggestion's, as `("comment", draft)` or `("suggestion", draft)`. Refused
+    in one line when it is not a draft any more: a comment sent, or a suggestion sent or answered."""
+    did = str(did or "").strip()
+    d = next((x for x in st["drafts"] if x["id"] == did), None)
+    if d is not None:
+        return "comment", d
+    s = next((x for x in st["suggestions"] if x["id"] == did and x.get("by") == t["me"]), None)
+    if s is not None and s.get("status") == "draft":
+        return "suggestion", s
+    sent = next((th for th in st["threads"].values() if any(c["id"] == did for c in th["comments"])), None)
+    if sent is not None:
+        raise Refused(SAID.t("review.draft.sent_comment", owner=name_of(t, owner_of(t, sent["participant"]))))
+    if s is not None:
+        raise Refused(SAID.t("review.draft.sent_suggestion", owner=name_of(t, owner_of(t, s["participant"]))))
+    raise Refused(SAID.t("review.draft.no_such"))
+
+
+def draft_remove(root: Path, did: str, who: dict | None = None, dry: bool = False, was: list | None = None) -> dict:
+    """A draft comment or suggestion taken back, the others on the participant left as they are. `was`, the page's,
+    is a list the draft as it stood is put in, for the foot's Undo."""
+    t = need(root)
+    st = load(root)
+    kind, d = _draft(t, st, did)
+    participant, on_kind = d["participant"], d["on"]["kind"]
+    change = (SAID.t("review.history.removed_comment", what=ON_WHAT[on_kind](), name=what_of(names(root), participant),
+                     owner=name_of(t, owner_of(t, participant))) if kind == "comment"
+              else SAID.t("review.history.removed_suggestion", what=ON_WHAT[on_kind](),
+                          name=what_of(names(root), participant), owner=name_of(t, owner_of(t, participant))))
+    if dry:
+        return {"dry_run": True, "changes": [change], "id": d["id"], "draft": kind}
+    with _lock(root):
+        st = load(root)
+        kind, d = _draft(t, st, did)
+        if kind == "comment":
+            st["drafts"] = [x for x in st["drafts"] if x["id"] != d["id"]]
+        else:
+            st["suggestions"] = [x for x in st["suggestions"] if x["id"] != d["id"]]
+        if was is not None:
+            was.append(dict(d))
+        _save(root, st)
+    _history(root, "team draft-remove", [change], who)
+    return {"dry_run": False, "changes": [change], "id": d["id"], "draft": kind}
+
+
+def draft_edit(root: Path, did: str, text: str | None = None, reason: str | None = None, who: dict | None = None,
+               dry: bool = False) -> dict:
+    """A draft comment's words, or a draft suggestion's new wording or title and its reason, changed in its place. A
+    suggestion's op is rebuilt on its target as it stands now, as `suggest` builds it."""
+    t = need(root)
+    named = names(root)
+    st = load(root)
+    kind, d = _draft(t, st, did)
+    if text is None and reason is None:
+        raise Refused(SAID.t("review.draft.edit_what"))
+    on_kind, participant = d["on"]["kind"], d["participant"]
+    new_text = d["text"]
+    new_reason = d.get("reason") or ""
+    op = d.get("op")
+    on_now = d.get("on")
+    seen_now = d.get("seen")
+    if text is not None:
+        new_text = str(text).strip() if kind == "comment" else one_line(text)[:WORDS_MAX]
+        if not new_text:
+            raise Refused(SAID.t("review.no_words") if kind == "comment" else SAID.t("review.suggest.no_words"))
+    if kind == "comment":
+        new_text = new_text[:TEXT_MAX]
+        if reason is not None:
+            raise Refused(SAID.t("review.draft.no_reason"))
+    else:
+        if reason is not None:
+            new_reason = str(reason).strip()[:TEXT_MAX]
+        found = _target(root, participant, d["on"], d["seen"])
+        if found["gone"]:
+            raise Refused(SAID.t("review.suggest.not_there", name=what_of(named, participant)))
+        if one_line(found["now"]) == new_text:
+            raise Refused(SAID.t("review.suggest.same"))
+        request = new_reason or SAID.t("review.suggest.request", who=name_of(t, t["me"]))
+        op = _op_for(root, participant, on_kind, found, new_text, request)
+        # the target as it stands now, its key and words as `suggest` keeps them, so the page draws it under the right
+        # statement and the owner's card resolves the right key
+        on_now = dict(d["on"])
+        if on_kind == "statement":
+            on_now["key"] = f"{found['sheet']}:{found['row']}:{found['line']}"
+        else:
+            on_now.update(key=found["label"], board=found["board"])
+        seen_now = found["now"]
+    change = (SAID.t("review.history.edited_comment", what=ON_WHAT[on_kind](), name=what_of(named, participant),
+                     owner=name_of(t, owner_of(t, participant))) if kind == "comment"
+              else SAID.t("review.history.edited_suggestion", what=ON_WHAT[on_kind](), name=what_of(named, participant),
+                          owner=name_of(t, owner_of(t, participant))))
+    if dry:
+        return {"dry_run": True, "changes": [change], "id": d["id"], "draft": kind}
+    with _lock(root):
+        st = load(root)
+        kind, d = _draft(t, st, did)
+        d["text"] = new_text
+        if text is not None:
+            # the words are now whoever wrote them: an agent's marked, his own on screen not
+            d["tool"] = _tool(who)
+        if kind == "suggestion":
+            d.update(reason=new_reason, op=op, on=on_now, seen=seen_now)
+        _save(root, st)
+    _history(root, "team draft-edit", [change], who)
+    return {"dry_run": False, "changes": [change], "id": d["id"], "draft": kind}
+
+
+def draft_restore(root: Path, kind: str, was: dict, who: dict | None = None, dry: bool = False) -> dict:
+    """A draft the page removed, put back exactly as it was, its id and its agent mark kept: the foot's Undo after
+    Remove. The page's alone (an agent undoes a removal from Project history), and refused once the draft's id is
+    anywhere in the review again, or the draft is not his."""
+    t = need(root)
+    was = was if isinstance(was, dict) else {}
+    kind = "suggestion" if kind == "suggestion" else "comment"
+    did = str(was.get("id") or "")
+    on = was.get("on") if isinstance(was.get("on"), dict) else {}
+    participant = was.get("participant") if isinstance(was.get("participant"), str) else None
+    bad = (not did or on.get("kind") not in ON_WHAT or not isinstance(was.get("text"), str) or participant is None
+           or (participant != GETS and participant not in names(root)) or owner_of(t, participant) == t["me"]
+           or (kind == "suggestion" and (was.get("by") != t["me"] or not _op_ok(was.get("op"), on.get("kind")))))
+    if bad:
+        raise Refused(SAID.t("review.draft.no_such"))
+    change = SAID.t("review.history.restored_draft", what=ON_WHAT[on["kind"]](),
+                    name=what_of(names(root), participant), owner=name_of(t, owner_of(t, participant)))
+    if dry:
+        return {"dry_run": True, "changes": [change], "id": did, "draft": kind}
+    with _lock(root):
+        st = load(root)
+        if (any(x["id"] == did for x in st["drafts"] + st["suggestions"])
+                or any(c["id"] == did for th in st["threads"].values() for c in th["comments"])):
+            raise Refused(SAID.t("review.draft.no_such"))
+        st["suggestions" if kind == "suggestion" else "drafts"].append(dict(was))
+        _save(root, st)
+    _history(root, "team draft-restore", [change], who)
+    return {"dry_run": False, "changes": [change], "id": did, "draft": kind}
+
+
 def _suggestion(st: dict, sid: str) -> dict:
     s = next((x for x in st["suggestions"] if x["id"] == str(sid or "")), None)
     if s is None:
@@ -917,7 +1109,8 @@ def _suggestion_out(root: Path, t: dict, named: dict, s: dict, fresh: bool) -> d
     marks."""
     out = {"id": s["id"], "case": what_of(named, s["participant"]) if s["participant"] != GETS else "",
            "on": s["on"]["kind"], "key": s["on"]["key"], "time": s["on"].get("time") or "",
-           "label": s["on"].get("label") or "", "by": said_by(t, s["by"], s.get("tool") or ""),
+           "label": s["on"].get("label") or "", "board": s["on"].get("board") or "",
+           "by": said_by(t, s["by"], s.get("tool") or ""),
            "from_name": name_of(t, s["by"]), "mine": s["by"] == t["me"], "seen": s["seen"], "suggested": s["text"],
            "reason": s.get("reason") or "", "status": s.get("answer") or s.get("status") or "",
            "answer_reason": s.get("answer_reason") or "", "review": s.get("review") or "",
@@ -1136,6 +1329,20 @@ def cmd_suggestion_answer(p, args) -> tuple:
     return got, _cli_said(got) + [f"  {x}" for x in got.get("would") or got.get("lines") or []]
 
 
+def cmd_draft_remove(p, args) -> tuple:
+    """`team draft-remove ID`: a draft comment or suggestion of his review taken back, as team review lists its id."""
+    who = _cli_who(args)
+    got = _cli_run(draft_remove, p.root, args.draft, who, bool(args.dry_run))
+    return got, _cli_said(got)
+
+
+def cmd_draft_edit(p, args) -> tuple:
+    """`team draft-edit ID [--text WORDS] [--reason WHY]`: a draft's words changed in its place."""
+    who = _cli_who(args)
+    got = _cli_run(draft_edit, p.root, args.draft, args.text, args.reason, who, bool(args.dry_run))
+    return got, _cli_said(got)
+
+
 SUGGEST_STATUS = {"draft": lambda: SAID.t("review.cli.status.draft"), "sent": lambda: SAID.t("review.cli.status.sent"),
                   "waiting": lambda: SAID.t("review.cli.status.waiting"),
                   "accepted": lambda: SAID.t("review.cli.status.accepted"),
@@ -1199,7 +1406,8 @@ def cmd_show(p, args) -> tuple:
 COMMANDS = {("team", "ask"): cmd_ask, ("team", "comment"): cmd_comment, ("team", "review-send"): cmd_send,
             ("team", "reply"): cmd_reply, ("team", "thread"): cmd_thread, ("team", "review-done"): cmd_done,
             ("team", "review"): cmd_show, ("team", "suggest"): cmd_suggest,
-            ("team", "suggestion-answer"): cmd_suggestion_answer}
+            ("team", "suggestion-answer"): cmd_suggestion_answer, ("team", "draft-remove"): cmd_draft_remove,
+            ("team", "draft-edit"): cmd_draft_edit}
 
 
 def arguments(sub, common, writes) -> None:
@@ -1260,6 +1468,14 @@ def arguments(sub, common, writes) -> None:
     x.add_argument("suggestion", help="the suggestion's id, as team review lists it")
     x.add_argument("--decline", action="store_true", help="decline it: nothing is written")
     x.add_argument("--reason", default="", help="a line saying why, which goes back with the answer")
+    x = acts.add_parser("draft-remove", parents=[common, writes],
+                        help="take back a draft comment or suggestion of your review, before it is sent")
+    x.add_argument("draft", help="the draft's id, as team review lists it")
+    x = acts.add_parser("draft-edit", parents=[common, writes],
+                        help="change a draft comment or suggestion of your review in its place, before it is sent")
+    x.add_argument("draft", help="the draft's id, as team review lists it")
+    x.add_argument("--text", default=None, help="its new words: the comment, or the suggested wording or title")
+    x.add_argument("--reason", default=None, help="a suggestion's new reason")
 
 
 # ------------------------------------------------------------------ the page's route
@@ -1267,7 +1483,7 @@ def arguments(sub, common, writes) -> None:
 def api(body: dict) -> dict:
     """`/api/team-review`, the page's: `state` what the screen draws for the project (and its participant when
     `path` names a workbook or `case` a pseudonym, "" the GETs board), `ask`, `comment`, `suggest`, `send`, `reply`,
-    `thread`, `done` and `answer` (a suggestion's Accept, `accept` true, or Decline), each the op of the same name
+    `thread`, `done`, `draft_remove`, `draft_edit` and `answer` (a suggestion's Accept, `accept` true, or Decline), each the op of the same name
     above, a `dry_run` answering what it would do. Off, `state` answers
     `{"on": false}` and nothing else, and every other op refuses."""
     import idiograph_routes as routes
@@ -1291,6 +1507,7 @@ def api(body: dict) -> dict:
             t = team(root)
             if t is None:
                 return {"on": False}
+            migrate(root)
             # `all`, the screens': every review and thread of the project, the participant on view named apart
             out = view(root, None if body.get("all") else participant)
             out["owners"] = {}
@@ -1322,6 +1539,16 @@ def api(body: dict) -> dict:
             on = body.get("on") if isinstance(body.get("on"), dict) else {}
             return suggest(root, participant if participant is not None else GETS, on, body.get("text") or "",
                            body.get("reason") or "", who, dry)
+        if op == "draft_remove":
+            was: list = []
+            got = draft_remove(root, str(body.get("draft") or ""), who, dry, was)
+            if was:
+                got["was"] = was[0]
+            return got
+        if op == "draft_restore":
+            return draft_restore(root, str(body.get("draft_kind") or ""), body.get("was"), who, dry)
+        if op == "draft_edit":
+            return draft_edit(root, str(body.get("draft") or ""), body.get("text"), body.get("reason"), who, dry)
         if op == "answer":
             return answer(root, str(body.get("suggestion") or ""), body.get("accept") is not False,
                           body.get("reason") or "", who, dry)

@@ -497,6 +497,11 @@ AREAS = {
     "a470_board_find": "idiograph",
     "a471_icloud_safe": "idiograph",
     "a472_undo_guard": "idiograph",
+    "a474_team_twin_computers": "idiograph",
+    "a475_draft_withdraw": "idiograph",
+    "a476_archive_search": "idiograph",
+    "a477_stack_quote": "idiograph",
+    "a479_corner_nudge": "idiograph",
 }
 
 

@@ -168,7 +168,8 @@ def test_mcp_server(scratch):
                         "gets_duplicate", "gets_rename", "gets_note", "gets_canvas", "gets_current", "gets_archive", "gets_unarchive", "gets_delete",
                         "gets_complete", "gets_history", "gets_revision", "gets_restore", "gets_subs", "gets_settings",
                         "gets_settings_set", "team_review", "team_ask", "team_comment", "team_review_send", "team_reply",
-                        "team_thread", "team_review_done", "team_suggest", "team_suggestion_answer"]
+                        "team_thread", "team_review_done", "team_suggest", "team_suggestion_answer", "team_draft_remove",
+                        "team_draft_edit"]
               and not set(sifts) & set(names)
               and {t["command"] for t in mcp_server.TOOLS if t["command"][0] not in ("sift", "trace")}
               == set(idiograph_cli.COMMANDS) | {("search", None), ("project", "open-copy")}
@@ -200,7 +201,7 @@ def test_mcp_server(scratch):
                                  "project_boards_in", "project_export_qdpx", "project_new", "project_open_copy", "project_remove", "project_send",
                                  "project_set", "quote_heading", "restore_compact", "settings_set", "statement_length_set",
                                  "team_admit", "team_ask", "team_board_answer", "team_board_send", "team_board_take",
-                                 "team_cancel", "team_comment", "team_invite", "team_join", "team_joined", "team_lead", "team_on",
+                                 "team_cancel", "team_comment", "team_draft_edit", "team_draft_remove", "team_invite", "team_join", "team_joined", "team_lead", "team_on",
                                  "team_remove", "team_reply", "team_request", "team_restart", "team_review_done", "team_review_send", "team_send",
                                  "team_set", "team_suggest", "team_suggestion_answer", "team_take", "team_thread", "team_unjoin",
                                  "timepoints_set",

@@ -1626,8 +1626,10 @@
 </div>
 <div class="wt-tray" id="wt-tray" role="status" hidden><span class="wt-tray-in">
   <span><span id="wt-tray-for"></span> <b id="wt-tray-counts"></b></span>
+  <button type="button" class="ghost small" id="wt-tray-drafts" aria-expanded="false" aria-controls="wt-tray-list">{{review.page.drafts}}</button>
   <button type="button" class="primary small" id="wt-tray-send">{{review.page.send}}</button>
-</span></div>
+</span>
+<section class="wt-tray-list" id="wt-tray-list" aria-live="off" hidden></section></div>
 
 <!-- Ask for review, from a participant's menu on the project's page: who, each ticked by its whole row, a line -->
 <div class="overlay" id="wt-ask" hidden>
