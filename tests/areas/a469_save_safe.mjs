@@ -100,9 +100,11 @@ try {
       if (!had) S.data = { path: TH.path };
       await esExportGo('md');
       if (!had) S.data = had;
-      return { text: toastWords, shown: !$('toast').hidden };
+      return toastWords;
     });
-    c(name + ': Export over a refused save says it is not saved', said.shown && said.text === 'Not saved', said);
+    // Linux temporarily detaches the live region for Orca. Check the actual visible line once it returns.
+    await wait('the refused export warning', () => !$('toast').hidden && $('toast').textContent === 'Not saved');
+    c(name + ': Export over a refused save says it is not saved', said === 'Not saved', said);
     await p.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     const seen = await p.evaluate(async (b) => {
       const ok = await window.__until(async () => ((await window.__read()).history || []).filter((h) => h.kind === 'reload_kept').length > b.kept);

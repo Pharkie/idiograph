@@ -110,8 +110,8 @@ def test_board_views(scratch: Path):
           {k: v(o[k]) for k in ("A3", "B3", "C1", "C0")})
     check("463: Fit all and the zoom buttons work as before on a board with a view of its own: Fit all refits, plus zooms in, "
           "the percentage back to 100%",
-          v(o["fitClick"]) == v(o["B0fit"]) and o["zoomIn"]["z"] > o["fitClick"]["z"] and o["zoom100"]["z"] == 1 and o["zoom100"]["shown"] == "100%",
-          {k: o[k] for k in ("fitClick", "zoomIn", "zoom100")})
+          v(o["fitClick"]) == v(o["refit"]) and v(o["fitClick"]) != v(o["B3"]) and o["zoomIn"]["z"] > o["fitClick"]["z"] and o["zoom100"]["z"] == 1 and o["zoom100"]["shown"] == "100%",
+          {k: o[k] for k in ("fitClick", "refit", "zoomIn", "zoom100")})
     check("463: on the Table, A scrolled and left comes back scrolled to where it was, though B's table was at the top",
           o["At"]["face"] == "table" and o["At"]["ts"] > 0 and o["Bface"]["face"] == "canvas"
           and o["At2"]["face"] == "table" and o["At2"]["ts"] == o["At"]["ts"], {k: o[k] for k in ("At", "Bface", "At2")})

@@ -15,17 +15,17 @@ const { handle, parseRange } = await import(pathToFileURL(path.join(here, 'worke
 
 const bytes = new Uint8Array(1000).map((_, i) => i % 251);
 // a body that comes in small chunks and counts how many have been pulled and whether it was cancelled
-let pulled = 0, cancelled = false;
-const chunked = (size, step) => new ReadableStream({
+let stats;
+const chunked = (size, step, own) => new ReadableStream({
   pos: 0,
   pull(c) {
     if (this.pos >= size) return c.close();
     const n = Math.min(step, size - this.pos);
     c.enqueue(bytes.slice(this.pos, this.pos + n));
     this.pos += n;
-    pulled++;
+    own.pulled++;
   },
-  cancel() { cancelled = true; },
+  cancel() { own.cancelled = true; },
 });
 let whole = 0, asked = 0;
 const env = {
@@ -33,8 +33,8 @@ const env = {
     async fetch(req) {
       const u = new URL(req.url).pathname;
       if (u === '/clips/chunks.mp4') {
-        pulled = 0; cancelled = false;
-        return new Response(chunked(1000, 7), { status: 200, headers: { 'content-type': 'video/mp4', etag: '"abc"', 'content-length': '1000' } });
+        stats = { pulled: 0, cancelled: false };
+        return new Response(chunked(1000, 7, stats), { status: 200, headers: { 'content-type': 'video/mp4', etag: '"abc"', 'content-length': '1000' } });
       }
       if (u === '/clips/nosize.mp4' || u === '/clips/noetag.mp4') {
         asked++;
@@ -96,13 +96,17 @@ for (const [a, b] of [[0, 0], [5, 8], [6, 7], [7, 13], [13, 14], [20, 20], [100,
 }
 r = await at('/clips/chunks.mp4', { range: 'bytes=10-20' });
 await r.arrayBuffer();
+// pipeThrough propagates termination upstream asynchronously on some Node releases.
+// Count only this request, never a delayed cancellation from the previous one.
+await new Promise((resolve) => setImmediate(resolve));
+const { pulled, cancelled } = stats;
 check('a range near the start reads only a few chunks and cancels the rest of the file', pulled <= 6 && cancelled, `pulled ${pulled}, cancelled ${cancelled}`);
 r = await at('/clips/chunks.mp4', { range: 'bytes=0-' });
 check('bytes=0- sends the whole file as a 206 straight through', r.status === 206 && r.headers.get('content-range') === 'bytes 0-999/1000' && r.headers.get('content-length') === '1000' && same(await r.arrayBuffer(), 0, 999));
 r = await at('/clips/chunks.mp4', { range: 'bytes=-10' });
 check('a suffix of a chunked body: the last 10 bytes', r.status === 206 && same(await r.arrayBuffer(), 990, 999));
 r = await at('/clips/chunks.mp4', { range: 'bytes=5000-' });
-check('a 416 on a chunked body cancels it', r.status === 416 && cancelled);
+check('a 416 on a chunked body cancels it', r.status === 416 && stats.cancelled);
 whole = 0;
 r = await at('/clips/chunks.mp4', { range: 'bytes=50-60' });
 await r.arrayBuffer();

@@ -60,6 +60,9 @@ try {
   // Fit all and the zoom buttons work as before on a board with a view of its own
   await p.evaluate(() => document.getElementById('th-fit').click());
   out.fitClick = await state();
+  // Compare against Fit with the same stage dimensions, after the fonts and toolbar have settled.
+  await p.evaluate(() => thFit());
+  out.refit = await state();
   await p.evaluate(() => document.getElementById('th-zoom-in').click());
   out.zoomIn = await state();
   await p.evaluate(() => document.getElementById('th-zoom-level').click());

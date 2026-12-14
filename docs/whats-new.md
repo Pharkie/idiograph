@@ -5,7 +5,7 @@ Newest first. Each version's notes are what the updater shows, eight lines at mo
 
 What goes here: only major new features and real changes to how something works, among them what your AI agents can do, and any change to safety, privacy or your data. One plain line each, saying what you can now do, not how the screen shows it. Never: changed wording, labels or layout, small fixes, or a feature's parts (its buttons, tabs, counts). Several changes to one feature are one line. A version with nothing major has one line, or none.
 
-## 0.9.38, 14 December 2026
+## 0.9.39, 14 December 2026
 
 Find a statement on a PETs or GETs board and step through the matching cards.
 New boards start with cards on the canvas. You can set aside a whole group and bring it back together.
