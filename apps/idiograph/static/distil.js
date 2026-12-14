@@ -10547,6 +10547,8 @@ function removePair(el) {
 /* Undo of a removal puts the pair back where it stood, into a turn left with one empty pair in
    place of it, and redo takes it out again. */
 function pairPut(entry, back) {
+  // the fields in front are the passage's they hold, and an entry of another's never edits them (undoguard)
+  if (!current() || current().key !== entry.key) throw new Error(back ? t('distil.undo.not_here_undo') : t('distil.undo.not_here_redo'));
   if (back) {
     if (pairsNow().every(pairEmpty)) pairEls().forEach((el) => el.remove());
     const restored = insertPair(entry.held, entry.place);
@@ -11124,6 +11126,7 @@ function besideRefusal(now, row) {
 async function quotePut(entry, adding) {
   const row = rowByKey(entry.key);
   if (!row) throw new Error(t('distil.undo.passage_gone'));
+  if (row !== current()) throw new Error(adding ? t('distil.undo.not_here_redo') : t('distil.undo.not_here_undo'));
   const stored = rowPairs(row).some((p) => p.kq === entry.quote);
   const els = pairEls();
   if (adding) {
@@ -11207,6 +11210,7 @@ async function commitQuote(opts = {}) {
 async function statementPut(entry, adding) {
   const row = rowByKey(entry.key);
   if (!row) throw new Error(t('distil.undo.passage_gone'));
+  if (row !== current()) throw new Error(adding ? t('distil.undo.not_here_redo') : t('distil.undo.not_here_undo'));
   const stored = rowPairs(row).some((p) => p.kq === entry.quote);
   if (adding) {
     const els = pairEls();
@@ -11574,7 +11578,7 @@ async function editApply(key, text, timecode) {
    same endpoint and the highlights are re-keyed on the way. */
 function pushEditUndo(row, was, now) {
   undoPush({
-    key: row.key,
+    key: row.key, fieldless: true,
     what: now.time === undefined ? 'the correction to this passage' : 'the timecode of this passage',
     was,
     now,
@@ -12082,7 +12086,7 @@ async function findReplace(all) {
   // the entry's turn is the first row changed on the sheet on screen, or the first changed at all
   const first = rows.find((r) => r.row.sheet === S.sheetDrawn) || rows[0];
   undoPush({
-    key: first.row.key, what: 'the replace', batch: data.batch,
+    key: first.row.key, fieldless: true, what: 'the replace', batch: data.batch,
     undo: (e) => replaceBack(e, false),
     redo: (e) => replaceBack(e, true),
   });
@@ -12288,7 +12292,7 @@ async function noteApply(key, text) {
    workbook now holds. */
 function pushNoteUndo(row, was, now) {
   undoPush({
-    key: row.key,
+    key: row.key, fieldless: true,
     what: 'the interviewer note',
     was,
     now,
@@ -12400,6 +12404,14 @@ async function undoStep(backwards) {
   try {
     // an edit can belong to one of Adam's turns, which is not a stop and has nowhere to go to
     if (row && row.stop && (!current() || current().key !== entry.key)) await goTo(row.pos);
+    // the move stays on the passage when its words could not be saved first, a save refused among the reasons, and then
+    // nothing is undone: the entry's edit would be made in the fields of the passage in front and saved under this one's
+    // row (undoguard, 14 December 2026). An entry that works through the server alone (a replace, a correction, a note)
+    // goes on from where it is
+    if (row && row.stop && !entry.fieldless && (!current() || current().key !== entry.key)) {
+      say(backwards ? t('distil.undo.not_here_undo') : t('distil.undo.not_here_redo'), 9000);
+      return;
+    }
     await (backwards ? entry.undo(entry) : entry.redo(entry));
     stack.pop();
     (backwards ? S.redoStack : S.undoStack).push(entry);

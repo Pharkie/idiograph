@@ -90,7 +90,7 @@ def test_save_safe(scratch: Path):
     base = scratch / "savesafe-469"
     shutil.rmtree(base, ignore_errors=True)
     dogs, allotment = (lambda b: make_project(b, server_mod)), (lambda b: make_allotment(b, server_mod))
-    for mode, make in (("dogs", dogs), ("words", dogs), ("lipa", allotment), ("lpets", allotment)):
+    for mode, make in (("dogs", dogs), ("big", dogs), ("words", dogs), ("lipa", allotment), ("lpets", allotment)):
         one = base / mode
         root, cfg = make(one)
         report = drive(one, root, cfg, mode, node, chrome)

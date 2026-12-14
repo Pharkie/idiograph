@@ -396,6 +396,8 @@
   "distil.pair.statements_n": "Experiential statements {list}",
   "distil.pair.candidate": "Quote candidate",
   "distil.undo.passage_gone": "That passage is no longer in this participant's transcript.",
+  "distil.undo.not_here_undo": "The words here are not saved yet, so nothing was undone.",
+  "distil.undo.not_here_redo": "The words here are not saved yet, so nothing was redone.",
   "distil.pair.select_first_q": "Select the words inside the passage first, then press Q.",
   "distil.pair.nothing_selected": "There is nothing selected to quote.",
   "distil.pair.quote_added": "The quote is added word for word.",

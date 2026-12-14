@@ -6576,6 +6576,19 @@ function thSaveLine(kind, text) {
   thCountFit();
 }
 
+/* The board as the way out sends it, as every save from this canvas is sent: naming the timepoint or the LPETs it is on, and,
+   with the save refused since the board changed under the page, only keeping the canvas in the board's History, as Reload does
+   (savesafe, 13 December 2026). `keepalive` says whether the body is small enough for that kind of request, which a browser
+   refuses over 64 KB, counted over the bodies of every keepalive request and sendBeacon in flight together (beat.js sends one at
+   the same pagehide), so TH_KEEPALIVE_MAX leaves room under it for those */
+const TH_KEEPALIVE_MAX = 60000;
+function thCloseBody() {
+  const route = TH.mode === 'gets' ? '/api/gets-save' : '/api/themes-save';
+  const body = thScopeFor(route, Object.assign({ workbook: TH.path, version: thBody(thLiveV(), TH.meta) }, TH.stale ? { keep: true } : {}));
+  const json = JSON.stringify(body);
+  return { route, json, keepalive: new Blob([json]).size <= TH_KEEPALIVE_MAX };
+}
+
 /* Every act writes the whole board, about 300 ms after the last one, one save at a time. A save
    the revision timer has asked for carries `revision: 'auto'`, and the server keeps the board as
    the file held it in its history on the way, when it differs from the last revision. */
@@ -11392,6 +11405,7 @@ function thStaleDraw() {
 
 function thStaleHide() {
   TH.stale = null;
+  TH.closeSent = null;
   TH.staleKept = null;
   if (typeof staleNotice === 'function') staleNotice(null);
 }
@@ -17530,13 +17544,31 @@ function themesBoot() {
   window.addEventListener('pagehide', () => {
     if (!TH.live || !TH.dirty || !TH.v) return;
     try {
-      // as every save from this canvas is sent: naming the timepoint or the LPETs it is on, and, with the save refused
-      // since the board changed under the page, only keeping the canvas in the board's History, as Reload does
-      // (savesafe, 13 December 2026)
-      const route = TH.mode === 'gets' ? '/api/gets-save' : '/api/themes-save';
-      const body = thScopeFor(route, Object.assign({ workbook: TH.path, version: thBody(thLiveV(), TH.meta) }, TH.stale ? { keep: true } : {}));
-      fetch(route, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const sent = thCloseBody();
+      if (TH.closeSent === sent.json) return;
+      // a browser refuses a keepalive body over 64 KB with nothing saved and no word, so a board that big goes as a plain
+      // request, which the beforeunload below has already started where the window asked first (bigclose, 14 December 2026)
+      fetch(sent.route, { method: 'POST', keepalive: sent.keepalive, headers: { 'Content-Type': 'application/json' }, body: sent.json });
     } catch { /* the page is going either way */ }
+  });
+  // a board too big for the way out's keepalive request starts its save as the window is asked about closing, while the page
+  // is still alive to finish it, so little or nothing is left to send at pagehide. distil.js's beforeunload, which asks about
+  // the board, must run first (it loads first): this one's save clears TH.dirty, which that one reads
+  window.addEventListener('beforeunload', () => {
+    if (!TH.live || !TH.dirty || !TH.v || TH.drag) return;
+    try {
+      const sent = thCloseBody();
+      if (sent.keepalive) return;
+      if (TH.stale) {
+        // a save the board's change refused only keeps the canvas in History, which no save chain sends
+        if (TH.closeSent === sent.json) return;
+        TH.closeSent = sent.json;
+        fetch(sent.route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: sent.json });
+        return;
+      }
+      if (TH.saveTimer) { clearTimeout(TH.saveTimer); TH.saveTimer = null; }
+      thSave();
+    } catch { /* pagehide still sends it */ }
   });
   gtBoot();
 }

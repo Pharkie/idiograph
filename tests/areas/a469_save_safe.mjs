@@ -117,8 +117,76 @@ try {
     await wait('after Reload', () => !TH.stale && !TH.dirty && !TH.busy);
   };
 
+  // a board past the 64 KB a keepalive request may carry (bigclose, 14 December 2026, idg-pjo): the board's note made long, the
+  // way a full study's cards make it, so the body is over the limit; `pad` is the note's length, and the close is the same as
+  // moveAndGo's with only pagehide sent where the window never asked first (the app's shell), or with beforeunload first
+  const bigAndGo = async (name, pad, asked, greek) => {
+    const moved = await p.evaluate(async ([pad, greek]) => {
+      TH.meta.note = (greek ? '\u03b1' : 'x').repeat(pad);
+      const k = Object.keys(TH.v.cards)[0];
+      TH.v.cards[k].x += 41;
+      thSoon();
+      clearTimeout(TH.saveTimer);
+      TH.saveTimer = null;
+      return { k, mine: Math.round(TH.v.cards[k].x), bytes: new Blob([thCloseBody().json]).size, keepalive: thCloseBody().keepalive };
+    }, [pad, greek]);
+    c(name + ': the way out knows the board is ' + (pad > 1000 ? 'over' : 'under') + ' a keepalive request\'s 64 KB', moved.keepalive === (pad < 1000) && (pad < 1000 ? moved.bytes < 65536 : moved.bytes > 65536), moved);
+    if (asked) {
+      const ran = await p.evaluate(async () => {
+        window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+        return !!TH.chain || !TH.dirty;
+      });
+      c(name + ': a board over the limit starts its save as the window is asked about closing', ran === (pad > 1000), ran);
+    }
+    const got = await p.evaluate(async () => {
+      // what the browser does with a keepalive body over 64 KB: it refuses it with nothing sent
+      const sent = window.__fetch0 || (window.__fetch0 = window.fetch);
+      window.__refused = 0;
+      window.fetch = (u, o) => {
+        if (o && o.keepalive && new Blob([o.body]).size > 65536) { window.__refused++; return Promise.reject(new TypeError('keepalive body over 64 KB')); }
+        return sent(u, o);
+      };
+      window.dispatchEvent(new Event('pagehide'));
+      return true;
+    });
+    const seen = await p.evaluate(async (m) => {
+      const ok = await window.__until(async () => window.__card(await window.__read(), m.k) === m.mine, 8000);
+      window.fetch = window.__fetch0;
+      return { ok, file: window.__card(await window.__read(), m.k), mine: m.mine, refused: window.__refused };
+    }, moved);
+    c(name + ': the canvas is saved as the window goes, whatever the board\'s size', seen.ok, seen);
+    await p.evaluate(async () => { TH.meta.v = (await window.__read()).version.v; TH.dirty = false; });
+  };
+
   await p.goto(url);
-  if (mode === 'dogs') {
+  if (mode === 'big') {
+    await wait('the project', () => !!document.querySelector('#hp-list [data-act="pets"]'));
+    await open('PETs');
+    await bigAndGo('PETs under 64 KB', 10, false);
+    await bigAndGo('PETs over 64 KB, pagehide alone with no prompt', 70000, false);
+    await bigAndGo('PETs over 64 KB, the window asked first', 71000, true);
+    // Greek letters are two bytes each: 35,000 are under 60,000 characters and over 64 KB
+    await bigAndGo('PETs over 64 KB in Greek letters (bytes, not characters)', 35000, true, true);
+    // the shells' way: savePending before the page goes, a save running when another act is made
+    const shell = await p.evaluate(async () => {
+      TH.meta.note = 'x'.repeat(73000);
+      const k = Object.keys(TH.v.cards)[0];
+      TH.v.cards[k].x += 29;
+      thSoon();
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+      TH.v.cards[k].x += 13;
+      thSoon();
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+      const done = await savePending();
+      const mine = Math.round(TH.v.cards[k].x);
+      const ok = await window.__until(async () => window.__card(await window.__read(), k) === mine);
+      return { done, ok, dirty: TH.dirty, mine, file: window.__card(await window.__read(), k) };
+    });
+    c('a board over 64 KB with a save running and a later act is saved whole by the shells\' way out', shell.done && shell.ok && !shell.dirty, shell);
+    await p.evaluate(async () => { TH.meta.v = (await window.__read()).version.v; TH.dirty = false; });
+    await open('GETs');
+    await bigAndGo('GETs over 64 KB', 72000, true);
+  } else if (mode === 'dogs') {
     await wait('the project', () => !!document.querySelector('#hp-list [data-act="pets"]'));
     await open('PETs');
     for (const screen of ['PETs', 'GETs']) {
