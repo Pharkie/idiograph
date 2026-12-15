@@ -2871,6 +2871,7 @@ input.tj-title:focus { outline: 0; border-color: var(--field-edge); background: 
   border: 2px dashed var(--rule-firm); border-radius: 12px;
   background: color-mix(in srgb, var(--ink-faint) 11%, transparent);
 }
+.th-aside-frame.sel { border-color: var(--crux); box-shadow: 0 0 0 2px var(--crux); }
 .th-aside-frame.over {
   border-color: var(--ink); box-shadow: 0 0 0 3px var(--rule-firm);
   background: color-mix(in srgb, var(--ink-faint) 21%, transparent);

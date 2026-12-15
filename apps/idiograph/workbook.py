@@ -1020,20 +1020,44 @@ def _atomic_save(wb, path: Path) -> None:
 _REF_PREFIX = "Idiograph.ES.1."
 
 
+def _unique_reference_keys(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError
+    return fields
+
+
 def es_index(book):
-    props = sorted((p.name, p.value) for p in book.custom_doc_props if p.name.startswith(_REF_PREFIX))
+    props = [p for p in book.custom_doc_props if p.name.startswith(_REF_PREFIX)]
     if not props:
         return {}
     try:
-        state = json.loads("".join(value for _, value in props))
+        parts = []
+        for i, prop in enumerate(sorted(props, key=lambda p: p.name)):
+            if prop.name != f"{_REF_PREFIX}{240 * i:09}":
+                raise ValueError
+            parts.append(prop.value)
+        state = json.loads("".join(parts), object_pairs_hook=_unique_reference_keys)
         seen = set()
-        for scope in state.values():
+        for point, scope in state.items():
+            if not re.fullmatch(r"[1-9][0-9]*", point) or type(scope["last"]) is not int or scope["last"] < 0:
+                raise ValueError
             numbers = set()
-            for uid, n, digest in [*scope["live"].values(), *scope["retired"].values()]:
-                if uid in seen or n in numbers or not 0 < n <= scope["last"]:
-                    raise ValueError
-                seen.add(uid)
-                numbers.add(n)
+            for table in ("live", "retired"):
+                for key, record in scope[table].items():
+                    if not isinstance(record, list) or len(record) != 3:
+                        raise ValueError
+                    uid, n, digest = record
+                    if not re.fullmatch("[0-9a-f]{32}", uid) or not re.fullmatch("[0-9a-f]{24}", digest):
+                        raise ValueError
+                    if type(n) is not int or uid in seen or n in numbers or not 0 < n <= scope["last"]:
+                        raise ValueError
+                    if table == "retired" and key != f"ES{n}":
+                        raise ValueError
+                    if table == "live" and not re.fullmatch(r"[^:]+:[1-9][0-9]*:[0-9]+", key):
+                        raise ValueError
+                    seen.add(uid)
+                    numbers.add(n)
         return state
     except (AttributeError, ValueError, TypeError, KeyError):
         raise WorkbookError("The workbook's ES references need recovery. No numbers were reassigned.") from None
@@ -1095,14 +1119,34 @@ def indexed_statements(book, path):
     return state
 
 
-def update_references(book, path, sheet, row, before, after, refs=None, lines=None):
-    import themes
+def _uses_references(path):
     # Thematic analysis has repeated codes rather than numbered ESs.
     try:
         project = json.loads((case_folder(path).parent / "idiograph-project.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         project = {}
-    if isinstance(project, dict) and project.get("method") == "ta":
+    return not (isinstance(project, dict) and project.get("method") == "ta")
+
+
+def _adopt_before_rows(book, path, backup):
+    """Number a legacy interview before rows move. The unchanged pre-edit
+    archive and original slot reproduce the same identity on undo, even
+    for two identical statements. Never write into the archive."""
+    if es_index(book) or not _uses_references(path):
+        return
+    state = indexed_statements(book, path)
+    if not any(scope["live"] for scope in state.values()):
+        return
+    seed = hashlib.sha256(Path(backup).read_bytes()).digest()
+    for scope in state.values():
+        for key, record in scope["live"].items():
+            record[0] = hashlib.sha256(seed + key.encode()).hexdigest()[:32]
+    write_es_index(book, state)
+
+
+def update_references(book, path, sheet, row, before, after, refs=None, lines=None):
+    import themes
+    if not _uses_references(path):
         return lines
     initial = not any(prop.name.startswith(_REF_PREFIX) for prop in book.custom_doc_props)
     state = indexed_statements(book, path)
@@ -1198,12 +1242,22 @@ def shift_references(book, path, sheet, first, before, after, backup=None):
         for i, text in enumerate(split_entries(ws.cell(row, col).value)):
             key = themes.card_key(sheet, row, i)
             old = prior.get(key)
-            rec = next((r for r in block if r[2] == es_digest(text)), None)
-            if rec:
-                block.remove(rec)
-            elif old and old[2] == es_digest(text):
-                rec = scope["retired"].pop(f"ES{old[1]}", None)
-            live[key] = rec or new_reference(scope, es_digest(text))
+            digest = es_digest(text)
+            if old and old[2] == digest:
+                # Independent copies can issue the same number, even for identical
+                # text. Only the original identity can be restored from a backup.
+                rec = next((r for r in block if r == old), None)
+                if rec is not None:
+                    block.remove(rec)
+                elif scope["retired"].get(f"ES{old[1]}") == old:
+                    rec = scope["retired"].pop(f"ES{old[1]}")
+                else:
+                    raise WorkbookError("The backup's ES references conflict with this workbook. Nothing was restored.")
+            else:
+                rec = next((r for r in block if r[2] == digest), None)
+                if rec is not None:
+                    block.remove(rec)
+            live[key] = rec or new_reference(scope, digest)
     for rec in block:
         scope["retired"][f"ES{rec[1]}"] = rec
     write_es_index(book, state)
@@ -2710,6 +2764,7 @@ def trim_rows(path: Path, sheet: str, row: int, direction: str, dry: bool = Fals
     wb = openpyxl.load_workbook(path, rich_text=True)
     ws = wb[sheet]
     count = plan["last"] - plan["first"] + 1
+    _adopt_before_rows(wb, path, backup)
     ws.delete_rows(plan["first"], count)
     _shift_row_heights(ws, plan["first"], count)
     shift_references(wb, path, sheet, plan["first"], count, 0)
@@ -2772,6 +2827,8 @@ def restore_trim(path: Path, sheet: str, first: int, count: int, backup: Path) -
             height = bws.row_dimensions[r].height if r in bws.row_dimensions else None
             if height is not None:
                 ws.row_dimensions[r].height = height
+        if es_index(wb):
+            _adopt_before_rows(bk, path, backup)
         shift_references(wb, path, sheet, first, 0, count, bk)
         _atomic_save(wb, path)
     finally:
@@ -3205,6 +3262,7 @@ def assign_rows(path: Path, sheet: str, row: int, to: str, start=None, end=None)
         block = plan["block"]
         before_texts = _block_texts(ws, cols, block["first"], block["before"])
         backup = archive_copy(path, "pre-assign")
+        _adopt_before_rows(wb, path, backup)
         _apply_plan(ws, cols, plan)
         after_texts = _block_texts(ws, cols, block["first"], block["after"])
         shift_references(wb, path, sheet, block["first"], block["before"], block["after"])
@@ -3297,6 +3355,8 @@ def restore_rows(path: Path, sheet: str, first: int, before: int, after: int, ba
                 cell = ws.cell(target, cols[role])
                 cell.value = join_entries(split_entries(cell.value) + lines)
                 appended += len(lines)
+        if es_index(wb):
+            _adopt_before_rows(bk, path, backup)
         shift_references(wb, path, sheet, first, after, before, bk)
         _atomic_save(wb, path)
         texts = _block_texts(ws, cols, first, before)

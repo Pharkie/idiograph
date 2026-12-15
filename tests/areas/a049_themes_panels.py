@@ -33,5 +33,5 @@ def test_themes_panels():
           and "thSideShut(false);" in fn(js, "themesOpen") and "thSideShut(false);" in fn(js, "themesLeave"))
     keys = fn(js, "thKeyDown")
     check("109, 114, 183: Esc clears the selection and never closes the sidebar",
-          "else if (TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size) { thClearSel(); thPanelFollow(); }" in keys
+          "else if (TH.sel.aside || TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size) { thClearSel(); thPanelFollow(); }" in keys
           and "thSideShut" not in keys and "TH.panelOpen" not in keys and "TH.sideOpen" not in keys)

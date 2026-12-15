@@ -82,6 +82,62 @@ console.log(JSON.stringify(out));
 """
 
 
+def _check_restore(book, numbers):
+    import openpyxl
+    from copy import deepcopy
+    before = book.read_bytes()
+    original = numbers()[0]
+    rows = sorted(int(k.split(":")[1]) for k, v in original.items() if k.startswith(DEMO_SHEET + ":") and v)
+    first, second = rows[:2]
+    cut = wb_mod.trim_rows(book, DEMO_SHEET, first, "before")
+    try:
+        check("453: first trim on a legacy file keeps the following reference",
+              numbers()[0][f"{DEMO_SHEET}:{second - cut['count']}"] == original[f"{DEMO_SHEET}:{second}"])
+        wb_mod.restore_trim(book, DEMO_SHEET, 2, cut["count"], cut["backup"])
+        check("453: undo recovers all legacy references without changing the archive",
+              numbers()[0] == original and cut["backup"].read_bytes() == before)
+    finally:
+        book.write_bytes(before)
+
+    wb = openpyxl.load_workbook(book)
+    bk = openpyxl.load_workbook(book)
+    try:
+        text = "Identical words"
+        key = f"{DEMO_SHEET}:15:0"
+        ws = wb[DEMO_SHEET]
+        ws.cell(15, wb_mod.detect_columns(ws)["es"]).value = text
+        rec = [wb_mod.reference_id(), 1, wb_mod.es_digest(text)]
+        current = {"1": {"last": 1, "live": {}, "retired": {"ES1": rec}}}
+        prior = {"1": {"last": 1, "live": {key: rec}, "retired": {}}}
+        wb_mod.write_es_index(wb, current)
+        fork = deepcopy(prior)
+        fork["1"]["live"][key][0] = wb_mod.reference_id()
+        wb_mod.write_es_index(bk, fork)
+        refused = False
+        try:
+            wb_mod.shift_references(wb, book, DEMO_SHEET, 15, 0, 1, bk)
+        except wb_mod.WorkbookError:
+            refused = True
+        check("453: an offline fork cannot claim a retired number even with identical words",
+              refused and wb_mod.es_index(wb) == current and book.read_bytes() == before)
+        wb_mod.write_es_index(bk, prior)
+        wb_mod.shift_references(wb, book, DEMO_SHEET, 15, 0, 1, bk)
+        check("453: matching backup restores the exact identity", wb_mod.es_index(wb) == prior)
+        for name, bad in (("retirement key", {"1": dict(current["1"], retired={"ES2": rec})}),
+                          ("duplicate number", {"1": dict(current["1"], live=fork["1"]["live"])}),
+                          ("invalid identity", {"1": dict(current["1"], retired={"ES1": ["", *rec[1:]]})})):
+            wb_mod.write_es_index(wb, bad)
+            try:
+                wb_mod.es_index(wb)
+            except wb_mod.WorkbookError:
+                check("453: refuses " + name, True)
+            else:
+                check("453: refuses " + name, False)
+    finally:
+        wb.close()
+        bk.close()
+
+
 def test_es_ids(scratch):
     print("\n453. A statement's number is its ES id, and the card steps from statement to statement")
     import locks
@@ -121,6 +177,7 @@ def test_es_ids(scratch):
               sorted(listed, key=lambda s: int(s[2:])) == flat and idiograph_routes.case_payload(book)["numbers"] == got
               and all(re.fullmatch(r"[^:]+:\d+", k) for k in got))
 
+        _check_restore(book, numbers)
         # a passage holding two or more statements, and one after it, to delete a statement from
         case = wb_mod.read_case(book)
         sheet = next(s for s in case["sheets"] if s["name"] == DEMO_SHEET)

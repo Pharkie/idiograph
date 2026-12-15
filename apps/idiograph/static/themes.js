@@ -2175,7 +2175,7 @@ const TH = {
   hasQuotes: false,   // the server sent them, which one from before the panel does not
   busy: false,        // a board op is on its way, and the canvas waits for it
   removed: new Set(), // missing cards taken out of the board
-  sel: { cards: new Set(), groups: new Set(), stickies: new Set() },
+  sel: { cards: new Set(), groups: new Set(), stickies: new Set(), aside: false },
   els: { cards: {}, labels: {}, frames: {}, stickies: {} },
   z: [],              // the cards in the order they are drawn, the one moved last on top
   sizes: {},
@@ -4154,6 +4154,7 @@ function thPlace(drag) {
 }
 
 function thDrawSel() {
+  TH.asideFrame?.el.classList.toggle('sel', !!TH.sel.aside);
   for (const [key, el] of Object.entries(TH.els.cards)) el.classList.toggle('sel', TH.sel.cards.has(key));
   for (const [key, el] of Object.entries(TH.els.under || {})) el.classList.toggle('sel', TH.sel.cards.has(key));
   for (const [id, el] of Object.entries(TH.els.labels)) el.classList.toggle('sel', TH.sel.groups.has(id));
@@ -4775,9 +4776,9 @@ function thStatusSumText(sum) {
 /* how many are selected, "1 ES selected", "2 cards selected", and plainly "3 selected" when PETs, GETs or
    notes are among them */
 function thStatusSelected(sel, gets) {
-  const k = sel.cards.size + sel.groups.size + sel.stickies.size;
+  const k = sel.cards.size + sel.groups.size + sel.stickies.size + (sel.aside ? 1 : 0);
   if (!k) return '';
-  if (sel.groups.size || sel.stickies.size) return t('themes.status.selected', { n: k });
+  if (sel.aside || sel.groups.size || sel.stickies.size) return t('themes.status.selected', { n: k });
   return t(gets ? 'themes.status.selected_cards' : 'themes.status.selected_es', { n: k });
 }
 
@@ -5723,6 +5724,66 @@ function thAsideFrame(world, v, aside) {
 
 /* Leave the board untouched until a real drop. The clone has no pointer
    events so the label or frame underneath remains the target at any zoom. */
+// Set aside is a view position, never a group id. Carry the real selection with it
+// without running a theme drop (which could nest, merge or discard the selection).
+function thAsideStart(frame, e, x, y, fromBoard = false) {
+  const pt = thToWorld(x, y);
+  TH.asidePull = { frame, origin: frame.box, v: TH.v, pointer: e.pointerId, x, y,
+    dx: pt.x - frame.box.x, dy: pt.y - frame.box.y, fromBoard };
+}
+
+function thAsideCarry(pull) {
+  const sel = TH.sel;
+  const moving = sel.aside ? thMoving(TH.v, sel.cards, sel.groups, sel.stickies) : new Set();
+  pull.moving = moving;
+  pull.preview = [];
+  for (const id of moving) {
+    for (const layer of [TH.els.frames, TH.els.labels, TH.els.cards, TH.els.stickies]) {
+      const el = layer[id];
+      if (el) pull.preview.push([el, el.style.translate]);
+    }
+  }
+  if (moving.size) thLinksDraw(true);
+}
+
+function thAsideRemember(frame, point) {
+  frame.manual = true;
+  thAsideMoveFrame(frame, point.x, point.y);
+  const key = thAsidePositionKey();
+  try { if (key) localStorage.setItem(key, JSON.stringify({ x: point.x, y: point.y })); } catch { /* private window */ }
+}
+
+function thAsideDrop(pull, pt) {
+  const { frame, moving, origin, v } = pull;
+  const dx = Math.round(pt.x - pull.dx - origin.x);
+  const dy = Math.round(pt.y - pull.dy - origin.y);
+  // Find one correction for the whole selection, so neither end of a drag
+  // can push Set aside away from the other selected frames.
+  const block = [{ box: { ...origin, x: origin.x + dx, y: origin.y + dy } }];
+  const fixed = [];
+  for (const [parent, ids] of thNeighbours(v)) {
+    if (moving.has(parent)) continue;
+    for (const id of ids) {
+      const box = thSolid(v, thSize, TH.layout, id);
+      if (!box) continue;
+      if (moving.has(id)) block.push({ box: { ...box, x: box.x + dx, y: box.y + dy } });
+      else if (thIsGroup(v, id) && thDescendants(v, id).some((key) => moving.has(key))) fixed.push({ box: TH.layout[id].label });
+      else fixed.push({ box });
+    }
+  }
+  const offset = thFreeOffset(block, fixed, TH_MARGIN);
+  const mx = dx + offset.dx, my = dy + offset.dy;
+  const end = { x: origin.x + mx, y: origin.y + my };
+  thAsideRemember(frame, end);
+  if (!mx && !my) return;
+  const before = thSnap(v, TH.removed);
+  thShift(v, moving, mx, my);
+  const aside = { before: origin, after: end, alone: !moving.size };
+  thStep(before, t('themes.step.moved', { n: moving.size + 1 }), null, aside);
+  if (moving.size) { thPlace(); thSoon(); }
+  thStatusDraw();
+}
+
 function thAsidePullMove(e, panning = false) {
   const pull = TH.asidePull;
   if (e.pointerId !== pull.pointer) return;
@@ -5730,12 +5791,16 @@ function thAsidePullMove(e, panning = false) {
     const frame = pull.frame;
     if (!pull.moved) {
       if (Math.hypot(e.clientX - pull.x, e.clientY - pull.y) < 4) return;
-      pull.moved = frame.suppressClick = true;
+      pull.moved = true;
+      frame.suppressClick = !pull.fromBoard;
+      thAsideCarry(pull);
       frame.el.classList.add('moving');
       thEdgeArm(pull, (event) => thAsidePullMove(event, true), () => false);
     }
     const pt = thToWorld(e.clientX, e.clientY);
     thAsideMoveFrame(frame, pt.x - pull.dx, pt.y - pull.dy);
+    const shift = (frame.box.x - pull.origin.x) + 'px ' + (frame.box.y - pull.origin.y) + 'px';
+    for (const [el] of pull.preview) el.style.translate = shift;
     if (!panning) thEdgeNote(pull, e);
     return;
   }
@@ -5766,17 +5831,14 @@ function thAsidePullEnd(e) {
     const { frame, origin } = pull;
     if (!pull.moved) return;
     frame.el.classList.remove('moving');
+    for (const [el, off] of pull.preview) el.style.translate = off;
     if (e?.type !== 'pointerup' || TH.asideFrame !== frame || TH.v !== pull.v || TH.face === 'table') {
       thAsideMoveFrame(frame, origin.x, origin.y);
+      if (pull.moving.size && TH.v === pull.v) thLinksDraw();
       return;
     }
-    const pt = thToWorld(e.clientX, e.clientY);
-    thAsideMoveFrame(frame, pt.x - pull.dx, pt.y - pull.dy);
-    frame.manual = true;
-    thAsidePlace();
-    const { x, y } = frame.box;
-    const key = thAsidePositionKey();
-    try { if (key) localStorage.setItem(key, JSON.stringify({ x, y })); } catch { /* private window */ }
+    thAsideDrop(pull, thToWorld(e.clientX, e.clientY));
+    if (pull.moving.size) thLinksDraw();
     return;
   }
   if (!pull.ghost) return;
@@ -6488,6 +6550,7 @@ function thMapUp(e) {
 /* ── selection ── */
 
 function thClearSel() {
+  TH.sel.aside = false;
   TH.sel.cards.clear();
   TH.sel.groups.clear();
   TH.sel.stickies.clear();
@@ -6500,6 +6563,7 @@ const thSetOf = (item) => (item.kind === 'card' ? TH.sel.cards : item.kind === '
 const thSelected = (item) => thSetOf(item).has(item.id);
 
 function thSelectOnly(item) {
+  TH.sel.aside = false;
   TH.sel.cards.clear();
   TH.sel.groups.clear();
   TH.sel.stickies.clear();
@@ -6657,7 +6721,7 @@ function gtTwinSay(twin) {
 
 /* One step on the undo stack, holding the board before an act and after it, and for a theme's note
    the label it is on, whose panel shows it when the step is undone or done again. */
-function thStep(before, what, note) {
+function thStep(before, what, note, aside) {
   if (typeof unsayUndo === 'function') unsayUndo();
   // an act that made two cards of one item in a label is put back, nothing kept of it
   const after = thSnap(TH.v, TH.removed);
@@ -6669,7 +6733,7 @@ function thStep(before, what, note) {
     gtTwinSay(twin);
     return;
   }
-  TH.undo.push(Object.assign({ before, after, what }, note ? { note } : {}));
+  TH.undo.push({ before, after, what, ...(note ? { note } : {}), ...(aside ? { aside } : {}) });
   if (TH.undo.length > TH_UNDO_DEPTH) TH.undo.shift();
   TH.redo.length = 0;
   TH.worked = true;
@@ -6678,7 +6742,7 @@ function thStep(before, what, note) {
 function thUndo(backwards) {
   if (typeof unsayUndo === 'function') unsayUndo();
   if (!TH.live || TH.editing || TH.cardEdit || TH.writing || TH.drag || TH.busy) return;
-  if (TH.grip) return;
+  if (TH.grip || TH.asidePull) return;
   if (thRefuse('undo')) return;
   const stack = backwards ? TH.undo : TH.redo;
   if (!stack.length) { if (typeof sayNothingToUndo === 'function') sayNothingToUndo(backwards); return; }
@@ -6691,6 +6755,14 @@ function thUndo(backwards) {
   if (twin) { gtTwinSay(twin); return; }
   stack.pop();
   const from = thSpots(TH.v);
+  if (entry.aside && TH.asideFrame) {
+    thAsideRemember(TH.asideFrame, backwards ? entry.aside.before : entry.aside.after);
+    if (entry.aside.alone) {
+      (backwards ? TH.redo : TH.undo).push(entry);
+      thStatusDraw();
+      return;
+    }
+  }
   TH.removed = thPut(TH.v, backwards ? entry.before : entry.after);
   (backwards ? TH.redo : TH.undo).push(entry);
   TH.worked = true;
@@ -7100,7 +7172,7 @@ async function thFlush() {
 /* ── the keys' acts ── */
 
 function thGroupKey() {
-  if (thRefuse('group')) return;
+  if (TH.sel.aside || thRefuse('group')) return;
   const v = TH.v;
   const items = [...TH.sel.groups].filter((id) => thIsGroup(v, id))
     .concat([...TH.sel.cards].filter((key) => thOnCanvas(v, key)));
@@ -7428,7 +7500,7 @@ function thLeaveThemes(ids) {
 /* Backspace or Delete: a card selected leaves its theme and stays where it is, a label selected is
    deleted and what it held stays on the canvas. Both at once are one step of undo. */
 function thDeleteKey() {
-  if (thRefuse('delete')) return;
+  if (TH.sel.aside || thRefuse('delete')) return;
   const v = TH.v;
   // a sticky note selected leaves its PET as a card does, and stays on the board
   const top = thTop(v, [...TH.sel.groups].filter((id) => thIsGroup(v, id))
@@ -10004,6 +10076,7 @@ function thFaceRestore() {
 function thFace(face, keep = true) {
   const table = face === 'table';
   if (table !== (TH.face === 'table')) { thTitleDone(true); thTableTitleDone(true); thMenuClose(); }
+  if (table && TH.sel) TH.sel.aside = false;
   TH.face = table ? 'table' : 'canvas';
   const sw = $('th-faces');
   let turned = false;
@@ -12821,6 +12894,10 @@ function thLassoMove(e) {
   TH.sel.cards = new Set(l.cards);
   TH.sel.groups = new Set(l.groups);
   TH.sel.stickies = new Set(l.stickies || []);
+  // Like a theme, select the frame by its header, including when folded.
+  const frame = TH.asideFrame;
+  TH.sel.aside = !!(l.aside || (frame?.box && frame.v === TH.v && !thLocked(TH.v)
+    && thCentreIn({ ...frame.box, h: frame.head.offsetHeight }, rect)));
   for (const key of Object.keys(TH.els.cards)) {
     const c = TH.v.cards[key];
     if (thCentreIn({ x: c.x, y: c.y, w: thSize(key).w, h: thSize(key).h }, rect)) TH.sel.cards.add(key);
@@ -12866,9 +12943,7 @@ function thPointerDown(e) {
     const frame = TH.asideFrame;
     if (frame?.box && frame.head.contains(e.target) && !TH.asidePull && !thLocked(TH.v)) {
       frame.suppressClick = false;
-      const pt = thToWorld(e.clientX, e.clientY);
-      TH.asidePull = { frame, origin: frame.box, v: TH.v, pointer: e.pointerId, x: e.clientX, y: e.clientY,
-        dx: pt.x - frame.box.x, dy: pt.y - frame.box.y };
+      thAsideStart(frame, e, e.clientX, e.clientY);
       frame.head.setPointerCapture(e.pointerId);
       return;
     }
@@ -12905,7 +12980,7 @@ function thPointerDown(e) {
     TH.press = { item: { kind: 'group', id: frame }, x0: e.clientX, y0: e.clientY, add: false, alt: e.altKey, frame: true };
     return;
   }
-  TH.lasso = { x0: e.clientX, y0: e.clientY, moved: false, add,
+  TH.lasso = { x0: e.clientX, y0: e.clientY, moved: false, add, aside: add && TH.sel.aside,
     cards: add ? [...TH.sel.cards] : [], groups: add ? [...TH.sel.groups] : [], stickies: add ? [...TH.sel.stickies] : [] };
 }
 
@@ -12922,6 +12997,13 @@ function thPointerMove(e) {
     if (Math.hypot(e.clientX - TH.press.x0, e.clientY - TH.press.y0) < 4) return;
     // a revision on view moves nothing: a press that turns into a drag lets go instead
     if (!thMayAct(TH.v, 'drag')) { TH.press = null; return; }
+    if (TH.sel.aside && TH.asideFrame?.box && thSelected(TH.press.item)) {
+      thAsideStart(TH.asideFrame, e, TH.press.x0, TH.press.y0, true);
+      TH.press = null;
+      thAsidePullMove(e);
+      return;
+    }
+    TH.sel.aside = false;
     thDragStart();
   }
   // a drag takes one step a frame, the latest move (see thDragQueue)
@@ -13302,8 +13384,8 @@ function thTableBoardKey(e) {
     else if (TH.xmenu) thXmenu(false);
     else if (TH.exported) thExported(null);
     else if (TH.viewing) thViewEnd();
-    else if (TH.opened && TH.opened.size && !(TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size)) thStackShow(null);
-    else if (TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size) { thClearSel(); thPanelFollow(); }
+    else if (TH.opened && TH.opened.size && !(TH.sel.aside || TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size)) thStackShow(null);
+    else if (TH.sel.aside || TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size) { thClearSel(); thPanelFollow(); }
     return;
   }
   if (e.key === 't' || e.key === 'T') { e.preventDefault(); thFace('canvas'); return; }
@@ -13410,9 +13492,9 @@ function thKeyDown(e) {
     else if (TH.viewing) thViewEnd();
     else if (TH.hand) thHand(false);
     // a stack shown open is stacked again, and with the selection the selection goes first
-    else if (TH.opened && TH.opened.size && !(TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size)) thStackShow(null);
+    else if (TH.opened && TH.opened.size && !(TH.sel.aside || TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size)) thStackShow(null);
     // the selection goes, and the sidebar stays as it is: an Inspector showing says so
-    else if (TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size) { thClearSel(); thPanelFollow(); }
+    else if (TH.sel.aside || TH.sel.cards.size || TH.sel.groups.size || TH.sel.stickies.size) { thClearSel(); thPanelFollow(); }
     return;
   }
   if (e.key === 'h' || e.key === 'H') { e.preventDefault(); thHand(!TH.hand); return; }
@@ -15753,6 +15835,7 @@ function thSideBoot() {
 /* Select all (Cmd + A and the palette's button): every row of the sidebar's section when a row there was
    pressed last, and otherwise every statement on the canvas, or in the Table view every statement it lists */
 function thSelectAll() {
+  TH.sel.aside = false;
   if (!TH.live || !TH.v) return;
   if (TH.sideLast && TH.casesOpen && TH.ssec) { thSideSelectAll(); return; }
   const v = TH.v;

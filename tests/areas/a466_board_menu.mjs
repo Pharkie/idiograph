@@ -219,13 +219,43 @@ try {
       const bounds = JSON.stringify(thAsideBounds());
       TH.asideFrame.head.click();
       const folded = TH.asideFrame.folded && positions() === xy && JSON.stringify(thAsideBounds()) === bounds;
+      // The frame is a movement-only selection. Lasso the folded header,
+      // then add a real theme. Neither Undo nor Redo may change membership.
+      const pick = (add) => {
+        const r = TH.asideFrame.head.getBoundingClientRect();
+        TH.lasso = { x0: r.left - 1, y0: r.top - 1, add, cards: [], stickies: [],
+          groups: add ? [...TH.sel.groups] : [] };
+        thLassoMove({clientX: r.right + 1, clientY: r.bottom + 1});
+        TH.lasso = null;
+        document.getElementById('th-lasso').hidden = true;
+        return TH.sel.aside && TH.asideFrame.el.classList.contains('sel');
+      };
+      const alone = pick(false) && !TH.sel.groups.size && !TH.sel.cards.size;
       TH.asideFrame.head.click();
+      const group = v.groups.find(g => TH.els.labels[g.id]);
+      thSelectOnly({kind:'group', id:group.id});
+      const mixed = pick(true) && TH.sel.groups.has(group.id);
+      const point = () => [thAsideBounds().x, thAsideBounds().y, thGroup(TH.v, group.id).x, thGroup(TH.v, group.id).y];
+      const start = point();
+      const pull = {frame:TH.asideFrame, v, origin:thAsideBounds(), dx:0, dy:0,
+        moving:thMoving(v, TH.sel.cards, TH.sel.groups, TH.sel.stickies)};
+      thAsideDrop(pull, {x:start[0]+20000, y:start[1]+80});
+      const end = point();
+      const moved = end[0]-start[0] === end[2]-start[2] && end[1]-start[1] === end[3]-start[3]
+        && end[0] !== start[0] && shape() === before;
+      thUndo(true);
+      const undo = JSON.stringify(point()) === JSON.stringify(start);
+      thUndo(false);
+      const redo = JSON.stringify(point()) === JSON.stringify(end);
+      thUndo(true);
+      thClearSel();
+      const cleared = !TH.sel.aside;
       await thFlush();
       const saved = !TH.dirty && thBody(v, TH.meta).groups.some(g=>g.id===gid && g.aside);
       thAsideReturn([], [gid]);
       const restored = count() === n && shape() === before;
       await thFlush();
-      return {set, visible, foot, folded, saved, restored, sidebar: document.getElementById('th-cpanel').hidden};
+      return {set, visible, foot, folded, alone, mixed, moved, undo, redo, cleared, saved, restored, sidebar: document.getElementById('th-cpanel').hidden};
     });
     check('nested groups keep their members, fold without moving cards, save and restore', Object.values(result).every(Boolean), result);
     if (screen === 'PETs') {
