@@ -560,9 +560,11 @@ def on_file(exc: Exception) -> Exception:
 
 
 def send_one(root: Path, data: dict, dev: dict, way, item: dict, n: int, files_held: bool = False,
-             crossed: bool = False) -> None:
+             crossed: bool = False, took: int | None = None) -> None:
     """One version, of a participant or of the GETs board, sealed and sent: its files read under their lock. One
-    that needs a blob while files are held raises FilesHeld, and a refusal of its blob is marked `on_file`."""
+    that needs a blob while files are held raises FilesHeld, and a refusal of its blob is marked `on_file`. `took` is
+    the highest number of another computer's version this one had taken in, which a computer of the same member
+    reads to tell a change made on its own copy from one made on the sender's (idg-0wj)."""
     team = str(data.get("team") or "")
     epoch = int((data.get("roster") or {}).get("epoch") or 1)
     key = team_mod.project_key(team, epoch)
@@ -574,6 +576,8 @@ def send_one(root: Path, data: dict, dev: dict, way, item: dict, n: int, files_h
     if crossed:
         # this computer kept its own copy over another computer's of the same member: the other says so where it takes it
         body["crossed"] = True
+    if took is not None:
+        body["took"] = int(took)
     if item["what"] != GETS:
         body["participant"] = item["what"]
     blob = None
@@ -863,7 +867,8 @@ def push(root: Path, now: bool = False, dry_run: bool = False, recordings: bool 
             n = max(1, int(state["held"].get(what) or 0))
         try:
             send_one(root, data, dev, way, item, n, files_held=bool(files_held),
-                     crossed=bool((state["sent"].get(what) or {}).get("crossed")))
+                     crossed=bool((state["sent"].get(what) or {}).get("crossed")),
+                     took=int(state["held"].get(what) or 0))
         except (WorkbookError, FilesHeld):
             continue
         except Exception as exc:  # noqa: BLE001 - the route's refusal, or no connection
@@ -1484,6 +1489,12 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict, local: b
     base_print = {k: v[2] for k, v in (prior.get("print") or {}).items() if isinstance(v, list) and len(v) == 3}
     on_base = twin and bool(base_print) and {rel: hashlib.sha256(c).hexdigest() for rel, c in files.items()} == base_print
     crossed = (contested or unsent) and not on_base
+    # this computer kept its own copy in a crossing and its re-send has not gone, and the version that came was made
+    # by a computer that had not taken the copy kept (its `took` below this computer's own number): made on its own
+    # copy, it replaces this one's, which is kept in the _Archive first (idg-0wj)
+    took = body.get("took")
+    unseen = bool(twin and prior.get("resend") and isinstance(took, int) and not isinstance(took, bool)
+                  and took < int(prior.get("own_n") or prior.get("n") or 0))
     tell = {"member": str(inner.get("member") or ""), "device": sender, "n": n, "at": now_iso(),
             "computer": device_label(roster, sender, str(inner.get("member") or ""))}
     # a version of this one that could not be put in place before and is tried again: what it keeps in the _Archive is
@@ -1519,7 +1530,8 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict, local: b
                     if unsent or n >= sent_n:
                         # sent again, numbered above both, so the other computer takes it and keeps its own aside
                         state["sent"][what] = {"n": max(int(prior.get("n") or 0), n), "print": prior.get("print") or {},
-                                               "at": now_iso(), "crossed": True, "resend": True}
+                                               "at": now_iso(), "crossed": True, "resend": True,
+                                               "own_n": int(prior.get("own_n") or prior.get("n") or 0)}
                     state["clashes"][what] = dict(tell, kept="yours")
                     log_clash(root, "kept", what, sender)
                 else:
@@ -1528,8 +1540,10 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict, local: b
                 return "clash"
             keep_aside(root, base, gets, files, "before the other computer's n%d" % n, incoming=False, again=again)
             after.append(lambda: said("theirs", "taken"))
-        elif twin and there and body.get("crossed") is True:
-            # the other computer kept its own copy over this one's: this one's is put aside, and said here
+        elif twin and there and (body.get("crossed") is True or unseen):
+            # the other computer kept its own copy over this one's: this one's is put aside, and said here. The same
+            # where a version made on the other's own copy, before it saw this one's, comes in the same look as its
+            # crossing version, before this one's re-send has gone (idg-0wj)
             if keep_aside(root, base, gets, files, "before the other computer's n%d" % n, incoming=False, again=again):
                 after.append(lambda: said("theirs", "taken"))
         elif former and there:

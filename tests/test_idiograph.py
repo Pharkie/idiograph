@@ -515,6 +515,7 @@ AREAS = {
     "a489_team_placeall": "idiograph",
     "a490_save_follow": "idiograph",
     "a491_icloud_follow": "idiograph",
+    "a492_team_crossarchive": "idiograph",
 }
 
 
