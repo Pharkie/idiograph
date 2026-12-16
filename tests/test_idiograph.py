@@ -506,6 +506,7 @@ AREAS = {
     "a481_refresh_copies_toast": "idiograph",
     "a482_table_toggles": "idiograph",
     "a483_count_every": "idiograph",
+    "a484_workbook_prev": "idiograph",
 }
 
 

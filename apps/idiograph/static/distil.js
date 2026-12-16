@@ -2890,7 +2890,7 @@ function cardHtml(p, fixed) {
   if (p.missing) {
     // the participant's own workbook missing, copies or another workbook in its place: the server's line, and
     // nothing to open (wbguard, 13 November 2026)
-    html += `<div class="pc-unstarted"><p class="pc-none">${esc(p.missing)}</p></div>`;
+    html += `<div class="pc-unstarted pc-line"><p class="pc-none">${esc(p.missing)}</p></div>`;
   } else if (p.path && Array.isArray(p.timepoints) && p.timepoints.length) {
     // a longitudinal project (20 October; projectbuild): a column a timepoint, its label over Statements and PETs at
     // that timepoint, a timepoint with no interview saying so, then the participant's LPETs after them

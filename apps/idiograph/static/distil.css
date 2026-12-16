@@ -1977,6 +1977,9 @@ button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none;
 #hp-list > .pcard > .pc-grip { grid-column: 1; grid-row: 1; }
 #hp-list > .pcard > .pc-head { grid-column: 2; grid-row: 1; gap: 14px; }
 #hp-list > .pcard > :is(.pc-stages, .pc-unstarted) { grid-column: 3; grid-row: 1; justify-self: end; }
+/* a line in place of the stages (a workbook missing or torn) is long: under the name, never over it */
+#hp-list > .pcard > .pc-unstarted.pc-line { grid-column: 2; grid-row: 2; justify-self: start; border-left: 0; padding-left: 0; max-width: 100%; }
+.pc-line .pc-none { white-space: normal; overflow-wrap: anywhere; }
 #hp-list > .pcard > .dm-rowpills { grid-column: 2; grid-row: 2; padding-left: 0; margin-left: 0; }
 #hp-list > .pcard > .pc-acts { grid-column: 3; grid-row: 2; justify-self: end; }
 #hp-list > .pcard > .pp-portrait { grid-column: 2 / -1; grid-row: 3; padding-left: 0; }

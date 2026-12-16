@@ -38,7 +38,7 @@ import openpyxl
 import formats
 import i18n
 import themes as themes_mod
-from workbook import detect_columns, guard_lock, hhmmss, quote_entries, split_entries, ts_seconds
+from workbook import checked, detect_columns, guard_lock, hhmmss, quote_entries, split_entries, ts_seconds
 
 def header() -> list[str]:
     """The CSV's heading row, in the run's language (the text layer, 28 October 2026)."""
@@ -107,7 +107,7 @@ def export_timepoints(workbook: Path, out: Path, themes, timepoints: list, dry_r
 
 def statement_rows(workbook: Path) -> list:
     """Every statement of the workbook in transcript order, each `(key, row)`, its PET cell empty."""
-    wb = openpyxl.load_workbook(workbook, data_only=True)
+    wb = openpyxl.load_workbook(checked(workbook), data_only=True)
     rows = []
     for ws in wb.worksheets:
         cols = detect_columns(ws)
@@ -154,7 +154,7 @@ def export_notes(workbook: Path, case: str, out: Path | None = None, today: dt.d
     answers the same and writes nothing.
     """
     workbook = Path(workbook)
-    wb = openpyxl.load_workbook(workbook, data_only=True)
+    wb = openpyxl.load_workbook(checked(workbook), data_only=True)
     sheets = []
     try:
         for ws in wb.worksheets:

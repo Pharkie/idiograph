@@ -142,6 +142,7 @@ from workbook import (WorkbookError, detect_columns, guard_place, interviewer_na
                       quote_pieces, quote_reach, quote_turns, split_entries, time_span, timecode, timecodes_at, timecodes_for,
                       ts_seconds)
 from workbook import plain_text
+from workbook import checked as checked_book
 from workbook import whole as whole_book
 from openpyxl.cell.rich_text import CellRichText
 
@@ -844,6 +845,9 @@ def read_cards(workbook: Path, explore: bool = False, turns: bool = False, form:
     if handed is None:
         try:
             book = openpyxl.load_workbook(whole_book(workbook), read_only=True, data_only=True)
+        except WorkbookError:
+            # its own refusal, a torn workbook's line naming the copy or busy with its code, kept as it is (review 3)
+            raise
         except Exception as exc:
             raise WorkbookError(i18n.t("server.could_read", name=workbook.name, exc=exc))
     sheets, cards, quotes, explored, words_of = [], [], {}, {}, {}
@@ -927,6 +931,9 @@ def row_spread(workbook: Path, sheet: str, row: int, said: list, form: str) -> d
     workbook = Path(workbook)
     try:
         book = openpyxl.load_workbook(whole_book(workbook), read_only=True, data_only=True)
+    except WorkbookError:
+        # its own refusal, a torn workbook's line naming the copy or busy with its code, kept as it is (review 3)
+        raise
     except Exception as exc:
         raise WorkbookError(i18n.t("server.could_read", name=workbook.name,
                                    exc=getattr(exc, "strerror", None) or type(exc).__name__))
@@ -1002,6 +1009,9 @@ def sheet_spreads(workbook: Path, sheet: str, rows, form: str) -> dict:
     if got is None:
         try:
             book = openpyxl.load_workbook(whole_book(workbook), read_only=True, data_only=True)
+        except WorkbookError:
+            # its own refusal, a torn workbook's line naming the copy or busy with its code, kept as it is (review 3)
+            raise
         except Exception as exc:
             raise WorkbookError(i18n.t("server.could_read", name=workbook.name,
                                        exc=getattr(exc, "strerror", None) or type(exc).__name__))
@@ -1098,6 +1108,7 @@ def transcript_turns(workbook: Path, form: str | None = None) -> list[dict]:
     key = (str(workbook.resolve()), stat.st_mtime_ns, stat.st_size, form, tuple(sorted(placed.items())))
     if key in TURNS_HELD:
         return TURNS_HELD[key]
+    checked_book(workbook)
     try:
         book = openpyxl.load_workbook(workbook, read_only=True, data_only=True)
     except Exception as exc:

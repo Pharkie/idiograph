@@ -2185,6 +2185,39 @@ Every save takes the same path, in `workbook.py`:
    writer holds the case's lock and they fail their CRCs, up to `locks.WAIT`. The file's permissions,
    Finder tags and other attributes stay as they were, which the replace dropped.
 
+**A workbook's old bytes kept through a save** (wbprev, 16 December 2026, idg-ect, after idg-2gp did the same for board
+files). The in-place write of step 6 left a torn workbook and no copy of the old one when a save was killed between the
+write and the truncate, or met a full disk (APFS needs new blocks to overwrite, so the write-back of the old bytes
+failed the same way). Every in-place write of a workbook now goes through `workbook.write_protected`: it refuses the save,
+nothing written, when the volume holds less than twice the new size free (`free_room`, `server.workbook_no_room`); then,
+through `locks.write_over`'s `before_write`, before the first byte changes, it keeps the old bytes in
+`<case>/Working/idiograph-recovery/<stem>.previous-<sha256>.bak` (`protect`, written by `board_history.keep_bytes`,
+the boards' own helper: a temporary file, fsynced, with `F_FULLFSYNC` on macOS for a workbook's copy alone, put over
+its name, the folder mode 700), only when they are a whole
+workbook (`is_whole`: a zip whose `testzip()` finds no bad CRC), never a torn file, and a torn file with a copy beside
+it already refuses the save; once the new bytes are flushed and closed every copy of that workbook is taken away
+(`clear_recovery`), and so is the copy when the write failed but the file reads as the old bytes again. The write stays
+in place, never a rename. A workbook that is not a whole zip with a copy beside it is refused on read, in
+`workbook.whole`, `guard_lock` (before every write) and the readers that open by path (`workbook.checked`), in one line
+naming the copy (`server.workbook_recovery`); with no copy the read fails as it did. `_atomic_save` goes through it; the
+put-backs of a failed Transfer link and of Clear formatting go through it as `put_back=True` (review, 16 December): no room check,
+no copy made, nothing in its way, the write `locks.write_over` always was, and every put-back loop catches any
+`Exception` so one that fails never stops the others. So does the codebook's rollback after a failed land and its
+undo and redo (`codes.put_file`: a workbook through the helper, the rest copied); an undo or redo checks room for every
+workbook before the first is put back, and puts back what it changed if a later file fails. The other `locks.write_over` callers
+write board files only, and an agent's undo and Working together's place put a workbook back by a rename, as before.
+A reader that meets the torn bytes while another writer holds the case's lock (`refuse_torn`, as `whole` does) reads
+again up to `locks.WAIT` and is then told the workbook is busy, never damaged; a writer holding the case's lock in
+its own thread is no such writer (`locks.holds`, `workbook.another_writer`), so a save inside `case_held` to a torn
+workbook is refused naming the copy at once, and Home's line (`torn_line`) waits while another writer holds the lock;
+`clear_recovery` holds the case's lock as its precondition and also sweeps a temporary file a killed copy left. Home and the command line's participant list
+keep a participant whose workbook is torn with a copy beside it (idg-6sr8): `list_cases` gives the row `recovery`,
+`card_of` and `cmd_cases` give it `missing` with the line naming the copy, and nothing to open, as for a workbook
+missing (`workbook.torn_line`). The folder is left out of a project's pack (`project_pack.never_sent`,
+any `idiograph-recovery` part, a board's too), of an agent's restore points (`agent_changes.SKIP_DIRS`), of a version
+Working together carries (`team_sync.participant_files` takes only a participant's own files, and `allowed_in_case`
+refuses it) and of the participant list (`Working` is never walked). Area 484 holds it.
+
 **A case's own workbook** (wbguard, 13 November 2026). After that rename the app took the newest of
 the two copies for the case (`gets_books`), wrote into it under a progress file of its own and found no
 boards for its stem. `workbook.displaced(path)` now reads the case folder's `Working/` for the stems its

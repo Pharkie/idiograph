@@ -197,11 +197,56 @@ def read_board(path: Path):
 
 
 def private_folder(path: Path) -> Path:
-    folder = recovery_dir(path)
+    return private_dir(recovery_dir(path))
+
+
+def private_dir(folder: Path) -> Path:
+    """A recovery folder made private (mode 700), never through a symbolic link."""
+    folder = Path(folder)
     if folder.is_symlink() or folder.parent.is_symlink():
         raise OSError("Cannot store a recovery copy through a symbolic link")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     return folder
+
+
+def keep_bytes(dest: Path, old: bytes, full: bool = False) -> Path:
+    """`old` written whole and fsynced at `dest`, through a temporary file put over it, unless `dest` already holds
+    exactly these bytes. A file in a private recovery folder, never one a sync app keeps (the workbooks' copy shares
+    it, idg-ect). `full`, the workbooks' copy, empties the drive's own cache too (F_FULLFSYNC on macOS), which a
+    board's save, made far more often, is spared (review 2, 16 December 2026)."""
+    dest = Path(dest)
+    if dest.is_symlink() or not dest.is_file() or dest.read_bytes() != old:
+        tmp = locks.new_tmp(dest)
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+                stream.write(old)
+                stream.flush()
+                os.fsync(stream.fileno())
+                if full:
+                    with contextlib.suppress(Exception):
+                        import fcntl
+                        # macOS: fsync alone does not empty the drive's own cache
+                        fcntl.fcntl(stream.fileno(), fcntl.F_FULLFSYNC)
+            locks.replace(tmp, dest)
+            sync_folder(dest.parent)
+        finally:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+    else:
+        # a copy already standing is the newest again, so a stale one is never offered ahead of it
+        with contextlib.suppress(OSError):
+            os.utime(dest)
+    return dest
+
+
+def sync_folder(folder: Path) -> None:
+    """A folder's entries flushed, so a copy just put in it survives a power cut with the file it protects."""
+    with contextlib.suppress(OSError):
+        fd = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def protect_board(path: Path, old: bytes) -> Path:
@@ -214,20 +259,7 @@ def protect_board(path: Path, old: bytes) -> Path:
     if not valid:
         raise recovery_error(path)
     folder = private_folder(path)
-    previous = recovery_files(path)
-    dest = folder / ("previous-" + hashlib.sha256(old).hexdigest() + ".bak")
-    if dest not in previous or dest.read_bytes() != old:
-        tmp = locks.new_tmp(dest)
-        try:
-            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
-                stream.write(old)
-                stream.flush()
-                os.fsync(stream.fileno())
-            locks.replace(tmp, dest)
-        finally:
-            with contextlib.suppress(OSError):
-                tmp.unlink()
-    return dest
+    return keep_bytes(folder / ("previous-" + hashlib.sha256(old).hexdigest() + ".bak"), old)
 
 
 def write_protected(path: Path, data: bytes, guard) -> None:

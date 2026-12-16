@@ -460,8 +460,10 @@ def cmd_cases(p: Project, args) -> tuple:
         person = routes.person_of(p.root, people, b["case"])
         # their own workbook missing, copies or another workbook in its place, which every read and write refuses
         lost = wb_mod.displaced(book)
+        sick = None if lost is not None else wb_mod.torn_line(book)
         rows.append({"case": b["case"], "workbook": book.name, "in_study": study[b["case"]]["in"],
-                     **({"missing": wb_mod.displaced_said(lost)} if lost is not None else {}),
+                     **({"missing": wb_mod.displaced_said(lost)} if lost is not None else
+                        {"missing": sick} if sick else {}),
                      "label": person["label"], "portrait": person["portrait"], "picture": person["picture"],
                      "values": person.get("values") or {},
                      "statements_complete": rounds_mod.complete_of(book), "pets_complete": themes.complete_of(data),
@@ -978,9 +980,9 @@ def cmd_codes_undo(p: Project, args) -> tuple:
     if p.demo:
         raise cli.Refused(i18n.t("cli.said.the_demos_project_is_fixed"))
     try:
-        with locks.root(p.root):
-            done = codes_mod.undo(p.root, p.books, themes.now_iso(), redo=args.act == "redo",
-                                  dry_run=bool(args.dry_run), tool=args.tool or cli.TOOL)
+        # the route's own code, the project's lock and every participant's case lock held (review 3)
+        done = routes.codes_undo(p.root, p.books, redo=args.act == "redo", dry_run=bool(args.dry_run),
+                                 tool=args.tool or cli.TOOL)
     except WorkbookError as exc:
         raise cli.Refused(str(exc), i18n.t("cli.said.nothing_was_written")) from None
     head = i18n.t("cli.said.dry_run_nothing_was_written") if args.dry_run else i18n.t("cli.said.saved")
@@ -7879,7 +7881,7 @@ def passage_words(book: Path, sheet: str, row: int) -> str:
     rows, _cols = turns_of(book, sheet)
     if not any(t["row"] == row for t in rows):
         raise cli.Refused(i18n.t("cli.said.no_turn_on_at_row", sheet=sheet, row=row))
-    wb = openpyxl.load_workbook(book, read_only=True)
+    wb = openpyxl.load_workbook(wb_mod.checked(book), read_only=True)
     try:
         ws = wb[sheet]
         cols = wb_mod.detect_columns(ws)

@@ -78,11 +78,19 @@ DRY: contextvars.ContextVar = contextvars.ContextVar("idiograph_locks_dry", defa
 # how many locks this thread holds now, so a read that could wait on the network (an evicted History chunk) never
 # waits while a writer holds one (`holding`, historyfix2, 16 November 2026)
 HOLDING: contextvars.ContextVar = contextvars.ContextVar("idiograph_locks_holding", default=0)
+# the locks this thread holds now, by path, so a check for another writer is not fooled by this thread's own hold:
+# `is_held` opens the lock afresh, and flock refuses that while this thread holds it (wbprev2, 16 December 2026)
+HELD: contextvars.ContextVar = contextvars.ContextVar("idiograph_locks_held", default=())
 
 
 def holding() -> bool:
     """Whether this thread holds a lock now."""
     return HOLDING.get() > 0
+
+
+def holds(path: Path) -> bool:
+    """Whether this thread holds the lock at `path` now."""
+    return os.path.abspath(path) in HELD.get()
 
 
 @contextlib.contextmanager
@@ -113,11 +121,17 @@ def held(path: Path, wait: float | None = None):
                 raise WorkbookError(i18n.t("errors.another_write_these_files_under"), code="busy")
             time.sleep(STEP)
         token = HOLDING.set(HOLDING.get() + 1)
+        mine = HELD.set(HELD.get() + (os.path.abspath(path),))
         try:
             yield path
         finally:
-            HOLDING.reset(token)
-            _release(fh)
+            try:
+                HELD.reset(mine)
+            finally:
+                try:
+                    HOLDING.reset(token)
+                finally:
+                    _release(fh)
     finally:
         fh.close()
 
@@ -128,7 +142,8 @@ def root(folder: Path, wait: float | None = None):
 
 
 def is_held(path: Path) -> bool:
-    """Whether another writer holds the lock at `path` now. Takes it and lets it go when free."""
+    """Whether a writer holds the lock at `path` now. Takes it and lets it go when free. This thread's own hold
+    counts too (flock refuses a second open of a held lock): `holds` tells it apart."""
     path = Path(path)
     if not path.exists():
         return False

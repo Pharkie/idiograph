@@ -38,7 +38,7 @@ import i18n
 import participants as people_mod
 import themes as th
 import themes_print as tp
-from workbook import WorkbookError, detect_columns, ts_seconds
+from workbook import WorkbookError, checked, detect_columns, ts_seconds
 
 WHATS = ("table", "trail", "all")
 DETAILS = ("full", "selected")
@@ -133,6 +133,7 @@ def turns(workbook: Path, wanted) -> dict:
     by_sheet: dict[str, set] = {}
     for sheet, row in wanted:
         by_sheet.setdefault(sheet, set()).add(row)
+    checked(workbook)
     try:
         book = openpyxl.load_workbook(workbook, read_only=True, data_only=True)
     except Exception as exc:

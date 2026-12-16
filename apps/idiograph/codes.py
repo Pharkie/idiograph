@@ -47,6 +47,7 @@ import json
 import locks
 import os
 import re
+import contextlib
 import shutil
 import spaces
 import sys
@@ -744,6 +745,15 @@ def root_archive(root: Path, path: Path, label: str) -> Path:
     return backup
 
 
+def put_file(copy: Path, target: Path, put_back: bool = False) -> None:
+    """A kept copy put over a file of the project: a workbook through `wb_mod.write_protected`, in place with its old
+    bytes kept until the new are whole (idg-ect), the rest copied as before. `put_back` is a rollback, never refused."""
+    if Path(target).suffix.lower() == ".xlsx":
+        wb_mod.write_protected(target, Path(copy).read_bytes(), put_back=put_back)
+    else:
+        shutil.copy2(copy, target)
+
+
 def board_history_mod():
     import board_history
     return board_history
@@ -1002,9 +1012,14 @@ def land(root: Path, plan: dict, books: list[dict], codes_after: dict, before_co
     except Exception:
         for f, copy in copies:
             if f in written:
-                shutil.copy2(copy, f)
-                board_history_mod().bring_named(copy, f)
-                wb_mod.note_written(f)
+                # a put-back that fails never stops the others, nor replaces the error that sent us here
+                # each step on its own, so a failed put-back still brings the board's History back (review 2)
+                with contextlib.suppress(Exception):
+                    put_file(copy, f, put_back=True)
+                with contextlib.suppress(Exception):
+                    board_history_mod().bring_named(copy, f)
+                with contextlib.suppress(Exception):
+                    wb_mod.note_written(f)
         raise
     codes_after["undo"] = {"what": what, "at": when,
                            "files": [{"path": rel(root, f), "copy": rel(root, c), "after": sha_of(f)} for f, c in copies],
@@ -1398,14 +1413,33 @@ def undo(root: Path, books: list[dict], when: str, redo: bool = False, dry_run: 
     if dry_run:
         return {"changes": [line], "dry_run": True, "list": listing(data, study_rows(books))}
     checked_first(root, [absolute(root, f["path"]) for f in step.get("files") or []])
-    back = []
+    # room for every workbook checked before the first is put back, so a refusal for room never leaves the step half
+    # taken (review 2, 16 December 2026)
     for f in step.get("files") or []:
         path = absolute(root, f["path"])
-        mine = keep_copy(root, path, "pre-undo" if not redo else "pre-redo")
-        shutil.copy2(absolute(root, f["copy"]), path)
-        board_history_mod().bring_named(absolute(root, f["copy"]), path)
-        wb_mod.note_written(path)
-        back.append({"path": f["path"], "copy": rel(root, mine), "after": sha_of(path)})
+        if path.suffix.lower() == ".xlsx":
+            wb_mod.free_room(path, absolute(root, f["copy"]).stat().st_size)
+    back = []
+    done = []
+    try:
+        for f in step.get("files") or []:
+            path = absolute(root, f["path"])
+            mine = keep_copy(root, path, "pre-undo" if not redo else "pre-redo")
+            done.append((path, mine))
+            put_file(absolute(root, f["copy"]), path)
+            board_history_mod().bring_named(absolute(root, f["copy"]), path)
+            wb_mod.note_written(path)
+            back.append({"path": f["path"], "copy": rel(root, mine), "after": sha_of(path)})
+    except Exception:
+        # what was already put back goes back as it stood, each step on its own, and the step stays to take again
+        for path, mine in done:
+            with contextlib.suppress(Exception):
+                put_file(mine, path, put_back=True)
+            with contextlib.suppress(Exception):
+                board_history_mod().bring_named(mine, path)
+            with contextlib.suppress(Exception):
+                wb_mod.note_written(path)
+        raise
     other = {"what": step.get("what") or "", "at": when, "files": back, "codes": data["codes"]}
     data["codes"] = normal({"codes": step.get("codes") or []})["codes"]
     # the step taken leaves its own place for the other way's

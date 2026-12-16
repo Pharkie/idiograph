@@ -21,6 +21,7 @@ import contextlib
 import contextvars
 import copy
 import datetime as dt
+import glob
 import hashlib
 import io
 import json
@@ -30,6 +31,7 @@ import re
 import shutil
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 import openpyxl
@@ -40,6 +42,7 @@ from openpyxl.styles.cell_style import StyleArray
 from openpyxl.styles.colors import Color
 from openpyxl.utils import get_column_letter
 
+import board_history  # the private recovery folder and its copy are shared with the boards (idg-ect)
 import shared_strings  # keeps a line feed a line feed on Windows, before any save, and makes every save
 # the family's one error, by the name every module here has always caught it by (family/errors.py)
 import i18n
@@ -92,6 +95,8 @@ def guard_lock(path: Path) -> None:
     lock = lock_file(path)
     if lock.exists():
         raise WorkbookError(i18n.t("server.open_excel_close_excel_first_2", name=Path(path).name))
+    # a workbook a save left torn, its old bytes kept beside it, is refused here too (idg-ect)
+    refuse_torn(path)
 
 
 # ---------------------------------------------------------- the case's own workbook
@@ -184,15 +189,13 @@ def whole(path: Path) -> io.BytesIO:
 
     while True:
         data = path.read_bytes()
-        if not locks.is_held(lock):
+        if not another_writer(lock):
+            refuse_torn(path, data)
             return named(data)
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                if z.testzip() is None:
-                    return named(data)
-        except (zipfile.BadZipFile, OSError, EOFError, ValueError):
-            pass
+        if is_whole(data):
+            return named(data)
         if time.monotonic() >= limit:
+            refuse_torn(path, data, wait=False)
             return named(data)
         time.sleep(locks.READ_PAUSE)
 
@@ -1002,6 +1005,203 @@ def written_here(path) -> bool:
         return False
 
 
+# ------------------------------------------------- a workbook kept whole through a save (idg-ect, 16 December 2026)
+# A workbook is written in place (`locks.write_over`), so a save killed part way, or one that meets a full disk, left a
+# torn file and no copy of the old one. As for a board (`board_history`, idg-2gp), the old bytes are kept whole in a
+# private folder, `Working/idiograph-recovery/`, named by the workbook's stem and the SHA-256 of the bytes, before the
+# first byte of the file changes, and taken away once the new bytes are flushed.
+RECOVERY = "idiograph-recovery"
+
+
+def is_whole(data: bytes) -> bool:
+    """Whether `data` is a zip whose every member passes its CRC, as a whole workbook is."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return z.testzip() is None
+    except (zipfile.BadZipFile, OSError, EOFError, ValueError, zlib.error):
+        return False
+
+
+def recovery_dir(path: Path) -> Path:
+    return case_folder(Path(path)) / "Working" / RECOVERY
+
+
+def recovery_files(path: Path) -> list[Path]:
+    """The copies kept of this workbook's old bytes, newest first, none through a symbolic link."""
+    path = Path(path)
+    folder = recovery_dir(path)
+    if folder.is_symlink() or folder.parent.is_symlink():
+        return []
+    pattern = re.compile(re.escape(path.stem) + r"[.]previous-([0-9a-f]{64})[.]bak")
+    try:
+        return sorted((p for p in folder.iterdir() if pattern.fullmatch(p.name) and not p.is_symlink() and p.is_file()),
+                      key=lambda f: f.stat().st_mtime_ns, reverse=True)
+    except OSError:
+        return []
+
+
+def recovery_copy(path: Path) -> Path | None:
+    """The newest copy that is a whole workbook and the bytes its name's hash says."""
+    for candidate in recovery_files(path):
+        try:
+            raw = candidate.read_bytes()
+        except OSError:
+            continue
+        if candidate.name.rsplit("previous-", 1)[1][:-len(".bak")] == hashlib.sha256(raw).hexdigest() and is_whole(raw):
+            return candidate
+    return None
+
+
+def recovery_error(path: Path) -> WorkbookError:
+    """The one line a workbook that will not open is refused with when a copy of its old bytes stands beside it."""
+    path = Path(path)
+    copy = recovery_copy(path)
+    if copy is None:
+        return WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
+    return WorkbookError(i18n.t("server.workbook_recovery", name=path.name,
+                                copy=copy.relative_to(case_folder(path)).as_posix()))
+
+
+def another_writer(lock: Path) -> bool:
+    """Whether a writer other than this thread holds the case's lock at `lock`: a save inside this thread's own
+    `case_held` is no other save half done, so its torn workbook is refused naming the copy at once (review 2,
+    16 December 2026: it waited `locks.WAIT` and was told busy)."""
+    return locks.is_held(lock) and not locks.holds(lock)
+
+
+def refuse_torn(path: Path, data: bytes | None = None, wait: bool = True) -> None:
+    """A workbook that is not a whole zip, with a recovery copy beside it, is refused in one line naming the copy.
+    Costs one folder look when there is no copy, which is every time but after a save that did not end. While another
+    writer holds the case's lock the bytes may be a save half done, so they are read again until whole, up to
+    `locks.WAIT`, and then refused as busy, never as damaged (review, 16 December 2026): a reader told to copy the old
+    file over one still being saved would throw that save away. `wait` False takes `data` as already waited for."""
+    path = Path(path)
+    if not recovery_files(path):
+        return
+    lock = case_lock(path)
+    limit = time.monotonic() + locks.WAIT
+    while True:
+        if data is None:
+            try:
+                data = path.read_bytes()
+            except OSError:
+                return
+        if is_whole(data):
+            return
+        if not another_writer(lock):
+            raise recovery_error(path)
+        if not wait or time.monotonic() >= limit:
+            raise WorkbookError(i18n.t("errors.another_write_these_files_under"), code="busy")
+        time.sleep(locks.READ_PAUSE)
+        data = None
+
+
+def torn_line(path: Path) -> str | None:
+    """The refusal line for a workbook that is not whole with a recovery copy beside it, for Home's row and the
+    command line's participant list, which show the participant with it; None for any other workbook, and None while
+    another writer holds the case's lock, whose save may still be under way and is no torn file yet."""
+    path = Path(path)
+    if not recovery_files(path) or another_writer(case_lock(path)):
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return None if is_whole(data) else str(recovery_error(path))
+
+
+def checked(path: Path) -> Path:
+    """`path`, after `refuse_torn`: for the readers that open a workbook by its path."""
+    refuse_torn(path)
+    return path
+
+
+def free_room(path: Path, size: int) -> None:
+    """A save refused, nothing written, when the volume holds less than twice the new bytes' size free: the file is
+    written over where it stands, and the copy of the old bytes needs room too."""
+    try:
+        free = shutil.disk_usage(Path(path).parent).free
+    except OSError:
+        return
+    if free < 2 * size:
+        raise WorkbookError(i18n.t("server.workbook_no_room", name=Path(path).name))
+
+
+def protect(path: Path, old: bytes) -> Path | None:
+    """Leave a whole, flushed copy of the workbook's old bytes before the first byte of it changes. A file that is
+    not a whole workbook is never copied: with a copy beside it already the save is refused naming it, and with none
+    there is nothing whole to keep."""
+    if not is_whole(old):
+        if recovery_files(path):
+            raise recovery_error(path)
+        return None
+    made = not recovery_dir(path).exists()
+    folder = board_history.private_dir(recovery_dir(path))
+    if made:
+        # the new folder's own entry flushed in `Working/`, so the copy inside it is found after a power cut
+        board_history.sync_folder(folder.parent)
+    return board_history.keep_bytes(folder / f"{Path(path).stem}.previous-{hashlib.sha256(old).hexdigest()}.bak", old,
+                                    full=True)
+
+
+def write_protected(path: Path, data: bytes, guard=None, put_back: bool = False) -> None:
+    """A workbook's bytes written into the file in place (`locks.write_over`) with the old bytes kept until the new
+    are flushed and closed: room checked first, the old copy made before the first destructive write, and every copy
+    of this workbook taken away once the write is whole. A write that fails leaves the copy, unless the file reads as
+    the old bytes again, where the copy is no use. Never a rename (write_over's docstring says why). The caller holds
+    the case's lock, so every copy of the stem is its own to clear (review, 16 December 2026).
+
+    `put_back` is a put-back after a failure, the caller holding the known-good bytes in memory: never refused for
+    room, no copy made, nothing in its way, so it is the write `locks.write_over` always was; the file is then
+    checked against the bytes, and the copies taken away only when it reads as them."""
+    path = Path(path)
+    if put_back:
+        locks.write_over(path, data, guard=guard)
+        with contextlib.suppress(OSError):
+            if path.read_bytes() == data:
+                clear_recovery(path)
+        return
+    free_room(path, len(data))
+    kept: dict = {}
+
+    def keep(old: bytes) -> None:
+        kept["old"] = old
+        kept["copy"] = protect(path, old)
+
+    try:
+        locks.write_over(path, data, guard=guard, before_write=keep)
+    except BaseException:
+        copy = kept.get("copy")
+        with contextlib.suppress(OSError):
+            if copy is None:
+                # nothing was kept: a folder made for it and left empty goes
+                if not recovery_left(path):
+                    recovery_dir(path).rmdir()
+            elif path.read_bytes() == kept["old"]:
+                clear_recovery(path)
+        raise
+    clear_recovery(path)
+
+
+def recovery_left(path: Path) -> bool:
+    return any(True for _ in recovery_dir(path).iterdir())
+
+
+def clear_recovery(path: Path) -> None:
+    """Every copy kept of this workbook taken away, and the folder when it is empty."""
+    for kept in recovery_files(path):
+        with contextlib.suppress(OSError):
+            kept.unlink()
+    folder = recovery_dir(path)
+    # and a temporary file a copy killed part way left (`board_history.keep_bytes`)
+    with contextlib.suppress(OSError):
+        for stale in folder.glob(f".{glob.escape(path.stem)}.previous-*.tmp"):
+            stale.unlink()
+    with contextlib.suppress(OSError):
+        if not folder.is_symlink():
+            folder.rmdir()
+
+
 def _atomic_save(wb, path: Path) -> None:
     """A workbook saved: refused where its case's own workbook is missing (`guard_place`), then packed whole in
     memory, openpyxl's write and the shared strings in one pass (savespeed, 11 November 2026), and written into the
@@ -1011,7 +1211,7 @@ def _atomic_save(wb, path: Path) -> None:
     path = Path(path)
     guard_place(path)
     data, _converted = shared_strings.packed(wb)
-    locks.write_over(path, data)
+    write_protected(path, data)
     note_written(path)
 
 
@@ -1365,7 +1565,7 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     from the workbook as saved (see `outline_of`), for the page's counts without a second read."""
     path = Path(path)
     guard_lock(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     if sheet not in wb.sheetnames:
         wb.close()
         raise WorkbookError(i18n.t("server.sheet_called", sheet=sheet, name=path.name))
@@ -1464,7 +1664,7 @@ def save_crux(path: Path, sheet: str, row: int, start: int, end: int, selection:
         raise WorkbookError(i18n.t("server.highlight_added_removed_nothing_else"))
     path = Path(path)
     guard_lock(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     if sheet not in wb.sheetnames:
         wb.close()
         raise WorkbookError(i18n.t("server.sheet_called", sheet=sheet, name=path.name))
@@ -1635,7 +1835,7 @@ def edit_turn(path: Path, sheet: str, row: int, text: str, typed: str | None = N
         wanted = parse_timecode(typed)
         if wanted is None:
             raise WorkbookError(i18n.t("server.not_a_timecode", timecode=str(typed).strip()))
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         if sheet not in wb.sheetnames:
             raise WorkbookError(i18n.t("server.sheet_called", sheet=sheet, name=path.name))
@@ -1821,7 +2021,7 @@ def shift_times(path: Path, sheet: str, by: int, first: int | None = None, last:
     form = form or timecodes_for(path)
     by = int(by)
     guard_lock(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         if sheet not in wb.sheetnames:
             raise WorkbookError(i18n.t("server.sheet_called", sheet=sheet, name=path.name))
@@ -2107,7 +2307,7 @@ def replace_words(path: Path, find: str | None = None, replace: str | None = Non
         raise WorkbookError(i18n.t("server.one_occurrence_replaced_one_find"))
     if only is not None and int(only["row"]) < 2:
         raise WorkbookError(i18n.t("server.header_row_never_edited"))
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         sheets = list(_transcript_sheets(wb))
         if only is not None and only["sheet"] not in [ws.title for ws, _ in sheets]:
@@ -2190,7 +2390,7 @@ def names_in_book(path: Path, fix, dry: bool = False, times: dict | None = None)
     path = Path(path)
     if not dry:
         guard_lock(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         rows: list[dict] = []
         for ws, cols in _transcript_sheets(wb):
@@ -2259,7 +2459,7 @@ def put_back(path: Path, records: list[dict], to: str) -> list[dict]:
     other = "new" if to == "old" else "old"
     path = Path(path)
     guard_lock(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         plan = []
         for record in records:
@@ -2311,7 +2511,7 @@ def passage_cells(path: Path, places) -> dict[tuple[str, int], dict]:
     out: dict[tuple[str, int], dict] = {}
     if not wanted:
         return out
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         for ws in wb.worksheets:
             if ws.title not in {s for s, _ in wanted}:
@@ -2338,6 +2538,8 @@ def row_cells(path: Path, sheet: str, row: int) -> tuple:
     guard_place(path)
     try:
         book = openpyxl.load_workbook(whole(path), read_only=True, data_only=True)
+    except WorkbookError:
+        raise
     except Exception as exc:
         raise WorkbookError(i18n.t("server.could_read", name=path.name, exc=getattr(exc, "strerror", None) or type(exc).__name__))
     try:
@@ -2382,7 +2584,7 @@ def save_interviewer_note(path: Path, sheet: str, row: int, text: str, interview
     """
     path = Path(path)
     guard_lock(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         if sheet not in wb.sheetnames:
             raise WorkbookError(i18n.t("server.sheet_called", sheet=sheet, name=path.name))
@@ -2433,7 +2635,7 @@ def quote_heading(path: Path, dry_run: bool = False) -> list[dict]:
     nothing to rename, nothing is written. The caller holds the case's lock."""
     path = Path(path)
     guard_lock(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         out = []
         for ws, cols in _transcript_sheets(wb):
@@ -2477,7 +2679,7 @@ def edit_statement(path: Path, sheet: str, row: int, line: int, text: str, old: 
     new = " ".join(str(text or "").split())
     if not new:
         raise WorkbookError(i18n.t("server.statement_cannot_left_empty_esc"))
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         if sheet not in wb.sheetnames:
             raise WorkbookError(i18n.t("server.sheet_called", sheet=sheet, name=path.name))
@@ -2710,7 +2912,7 @@ def trim_preview(path: Path, sheet: str, row: int, direction: str, form: str | N
     the project's timecodes say."""
     path = Path(path)
     form = form or timecodes_for(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         if sheet not in wb.sheetnames:
             raise WorkbookError(i18n.t("server.sheet_called", sheet=sheet, name=path.name))
@@ -2761,7 +2963,7 @@ def trim_rows(path: Path, sheet: str, row: int, direction: str, dry: bool = Fals
 
     backup = archive_copy(path, "pre-trim")
 
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     ws = wb[sheet]
     count = plan["last"] - plan["first"] + 1
     _adopt_before_rows(wb, path, backup)
@@ -2805,7 +3007,7 @@ def restore_trim(path: Path, sheet: str, first: int, count: int, backup: Path) -
         raise WorkbookError(i18n.t("server.backup_undo_needs_gone_from", name=backup.name))
     if backup.resolve().parent != (case_folder(path) / "_Archive").resolve():
         raise WorkbookError(i18n.t("server.backup_does_belong_participant"))
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     bk = openpyxl.load_workbook(backup, rich_text=True)
     try:
         ws, cols = _transcript_sheet(wb, sheet, path)
@@ -2884,7 +3086,7 @@ def speaker_rows(path: Path, name: str, interviewer: str = "") -> dict[str, int]
     who, asked = _norm(interviewer), _norm(name)
     if not asked or asked == who:
         return {}
-    wb = openpyxl.load_workbook(path, read_only=True)
+    wb = openpyxl.load_workbook(checked(path), read_only=True)
     out = {}
     try:
         for ws, cols in _speaker_sheets(wb):
@@ -2907,7 +3109,7 @@ def rename_speaker(path: Path, old: str, new: str, interviewer: str = "") -> dic
     who, asked = _norm(interviewer), _norm(old)
     if not asked or asked == who:
         return {}
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     out = {}
     try:
         for ws, cols in _speaker_sheets(wb):
@@ -3222,7 +3424,7 @@ def assign_preview(path: Path, sheet: str, row: int, to: str, start=None, end=No
     whole turn is drawn from this, its times as `form` says, by default as the project's timecodes say."""
     path = Path(path)
     form = form or timecodes_for(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         ws, cols = _transcript_sheet(wb, sheet, path)
         plan = _plan_assign(ws, cols, row, to, start, end)
@@ -3255,7 +3457,7 @@ def assign_rows(path: Path, sheet: str, row: int, to: str, start=None, end=None)
     """
     path = Path(path)
     guard_lock(path)
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     try:
         ws, cols = _transcript_sheet(wb, sheet, path)
         plan = _plan_assign(ws, cols, row, to, start, end)
@@ -3313,7 +3515,7 @@ def restore_rows(path: Path, sheet: str, first: int, before: int, after: int, ba
         raise WorkbookError(i18n.t("server.backup_undo_needs_gone_from", name=backup.name))
     if backup.resolve().parent != (case_folder(path) / "_Archive").resolve():
         raise WorkbookError(i18n.t("server.backup_does_belong_participant"))
-    wb = openpyxl.load_workbook(path, rich_text=True)
+    wb = openpyxl.load_workbook(checked(path), rich_text=True)
     bk = openpyxl.load_workbook(backup, rich_text=True)
     try:
         ws, cols = _transcript_sheet(wb, sheet, path)

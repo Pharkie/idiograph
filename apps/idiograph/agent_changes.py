@@ -105,7 +105,7 @@ NEVER = frozenset(("idiograph-history.json", "team.json", "idiograph-holds.json"
 NAMES = "idiograph-names.json"
 # folders never walked: archive copies, which a run only adds to, and every hidden folder, this store and Working
 # together's among them
-SKIP_DIRS = frozenset(("_Archive",))
+SKIP_DIRS = frozenset(("_Archive", "idiograph-recovery"))
 # the one file of a hidden folder a restore point keeps (draftwithdraw, 14 December 2026): the drafts a reviewer has not
 # sent, a comment's or a suggestion's, in Working together's folder (`review.DRAFTS`), so an agent's draft, its edit and
 # its removal are changes of the record, undone alone or with their run. It holds nothing a teammate sends, and the

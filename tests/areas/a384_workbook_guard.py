@@ -199,17 +199,23 @@ def test_workbook_guard(scratch: Path):
         rowan.write_bytes(was[: len(was) // 2])
         locks.WAIT = 5.0
 
-        def mend():
-            time.sleep(0.4)
-            rowan.write_bytes(was)
+        # the other writer is another thread holding the case's lock, never the reader's own hold, which is no other
+        # writer's save half done (wbprev2, 16 December 2026)
+        holding_now = threading.Event()
 
-        with wb_mod.case_held(rowan):
-            mender = threading.Thread(target=mend)
-            mender.start()
-            got = wb_mod.whole(rowan).getvalue()
-            mender.join()
+        def mend():
+            with wb_mod.case_held(rowan):
+                holding_now.set()
+                time.sleep(0.4)
+                rowan.write_bytes(was)
+
+        mender = threading.Thread(target=mend)
+        mender.start()
+        took_lock = holding_now.wait(5)
+        got = wb_mod.whole(rowan).getvalue()
+        mender.join()
         ck("384: a reader that meets the workbook half written while another writer holds the lock reads it whole",
-              got == was)
+              took_lock and got == was)
 
         # ── C. a removal on the interviewer's turn
         juno = book

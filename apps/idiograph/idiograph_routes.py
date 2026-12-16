@@ -2717,6 +2717,16 @@ def list_cases(root) -> list[dict]:
         # a transcript in another shape, offered from the case's own `Source/` to be made into a
         # workbook, and an Excel file there with no three columns is one too
         read = read_sheets(path) if path.suffix.lower() == ".xlsx" else None
+        if read is None and not in_source and path.suffix.lower() == ".xlsx":
+            # a workbook a save left torn, its old bytes kept beside it, stays a participant's row with the line that
+            # names the copy, never dropped from Home (idg-6sr8, idg-ect)
+            sick = wb_mod.torn_line(path)
+            if sick:
+                found.append({"path": srv.rel_path(path), "name": path.stem,
+                              "case": label_for(wb_mod.case_folder(path), names), "kind": "annotated", "sheets": [],
+                              "locked": False, "suggested": None, "modified": int(path.stat().st_mtime),
+                              "board": None, "complete": None, "pets_complete": None, "recovery": sick})
+                continue
         if read is None:
             if in_source and convert_mod.offered(path):
                 found.append(transcript_row(path))
@@ -2967,6 +2977,11 @@ def card_of(case: str, rows: list[dict], cfg: dict, held: dict, recent: list[dic
     lost = next((d for d in (wb_mod.displaced(srv.abs_path(r["path"])) for r in rows if r.get("path")) if d), None)
     if lost is not None:
         card["missing"] = wb_mod.displaced_said(lost)
+        return card
+    # a workbook a save left torn, the line naming its recovery copy on their row, and nothing to open (idg-6sr8)
+    sick = next((r["recovery"] for r in rows if r.get("recovery")), None)
+    if sick:
+        card["missing"] = sick
         return card
     if pick is None:
         newest = lambda kind: max((r for r in rows if r.get("kind") == kind),
@@ -8850,8 +8865,13 @@ def transfer_links(path, sheet, source, move, save):
                     gets_mod.write(root, data)
         except Exception:
             for file, original in before.items():
-                if not file.exists() or file.read_bytes() != original:
-                    locks.write_over(file, original)
+                # a put-back that fails never stops the others, nor replaces the error that sent us here (idg-ect)
+                with contextlib.suppress(Exception):
+                    if not file.exists() or file.read_bytes() != original:
+                        if file.suffix.lower() == ".xlsx":
+                            wb_mod.write_protected(file, original, put_back=True)
+                        else:
+                            locks.write_over(file, original)
             raise
 
 
@@ -12082,16 +12102,23 @@ def api_codes_undo(body: dict) -> dict:
     none."""
     root = codes_root(body)
     books = gets_books(root)
-    dry = ticked(body.get("dry_run"), False)
-    with writing(root=root, books=[] if dry else [b["workbook"] for b in books]):
-        try:
-            done = codes_mod.undo(root, books, themes_mod.now_iso(), redo=ticked(body.get("redo"), False), dry_run=dry,
-                                  tool=themes_ai.one_line(body.get("tool") or ""),
-                                  seen=str(body["v"]) if body.get("v") else None)
-        except codes_mod.Stale as exc:
-            return {"error": str(exc), "stale": True, "status": 409}
+    try:
+        done = codes_undo(root, books, redo=ticked(body.get("redo"), False), dry_run=ticked(body.get("dry_run"), False),
+                          tool=themes_ai.one_line(body.get("tool") or ""),
+                          seen=str(body["v"]) if body.get("v") else None)
+    except codes_mod.Stale as exc:
+        return {"error": str(exc), "stale": True, "status": 409}
     view = done.pop("list")
     return codes_reply(root, body, view, done)
+
+
+def codes_undo(root: Path, books: list[dict], redo: bool = False, dry_run: bool = False, tool: str = "",
+               seen: str | None = None) -> dict:
+    """`codes.undo` under the project's lock and every participant's case lock, the app's route and the command
+    line alike: the workbooks it puts back are written through `workbook.write_protected`, whose copies are cleared
+    only under the case's lock (review 3, 16 December 2026: the command line held the project's lock alone)."""
+    with writing(root=root, books=[] if dry_run else [b["workbook"] for b in books]):
+        return codes_mod.undo(root, books, themes_mod.now_iso(), redo=redo, dry_run=dry_run, tool=tool, seen=seen)
 
 
 def api_gets_ai(body: dict) -> dict:
@@ -12612,7 +12639,7 @@ def edit_table_quote(path, body, before):
     pair = pairs[line]
     if not pair["es"] or pair["es"] != body.get("statement") or themes_mod.quote_words(pair["kq"]) != old:
         raise WorkbookError("The statement or quote has changed. Reload the board and try again.")
-    book = openpyxl.load_workbook(path, rich_text=True)
+    book = openpyxl.load_workbook(wb_mod.checked(path), rich_text=True)
     try:
         ws = book[sheet]
         spoken = themes_mod.sheet_cells(ws, wb_mod.detect_columns(ws), saved=True)[0]

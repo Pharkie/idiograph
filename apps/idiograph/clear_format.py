@@ -26,6 +26,7 @@ undo, or the one change's, puts it all back. The dry run writes nothing and answ
 part, never a word."""
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -186,7 +187,8 @@ def clear_workbook(path: Path) -> dict:
     finally:
         again.close()
     if not same:
-        locks.write_over(path, old)
+        with contextlib.suppress(Exception):
+            wb_mod.write_protected(path, old, put_back=True)
         raise Differs(i18n.t("server.clear_formatting_words_differ", file=path.name))
     return counts
 
@@ -379,12 +381,12 @@ def clear(root: Path, books: list[dict], only: set | None = None) -> dict:
         for path, old, is_book in reversed(written):
             try:
                 if is_book is True:
-                    locks.write_over(path, old)
+                    wb_mod.write_protected(path, old, put_back=True)
                 else:
                     locks.write_over(path, old)
                     # and its History's chunks as they were
                     board_history.put_back(is_book)
-            except OSError:
+            except Exception:  # noqa: BLE001 - a put-back that fails never stops the others
                 pass
         # and the copies it kept, the files being as they were
         for copy_kept in archived:
