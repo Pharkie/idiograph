@@ -116,18 +116,16 @@ def progress_path(workbook: Path) -> Path:
     return workbook.parent / "Working" / f"{workbook.stem}.progress.json"
 
 
-def load_progress(workbook: Path) -> dict:
-    path = progress_path(workbook)
-    if not path.exists():
-        board_history.guard_place(path)
-    if path.exists():
-        try:
-            data = locks.read_whole(path)
-        except (ValueError, OSError):
-            # a file that is there and will not read is refused, never taken for an empty one (idg-a4v)
-            raise WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
-    else:
-        data = {}
+def unreadable(path: Path) -> WorkbookError:
+    """The refusal for a progress file that is there and will not read: it names the file and the one way past, to
+    have it moved aside into the participant's `_Archive`, kept whole, and their progress started afresh (idg-3me,
+    `put_aside`). It carries the code `progress_unreadable`, which the page's open tests to offer the move."""
+    return WorkbookError(i18n.t("server.progress_unreadable", name=path.name), code="progress_unreadable")
+
+
+def fresh_progress() -> dict:
+    """A progress file's content with nothing decided yet: what a participant with no file starts from."""
+    data: dict = {}
     data.setdefault("version", 1)
     data.setdefault("rows", {})
     data.setdefault("rounds", {})
@@ -142,6 +140,76 @@ def load_progress(workbook: Path) -> dict:
     # nor, before words could be assigned to another speaker, of an assignment
     data.setdefault("assignments", [])
     return data
+
+
+def load_progress(workbook: Path) -> dict:
+    path = progress_path(workbook)
+    if not path.exists():
+        board_history.guard_place(path)
+    if path.exists():
+        try:
+            data = locks.read_whole(path)
+        except (ValueError, OSError):
+            # a file that is there and will not read is refused, never taken for an empty one (idg-a4v), with the
+            # way past it named (idg-3me)
+            raise unreadable(path)
+        if not isinstance(data, dict):
+            raise unreadable(path)
+    else:
+        data = {}
+    for key, value in fresh_progress().items():
+        data.setdefault(key, value)
+    return data
+
+
+def is_unreadable(workbook: Path) -> bool:
+    """Whether the participant's progress file is there and will not read, the case `unreadable` refuses and
+    `put_aside` moves. Only reads."""
+    path = progress_path(workbook)
+    if not path.exists():
+        return False
+    try:
+        return not isinstance(locks.read_whole(path), dict)
+    except (ValueError, OSError):
+        return True
+
+
+def put_aside(workbook: Path) -> Path:
+    """An unreadable progress file moved aside and the participant's progress started afresh, the caller holding the
+    case's lock (idg-3me): its bytes kept whole in the participant's `_Archive` as `<stem>.progress (progress set aside
+    <date-time>).json`, never deleted, and then a fresh file written into the same file in place, so the name is never
+    taken away (iCloud Drive keeps a file put at a name it still holds apart). Refused, nothing written, when the file
+    reads as it should (a good progress file is never thrown away this way), is not there, or its bytes cannot be read
+    to be kept. Answers the copy."""
+    path = progress_path(workbook)
+    try:
+        readable = isinstance(locks.read_whole(path), dict)
+    except (ValueError, OSError):
+        readable = False
+    if readable:
+        raise WorkbookError(i18n.t("server.progress_aside_readable", name=path.name))
+    try:
+        old = path.read_bytes()
+    except FileNotFoundError:
+        raise WorkbookError(i18n.t("server.progress_aside_none", name=path.name)) from None
+    except OSError:
+        raise WorkbookError(i18n.t("server.progress_aside_not_kept", name=path.name)) from None
+    archive = Path(workbook).parent / "_Archive"
+    archive.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")
+    stem = path.name[:-len(".json")]
+    kept, n = archive / f"{stem} (progress set aside {stamp}).json", 2
+    while kept.exists():
+        kept, n = archive / f"{stem} (progress set aside {stamp}-{n}).json", n + 1
+    with open(kept, "wb") as fh:
+        fh.write(old)
+        fh.flush()
+        os.fsync(fh.fileno())
+    if kept.read_bytes() != old:
+        kept.unlink(missing_ok=True)
+        raise WorkbookError(i18n.t("server.progress_aside_not_kept", name=path.name))
+    save_progress(workbook, fresh_progress())
+    return kept
 
 
 def save_progress(workbook: Path, data: dict) -> None:

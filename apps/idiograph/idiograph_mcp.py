@@ -1605,6 +1605,13 @@ TOOLS = [
                         "description": "In a project of two or more timepoints, the timepoint, by its number, 2, or "
                                        "its label, T2. T1 when left out."}},
          ["case"], writes="marks"),
+    mcp.tool("participant_progress_aside", "Move an unreadable progress file aside", ("participant", "progress-aside"),
+         "Move a participant's progress file that will not read aside into their _Archive folder, kept whole and never "
+         "deleted, and start their progress afresh, as the page's confirm does when the participant will not open. Use it "
+         "only when a tool refused with a line saying the progress file could not be read, and only on the researcher's "
+         "word, since the passages marked as decided start again. A progress file that reads is refused and left as it is. "
+         "Run dry_run first.",
+         {"case": mcp.CASE}, ["case"], writes="changes"),
     mcp.tool("participant_export", "A participant's statements as CSV", ("participant", "export"),
          "Write a participant's experiential statements as the statements CSV, as Markdown and CSV on the PETs board's Export menu does: "
          "the statements CSV in their Working folder, named in the project's language and method (in English <stem> - All Experiential Statements.csv, a thematic analysis project's <stem> - All Codes.csv), in place of the one there, one row a "

@@ -94,5 +94,6 @@ Object.assign(AL_OPS, {
   'project new': 'agentlog_idiograph.project_new',
   'participant rename': 'agentlog_idiograph.participant_rename',
   'participant complete': 'agentlog_idiograph.participant_complete',
+  'participant progress-aside': 'agentlog_idiograph.participant_progress_aside',
   'participant export': 'agentlog_idiograph.participant_export',
 });

@@ -245,17 +245,26 @@ def read_json(path: Path):
     raise WorkbookError(i18n.t("errors.another_write_these_files_under"), code="busy")
 
 
-def read_whole(path: Path):
+def read_whole(path: Path, lock: Path | None = None):
     """A board file's JSON read where a writer may be writing it in place (`write_over`): bytes that do not parse
-    are read again a few times, a short pause between, so a reader never takes a file half written for a file it
-    cannot read, and the error is raised only when they still do not parse. A file that is not there, or cannot be
-    opened, raises as `open` does (icloudsafe, 14 December 2026)."""
+    are read again after a short pause, so a reader never takes a file half written for a file it cannot read, and the
+    error is raised only when they still do not parse. While another writer holds the file's lock (`lock`, by default
+    `.idiograph.lock` in the file's own folder, the participant's `Working/` or the project's root) it waits as
+    `workbook.whole` does, up to `WAIT`; with the lock free the bytes are read `READ_TRIES` times, as before. A file
+    that is not there, or cannot be opened, raises as `open` does (icloudsafe, 14 December 2026; idg-3ym)."""
     path = Path(path)
-    for attempt in range(READ_TRIES):
+    lock = Path(lock) if lock is not None else path.parent / NAME
+    limit = time.monotonic() + WAIT
+    attempt = 0
+    while True:
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
-            if attempt + 1 >= READ_TRIES:
+            attempt += 1
+            if is_held(lock) and not holds(lock):
+                if time.monotonic() >= limit:
+                    raise
+            elif attempt >= READ_TRIES:
                 raise
             time.sleep(READ_PAUSE)
 

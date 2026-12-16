@@ -52,6 +52,7 @@ ZZ = {
         "server.rows_assigned_previewed_restored_untrimmed": "Zz: rows know no such move.",
         "server.board_changed_conversation_canvas_saved": "Zz: someone talked to this board, your canvas is in its History.",
         "server.project_s_file_longer_held": "Zz: the file has slipped away, drop it again.",
+        "server.progress_unreadable": "Zz: {name} would not read, move it aside?",
     },
     "lists.json": {
         "lists.and.two": "{a} & {b}", "lists.and.start": "{a} / {b}", "lists.and.middle": "{a} / {b}",
@@ -243,7 +244,21 @@ def test_refusal_codes(scratch: Path):
                 needs_approval = call("/api/team", {"op": "request"})
             finally:
                 team_mod.ask_approval = real_ask
+            # a participant whose progress file will not read, the open refused with the code the page offers its move on
+            import rounds as rounds_mod
+            torn = rounds_mod.progress_path(work)
+            torn.parent.mkdir(parents=True, exist_ok=True)
+            torn_was = torn.read_bytes() if torn.exists() else None
+            torn.write_bytes(b'{"version": 1, "rows": {"Initial:3"')
+            try:
+                unreadable_progress = call("/api/open", {"path": str(work)})
+            finally:
+                if torn_was is None:
+                    torn.unlink()
+                else:
+                    torn.write_bytes(torn_was)
             answers = {
+                "progress_unreadable": unreadable_progress,
                 "relay_needs_approval": needs_approval,
                 "no_endpoint": call("/api/no-such-door", {}),
                 "no_endpoint_get": call("/api/no-such-door"),
@@ -277,6 +292,7 @@ def test_refusal_codes(scratch: Path):
         i18n.LANGUAGE, i18n.ROOTS, i18n.CHOSEN_FORMATS, server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE = kept
 
     zz = {k: v for m in ZZ.values() for k, v in m.items()}
+    rounds_progress_name = f"{work.stem}.progress.json"
     check("307: in the made-up language each refusal a script tests is in that language's words with its code, raised "
           "by the boards' ops, the GETs', the file a card sent and the lock",
           direct == {"themes version_op": [zz["server.something_board_can_do_nothing"], "unknown_op"],
@@ -294,6 +310,8 @@ def test_refusal_codes(scratch: Path):
         "qdpx": [409, {"error": zz["server.project_s_file_longer_held"], "code": "file_not_held"}],
         "outside": [409, {"error": zz["server.board_changed_conversation_canvas_saved"], "code": "board_changed_outside"}],
         "replace_team": [409, {"error": zz["team.refused.replace_team"], "code": "replace_team"}],
+        "progress_unreadable": [409, {"error": zz["server.progress_unreadable"].format(name=rounds_progress_name),
+                                      "code": "progress_unreadable"}],
         "relay_needs_approval": [409, {"error": zz["team.refused.relay_needs_approval"], "code": "relay_needs_approval"}],
     }
     check("307: over HTTP in the made-up language the server answers each with its words and its code beside them: no "

@@ -5250,16 +5250,16 @@ def unadd(made: list[Path], back: list) -> None:
         with contextlib.suppress(OSError):
             if step[0] == "book":
                 book, backup = step[1], step[2]
-                tmp = book.with_name(f".{book.stem}.idiograph.tmp.xlsx")
-                shutil.copy2(backup, tmp)
-                os.replace(tmp, book)
+                # written into the same file in place, never put over its name, which iCloud Drive keeps apart (idg-cx8)
+                wb_mod.write_protected(book, backup.read_bytes(), put_back=True)
+                # its time as the copy kept it, as the copy put back before did
+                kept_at = backup.stat()
+                os.utime(book, ns=(kept_at.st_atime_ns, kept_at.st_mtime_ns))
                 if book.read_bytes() == backup.read_bytes():
                     backup.unlink()
             elif step[0] == "raw":
                 raw, data, mark = step[1], step[2], step[3]
-                tmp = raw.with_name(f".{raw.stem}.idiograph.tmp.xlsx")
-                tmp.write_bytes(data)
-                os.replace(tmp, raw)
+                locks.write_over(raw, data)
                 os.utime(raw, ns=(mark.st_atime_ns, mark.st_mtime_ns))
             elif step[0] == "file":
                 step[1].unlink(missing_ok=True)
@@ -9902,7 +9902,7 @@ def api_complete(body: dict) -> dict:
         try:
             at = rounds_mod.complete_at_timepoint(rounds_mod.read_raw(path), timepoint)
         except (ValueError, OSError):
-            raise WorkbookError(i18n.t("server.progress_file_beside_workbook_could"))
+            raise rounds_mod.unreadable(rounds_mod.progress_path(path)) from None
         return {"complete": at, "changed": (at is None) == (op == "mark"), "dry_run": True,
                 "timepoint": timepoint}
     # the project's lock first, then the case's, as `writing` takes them, so the History line is under it too
@@ -9912,12 +9912,39 @@ def api_complete(body: dict) -> dict:
             was = rounds_mod.complete_at_timepoint(rounds_mod.read_raw(path), timepoint)
             at = rounds_mod.set_complete(path, op == "mark", timepoint)
         except (ValueError, OSError):
-            raise WorkbookError(i18n.t("server.progress_file_beside_workbook_could"))
+            raise rounds_mod.unreadable(rounds_mod.progress_path(path)) from None
         if root is not None and (was is None) == (op == "mark"):
             # the project's History (projhistory, 2 November 2026): a mark that changes nothing writes none
             hist_mod.record(root, "participant complete", [complete_said(path, op, timepoint, was)],
                             hist_mod.asker(body))
     return {"complete": at, "progress": refresh_summary(path)}
+
+
+def api_progress_aside(body: dict) -> dict:
+    """A participant's progress file that will not read moved aside, and their progress started afresh (idg-3me): the
+    way past the refusal the screens give for an unreadable one (`rounds.unreadable`). `{"workbook": ...}`. The bytes
+    are kept whole in the participant's `_Archive` (never deleted) and a fresh file is written into the same file in
+    place (`rounds.put_aside`), on the researcher's click or an agent's call, both here. A progress file that reads is
+    refused and left as it is, so a good one is never thrown away. With `dry_run` the same checks, nothing written and no
+    lock taken. Answers the copy's name in `_Archive`, or what it would be called, and whether the file would be moved
+    (`unreadable`)."""
+    path = case_path(body.get("workbook") or body["path"])
+    if not path.is_file():
+        raise FileNotFoundError(path.name)
+    here = rounds_mod.progress_path(path)
+    if body.get("dry_run") is True:
+        if not here.exists():
+            raise WorkbookError(i18n.t("server.progress_aside_none", name=here.name))
+        try:
+            if isinstance(locks.read_whole(here), dict):
+                raise WorkbookError(i18n.t("server.progress_aside_readable", name=here.name))
+        except (ValueError, OSError):
+            pass
+        return {"file": here.name, "dry_run": True, "unreadable": True}
+    root = project_root(path)
+    with writing(root=root, books=[path]) if root is not None else writing(path):
+        kept = rounds_mod.put_aside(path)
+    return {"file": here.name, "kept": kept.name, "unreadable": True, "progress": refresh_summary(path)}
 
 
 def complete_said(path: Path, op: str, timepoint: int, was) -> str:
@@ -14049,6 +14076,7 @@ ROUTES = {
     "/api/reset-demo": api_reset_demo,
     "/api/round-complete": api_round_complete,
     "/api/complete": api_complete,
+    "/api/progress-aside": api_progress_aside,
     "/api/export": api_export,
     "/api/themes": api_themes,
     "/api/themes-save": api_themes_save,
@@ -14136,7 +14164,7 @@ srv.register("idiograph", routes=ROUTES,
                         "/api/open-sent", "/api/send-project", "/api/qdpx-export", "/api/reveal", "/api/boards-in", "/api/order", "/api/rename",
                         "/api/participant", "/api/demographics",
                         "/api/mcp", "/api/updates", "/api/quote-heading", "/api/clear-formatting", "/api/clear-made-notes", "/api/skip", "/api/shift-times", "/api/team",
-                        "/api/team-board", "/api/team-review", "/api/copies-refresh"),
+                        "/api/team-board", "/api/team-review", "/api/copies-refresh", "/api/progress-aside"),
              own_page=("/api/mcp",),
              # what governs agents, from the app's own window alone, never a program on this machine (agentlock,
              # 2 November 2026): adding to Claude Desktop, writing AGENTS.md and a project's "Allow AI agents to read

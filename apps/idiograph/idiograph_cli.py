@@ -471,6 +471,8 @@ def cmd_cases(p: Project, args) -> tuple:
         # their own workbook missing, copies or another workbook in its place, which every read and write refuses
         lost = wb_mod.displaced(book)
         sick = None if lost is not None else wb_mod.torn_line(book)
+        # a progress file that will not read, named in the row and not left as no progress (idg-3me)
+        torn_progress = rounds_mod.is_unreadable(book)
         rows.append({"case": b["case"], "workbook": book.name, "in_study": study[b["case"]]["in"],
                      **({"missing": wb_mod.displaced_said(lost)} if lost is not None else
                         {"missing": sick} if sick else {}),
@@ -478,7 +480,8 @@ def cmd_cases(p: Project, args) -> tuple:
                      "values": person.get("values") or {},
                      "statements_complete": rounds_mod.complete_of(book), "pets_complete": themes.complete_of(data),
                      # how far each stage is decided, as Home draws it, the researcher's own marks beside (dashcounts)
-                     "progress": routes.participant_progress(book, p.info.get("method", "ipa")),
+                     "progress": ({"unreadable": True} if torn_progress else routes.participant_progress(book, p.info.get("method", "ipa"))),
+                     **({"progress_unreadable": rounds_mod.unreadable(rounds_mod.progress_path(book)).args[0]} if torn_progress else {}),
                      "current": next((x["name"] for x in boards if x["current"]), None), "boards": boards,
                      **({"timepoints": [timepoint_entry(t) for t in tps]} if tps else {}),
                      **({"unread": unread} if unread else {})})
@@ -513,6 +516,8 @@ def cmd_cases(p: Project, args) -> tuple:
             said.append(r["unread"])
         if r.get("missing"):
             said.append(r["missing"])
+        if r.get("progress_unreadable"):
+            said.append(r["progress_unreadable"])
         lines.append("  " + " ".join(said))
         if r["boards"]:
             parts = []
@@ -2718,6 +2723,30 @@ def cmd_participant_complete(p: Project, args) -> tuple:
         lines.append(i18n.t("cli.participant_complete.marked_complete", whose=whose) if op == "mark" else i18n.t("cli.participant_complete.reopened", whose=whose))
     return {"case": b["case"], "op": op, "timepoint": tp, "complete": done["complete"],
             "changed": before["changed"], "dry_run": bool(args.dry_run)}, lines
+
+
+def cmd_participant_progress_aside(p: Project, args) -> tuple:
+    """A participant's progress file that will not read moved aside into their `_Archive`, never deleted, and their
+    progress started afresh, as the page's confirm on opening them does (`routes.api_progress_aside`, idg-3me). Only an
+    unreadable file is moved: one that reads is refused, left as it is. It needs the researcher's request, as any write
+    does. With --dry-run the same checks, nothing written."""
+    b = p.case(args.case)
+    if not themes_ai.one_line(args.note) and not args.dry_run:
+        raise cli.Refused(_w("NO_PROJECT_REQUEST"))
+    body = {"workbook": str(b["workbook"])}
+    try:
+        done = routes.api_progress_aside(dict(body, dry_run=True) if args.dry_run else dict(body, **asked_by(args)))
+    except (WorkbookError, srv.OutsideRoot) as exc:
+        raise cli.Refused(str(exc)) from None
+    except FileNotFoundError:
+        raise cli.Refused(i18n.t("cli.said.the_participants_workbook_is_not_there")) from None
+    who = gets_mod.who(b["case"])
+    answer = {"case": b["case"], "file": done["file"], "dry_run": bool(args.dry_run)}
+    if args.dry_run:
+        return answer, [i18n.t("cli.said.dry_run_nothing_was_written"),
+                        i18n.t("cli.participant_progress_aside.dry", file=done["file"], who=who)]
+    answer["kept"] = done["kept"]
+    return answer, [i18n.t("cli.participant_progress_aside.done", file=done["file"], who=who, kept=done["kept"])]
 
 
 def cmd_participant_export(p: Project, args) -> tuple:
@@ -5662,6 +5691,11 @@ def cmd_gets_show(p: Project, args) -> tuple:
         who = gets_mod.who(c["case"])
         lines += [i18n.t("cli.gets_show.changed_since_it_came_in_and", who=who)]
         lines += ["   " + x for x in changes_lines(who, c["changes"])]
+    # a participant whose PETs file could not be read, or is kept apart by a sync app, is left out of the board for now
+    # and named here in one plain line; nothing is written for them, never a record of no board (idg-p9g)
+    tree["left_out"] = [{"case": c["case"], "said": c.get("said") or ""} for c in answer["cases"] if c["status"] == "unread"]
+    for c in tree["left_out"]:
+        lines += [i18n.t("cli.gets_show.left_out", who=gets_mod.who(c["case"]), said=c["said"])]
     for t in tree["themes"]:
         lines += [""] + gets_theme_lines(t, tree["total"])
     lines += ["", f"{NOT_PLACED} ({len(tree['unplaced'])})"] + [gets_card_line(c, "   ") for c in tree["unplaced"]]
@@ -9685,6 +9719,7 @@ COMMANDS = {("cases", None): cmd_cases, ("statements", None): cmd_statements,
             ("agents", "log"): lambda p, args: cmd_agents_log(args),
             ("participant", "rename"): cmd_participant_rename, ("participant", "complete"): cmd_participant_complete,
             ("participant", "export"): cmd_participant_export,
+            ("participant", "progress-aside"): cmd_participant_progress_aside,
             # each participant's picture, label and pen portrait (pbiobuild, 11 November 2026)
             ("participant", "set"): cmd_participant_set, ("participant", "show"): cmd_participant_show,
             # the project's demographics (demobuild, 12 November 2026)
@@ -10636,7 +10671,8 @@ def arguments(sub, common, writes) -> None:
     x = tm.add_parser("boards", parents=[common], help="the boards sent and come in, each with its answer")
     x.add_argument("--case", default=None, help="a participant, to say whether the researcher's board of it can go")
     pt = sub.add_parser("participant", parents=[common], help="a participant renamed, their statements marked "
-                                                              "complete, exported as the statements CSV, or their "
+                                                              "complete, exported as the statements CSV, their progress "
+                                                              "file that will not read moved aside, or their "
                                                               "picture, label and pen portrait set or "
                                                               "shown").add_subparsers(dest="act", required=True)
     x = pt.add_parser("rename", parents=[common, writes],
@@ -10651,6 +10687,10 @@ def arguments(sub, common, writes) -> None:
     x.add_argument("--reopen", action="store_true", help="reopen the statements in place of marking them complete")
     x.add_argument("--timepoint", default=None, help="in a project of two or more timepoints, the timepoint, by its "
                                                      "number or its label, T1 when left out")
+    x = pt.add_parser("progress-aside", parents=[common, writes],
+                      help="a participant's progress file that will not read moved aside into their _Archive, never "
+                           "deleted, and their progress started afresh")
+    x.add_argument("case", help="the participant, by their pseudonym")
     x = pt.add_parser("set", parents=[common, writes],
                       help="a participant's picture, label and pen portrait, as their row on the project's page sets "
                            "them, each left out kept as it is")

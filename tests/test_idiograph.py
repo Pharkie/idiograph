@@ -514,6 +514,7 @@ AREAS = {
     "a488_rename_run": "idiograph",
     "a489_team_placeall": "idiograph",
     "a490_save_follow": "idiograph",
+    "a491_icloud_follow": "idiograph",
 }
 
 

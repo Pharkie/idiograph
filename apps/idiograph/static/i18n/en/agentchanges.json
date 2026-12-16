@@ -135,6 +135,7 @@
   "agentchanges.op.participant_set": "Changed a participant's details",
   "agentchanges.op.participant_rename": "Renamed a participant",
   "agentchanges.op.participant_complete": "Marked statements complete, or reopened them",
+  "agentchanges.op.participant_progress_aside": "Moved an unreadable progress file aside and started the progress afresh",
   "agentchanges.op.length": "Changed the statement length",
   "agentchanges.op.project_set": "Changed the project's settings",
   "agentchanges.op.timepoints": "Changed the timepoints",

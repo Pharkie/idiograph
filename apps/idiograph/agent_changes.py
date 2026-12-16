@@ -1908,6 +1908,7 @@ def carry_out(root, draft: dict, gone: list, back: list, clear: list, names: dic
     reads what it changed and its line is written, so what was done is undone in its turn. Answers the undo's run
     and its line."""
     import cli
+    import workbook as wb_mod
     every = list(gone) + [b[0] for b in back]
     with contextlib.ExitStack() as stack:
         for lock in sorted({lock_of(root, f) for f in every}, key=str):
@@ -1961,6 +1962,16 @@ def carry_out(root, draft: dict, gone: list, back: list, clear: list, names: dic
                     # its name, which iCloud Drive keeps apart (icloudsafe)
                     try:
                         locks.write_over(target, tmp.read_bytes())
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                    if isinstance(stamp_ns, int):
+                        os.utime(target, ns=(stamp_ns, stamp_ns))
+                elif target.suffix.lower() == ".xlsx" and target.is_file():
+                    # a workbook goes back through the workbook's own protected write into the same file, its old bytes
+                    # kept until the new are flushed, never put over its name, which iCloud Drive kept apart as
+                    # `<name> 2` on 13 November 2026 (idg-cx8); the case's lock is held above
+                    try:
+                        wb_mod.write_protected(target, tmp.read_bytes())
                     finally:
                         tmp.unlink(missing_ok=True)
                     if isinstance(stamp_ns, int):
@@ -2381,7 +2392,7 @@ OPS_SAID = {
     ("clear-made-notes", None): (lambda: i18n.t("agentchanges.op.clear_made_notes")),
     ("participant", "set"): (lambda: i18n.t("agentchanges.op.participant_set")),
     ("participant", "rename"): (lambda: i18n.t("agentchanges.op.participant_rename")),
-    ("participant", "complete"): (lambda: i18n.t("agentchanges.op.participant_complete")), ("length", None): (lambda: i18n.t("agentchanges.op.length")),
+    ("participant", "complete"): (lambda: i18n.t("agentchanges.op.participant_complete")), ("participant", "progress-aside"): (lambda: i18n.t("agentchanges.op.participant_progress_aside")), ("length", None): (lambda: i18n.t("agentchanges.op.length")),
     ("project", "set"): (lambda: i18n.t("agentchanges.op.project_set")), ("timepoints", None): (lambda: i18n.t("agentchanges.op.timepoints")),
     ("codes", "new"): (lambda: i18n.t("agentchanges.op.codes_new")), ("codes", "rename"): (lambda: i18n.t("agentchanges.op.codes_rename")),
     ("codes", "describe"): (lambda: i18n.t("agentchanges.op.codes_describe")), ("codes", "merge"): (lambda: i18n.t("agentchanges.op.codes_merge")),

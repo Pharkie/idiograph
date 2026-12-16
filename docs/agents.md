@@ -169,7 +169,7 @@ does.
 
 The tools are `cases`, `search`, `statements`, `board_list`, `board_show`, `board_drawn_on`, `board_compare`, `board_new`,
 `board_apply`, `board_current`, `board_canvas`, `board_rename`, `board_duplicate`, `board_archive`, `board_unarchive`, `board_delete`,
-`board_export`, `gets_export`, `trajectories_export`, `transcript_export`, `codes_export`, `gets_show`, `gets_apply`, `gets_take`, `gets_colour`, `turn_show`, `turn_write`, `turn_edit`, `turn_interviewer_note`, `turn_assign`, `turn_assign_undo`, `turn_trim`, `turn_trim_undo`, `import`, `audio_offset`, `audio_attach`, `quote_heading`, `transcript_replace`, `transcript_replace_undo`, `validate`, `hold`, `hold_show`, `agent_log`, `project_send`, `project_send_list`, `project_export_qdpx`, `project_open_copy`, `project_removed`, `project_put_back`, `project_add_transcripts`, `project_boards_in`, `project_set`, `project_show`, `project_history`, `names_list`, `names_check`, `names_replace`, `names_remove`, `names_add`, `names_set`, `project_new`, `participant_rename`, `participant_complete` `participant_export`, `participant_set`, `participant_show`, `demographics_show`, `demographics_apply`, `demographics_move_tags`,
+`board_export`, `gets_export`, `trajectories_export`, `transcript_export`, `codes_export`, `gets_show`, `gets_apply`, `gets_take`, `gets_colour`, `turn_show`, `turn_write`, `turn_edit`, `turn_interviewer_note`, `turn_assign`, `turn_assign_undo`, `turn_trim`, `turn_trim_undo`, `import`, `audio_offset`, `audio_attach`, `quote_heading`, `transcript_replace`, `transcript_replace_undo`, `validate`, `hold`, `hold_show`, `agent_log`, `project_send`, `project_send_list`, `project_export_qdpx`, `project_open_copy`, `project_removed`, `project_put_back`, `project_add_transcripts`, `project_boards_in`, `project_set`, `project_show`, `project_history`, `names_list`, `names_check`, `names_replace`, `names_remove`, `names_add`, `names_set`, `project_new`, `participant_rename`, `participant_complete` `participant_export`, `participant_progress_aside`, `participant_set`, `participant_show`, `demographics_show`, `demographics_apply`, `demographics_move_tags`,
 `board_note`, `board_history`, `board_revision`, `board_restore`, `board_copy`, `board_complete`, `gets_fresh`, `gets_duplicate`,
 `gets_rename`, `gets_note`, `gets_canvas`, `gets_current`, `gets_archive`, `gets_unarchive`, `gets_delete`, `gets_complete`, `gets_history`,
 `gets_revision`, `gets_restore`, `gets_subs`, `gets_settings` and `gets_settings_set`,
@@ -1509,6 +1509,7 @@ idiograph project new "/Users/ada/Plots" --name "A first allotment" --method lip
 idiograph participant rename Rowan Alder --folder --dry-run
 idiograph participant complete Alder --note "their words" --tool "Claude Code"
 idiograph participant complete Alder --reopen --dry-run
+idiograph participant progress-aside Alder --note "their words" --tool "Claude Code"
 ```
 
 `project set` saves the project's name, its research question and how the exports label its PETs,
@@ -1626,6 +1627,14 @@ timepoints at `--timepoint`, T1 when left out. Only the mark in the progress fil
 statements marked already keeps the first time. `cases` answers each participant's
 `statements_complete`.
 
+`participant progress-aside` is the way past a refusal that a participant's progress file could not be read (`/api/progress-aside`,
+idg-3me): the participant's screens will not open while it stays unreadable, and the refusal names the file and this move. The
+unreadable file is kept whole in the participant's `_Archive` as `<stem>.progress (progress set aside <date-time>).json`, never
+deleted, and a fresh progress file is written into the same file in place, so their passages start again as undecided. The page
+asks first, in a confirm, on opening the participant. A progress file that reads is refused and left as it is, so a good one is
+never thrown away this way. Ask the researcher first, and run `--dry-run` to see the file named.
+Every command that meets an unreadable progress file (`participant complete` among them) refuses with that line and its code `progress_unreadable`, naming this move, and `cases` marks the participant's `progress` as `{"unreadable": true}`, with `progress_unreadable` the line, in place of null.
+
 `cases` also answers how far each stage is decided (dashcounts, 18 November 2026), as `progress` on each participant and on
 the project. A count is decisions, never the number of things made: `{"decided", "total", "complete"}`, `complete` being the
 researcher's own mark or null. A participant has `statements`, the passages decided of all passages (a thematic analysis
@@ -1715,7 +1724,7 @@ MCP's tools are `project_set` with `name`, `research_question`, `pet_labels`, `t
 `folder`, `name`, `research_question`, `method`, `timepoints`, a `lipa` project's as a list of `label` and
 `description`, `transcripts`, left out for a project with none yet, a list of `file`, `pseudonym`, `interview`, `sheet`
 and `columns`, and `speakers`, `participant_rename` with `case`, `name` and `folder`, `participant_complete` with `case`,
-`reopen` and `timepoint`, `participant_set` with `case`, `label`, `portrait`, `picture` ("" takes it off),
+`reopen` and `timepoint`, `participant_progress_aside` with `case`, `participant_set` with `case`, `label`, `portrait`, `picture` ("" takes it off),
 `picture_file` and `values`, `participant_show` with `case`, every participant when left out, `demographics_show`,
 `demographics_apply` with `operations` and `demographics_move_tags`. The routes take `dry_run` too:
 `/api/project` with the name, the question, `pet_labels` or `timecodes`, `/api/new-project`'s `make`,

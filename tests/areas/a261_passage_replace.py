@@ -224,6 +224,7 @@ AGENT_OPS = {
     # the project's demographics (demobuild, 12 November 2026)
     "/api/demographics": [("demographics", "show"), ("demographics", "apply"), ("demographics", "move-tags")],
     "/api/complete": [("participant", "complete")],
+    "/api/progress-aside": [("participant", "progress-aside")],
     "/api/export": [("participant", "export")],
     "/api/themes-boards": [("board", "note"), ("board", "history"), ("board", "revision"), ("board", "restore"),
                            ("board", "copy")],

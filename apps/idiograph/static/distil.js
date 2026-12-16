@@ -5396,7 +5396,25 @@ async function openCase(path, opts = {}) {
     S.backTo = null;
     startCase(data, opts && opts.timepoint ? { timepoint: opts.timepoint } : {});
     unsay(OPENING_LINE);
-  } catch (err) { say(err.message, 9000); }
+  } catch (err) {
+    if (refusedAs(err, 'progress_unreadable') && await progressAside(path, err, opts)) return;
+    say(err.message, 9000);
+  }
+}
+
+/* A participant's progress file that will not read stops their screens, and the refusal names the one way past: moved
+   aside into their _Archive, kept whole, and their progress started afresh (idg-3me). Asked on the researcher's click
+   in the app's own confirm, which says what happens, and on OK sent to the same route an agent's command reaches.
+   Answers true when the participant then opened, so the refusal's line is not said over it. */
+async function progressAside(path, err, opts) {
+  if (!(await askSure(t('distil.progress_aside.confirm', { name: String(path).split(/[\\/]/).pop().replace(/\.xlsx$/i, '') + '.progress.json' })))) return false;
+  try {
+    const done = await api('/api/progress-aside', { workbook: path });
+    unsay(OPENING_LINE);
+    say(t('distil.progress_aside.done', { kept: done.kept }), 9000);
+    await openCase(path, opts);
+    return true;
+  } catch (e2) { say(e2.message, 9000); return true; }
 }
 
 /* The statements screen laid out once in a window, out of sight, a few seconds after Home first has its answer
