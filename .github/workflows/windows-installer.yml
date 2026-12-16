@@ -202,7 +202,7 @@ jobs:
       - if: env.INSTALLER == 'true'
         name: Windows Defender's scan
         run: python packaging/build_windows.py --app ${{ env.APP }} --scan
-      - if: env.INSTALLER == 'true' && github.ref == 'refs/tags/v0.9.40'
+      - if: env.INSTALLER == 'true' && github.ref == 'refs/tags/idiograph-v0.9.40'
         name: Verify the manual Windows upgrade from 0.9.37
         shell: pwsh
         run: |

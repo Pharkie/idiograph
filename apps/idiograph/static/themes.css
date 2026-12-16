@@ -2214,6 +2214,11 @@ circle.th-link-hit { fill: transparent; stroke: none; pointer-events: fill; }
 /* Unplaced and Set aside (tabletoggles, 14 December 2026): Table view's two switches after Fit all, pressed in while their
    section shows, gone on the canvas, their words going first as the bar runs short (.th-btn-word) */
 .th-screen:not(.table-face) .th-zoomer .th-tb-btn, .th-screen:not(.table-face) .th-zoomer .th-tb-sep { display: none; }
+/* At the narrowest window keep the table toggles compact even when the
+   platform font fits their labels with just a few pixels to spare. */
+@media (max-width: 720px) {
+  .th-zoomer .th-tb-btn .th-btn-word { display: none; }
+}
 .th-zoomer .th-tb-btn[aria-pressed="true"] { background: var(--paper-sunk); border-color: var(--rule-firm); color: var(--ink); }
 .th-zoomer .th-close-btn[aria-pressed="true"] { background: var(--paper-sunk); border-color: var(--rule-firm); color: var(--ink); }
 /* the count at the end of the bar's counts, "3 close pairs" and "2 of 3 close pairs", with ‹ and › */

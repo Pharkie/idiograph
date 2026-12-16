@@ -86,6 +86,12 @@ try {
   const after = await p.evaluate(async () => {
     $('toast').hidden = true;
     await undoStep(true);
+    // The live region receives its words on the next frame (or the shell's
+    // timer in a hidden window). A workbook read can finish before that.
+    const until = Date.now() + 1500;
+    while (($('toast').hidden || !$('toast').textContent) && Date.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
     return { b: await __held(__B), on: current().key === __A.key, dirty: S.dirty, en: $('en').value,
       depth: S.undoStack.length, toast: $('toast').hidden ? '' : $('toast').textContent, want: t('distil.undo.not_here_undo'), aOnPage: __A.en };
   });
