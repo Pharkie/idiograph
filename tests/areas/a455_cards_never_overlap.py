@@ -83,6 +83,15 @@ TH.lifting = null;
 const side = { cards: { a: { x: 0, y: 0 }, b: { x: 150, y: 0 } }, groups: [], discarded: [], stacks: {}, stickies: [], picks: {} };
 const sm = thRoomClear(side, () => ({ w: 200, h: 100 }));
 out.side = { moved: sm.map((s) => s.id), ys: [side.cards.a.y, side.cards.b.y] };
+// After the drop's settle, the room must clear again even when the settle changed no further positions.
+TH.v = board();
+TH.sizes = Object.fromEntries(Object.keys(TH.v.cards).map((k) => [k, size(k)]));
+TH.dropping = true;
+thStacksRoom();
+const during = TH.v.cards.b.y;
+TH.dropping = false;
+thRoomFollow();
+out.drop = { during, shown: TH.v.cards.b.y, saved: thUnshifted(TH.v).cards.b.y };
 console.log(JSON.stringify(out));
 """
 
@@ -127,6 +136,8 @@ def test_cards_never_overlap(scratch: Path):
           o["heavy"]["meeting"] == 0 and o["heavy"]["ms"] < 3000 and o["heavy"]["moves"] > 0 and o["lifting"] == 0, [o["heavy"], o["lifting"]])
     check("455: of two cards side by side at equal tops the one to the right moves, and only as far as it needs",
           o["side"]["moved"] == ["b"] and o["side"]["ys"] == [0, 110], o["side"])
+    check("455: a drop's final view clears overlaps even when the settle left the positions unchanged, while the saved place stays put",
+          o["drop"] == {"during": 100, "shown": 170, "saved": 100}, o["drop"])
 
     exe = support.browser()
     chrome = Path(exe) if exe else None

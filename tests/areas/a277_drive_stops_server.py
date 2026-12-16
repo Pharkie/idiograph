@@ -80,12 +80,16 @@ def test_drive_stops_server(scratch: Path):
     word = str(70000 + os.getpid() % 9000)
     bundle = _bundle(scratch, "StandinOne")
     app = dm.App(bundle, {"IDIOGRAPH_STANDIN_SLEEP": word}, scratch / "one.log")
-    t0 = time.time()
-    while not _running(word) and time.time() - t0 < 20:
+    deadline = time.monotonic() + 20
+    server, windows = [], []
+    while time.monotonic() < deadline:
+        live = app.note_processes()
+        owned = {pid: cmd for pid, (_, cmd) in live.items() if app.mine.get(pid) == cmd}
+        server = [pid for pid, cmd in owned.items() if cmd == f"/bin/sleep {word}"]
+        windows = [pid for pid, cmd in owned.items() if cmd.startswith(app.exe)]
+        if server and windows:
+            break
         time.sleep(0.2)
-    server = _running(word)
-    time.sleep(1)
-    windows = [pid for pid, cmd in app.mine.items() if cmd.startswith(app.exe)]
     for pid in windows:
         os.kill(pid, signal.SIGKILL)
     time.sleep(1)

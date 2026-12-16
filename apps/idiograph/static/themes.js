@@ -3480,7 +3480,7 @@ function thStacksRoomMake(v) {
     thShiftBack(v, TH.shifts);
     for (const [o, y] of fix) o.y = y;
   }
-  TH.roomShown = { cards: v.cards, spots: thSpots(v), room: thRoomSign() };
+  TH.roomShown = { cards: v.cards, spots: thSpots(v), room: thRoomSign(), dropping: !!TH.dropping };
 }
 
 /* What the room is made for, the stacks shown open, so a move since the last time is weighed against the
@@ -3497,10 +3497,11 @@ const thRoomSign = () => JSON.stringify([...(TH.opened || [])].sort());
    new card's settle, the room made on an open or once the type has loaded, a note growing as he types. Each
    so moved stays where it shows and the file keeps it with its share of the room taken off, as an act's
    own move is weighed (see thStacksRoom), so what the page saves is where it stands with the quotes off,
-   never where the quotes' room showed it (23 October). Nothing moved, nothing done. */
+   never where the quotes' room showed it (23 October). A drop also needs the room's final clearance
+   once its settle is done, even when the places have not changed since the last room was made. */
 function thRoomFollow() {
-  if (!TH.v || !TH.roomShown || !thRoomMoved(TH.v).size) return;
-  thStacksRoom();
+  if (!TH.v || !TH.roomShown) return;
+  if ((TH.roomShown.dropping && !TH.dropping) || thRoomMoved(TH.v).size) thStacksRoom();
 }
 
 /* whether the view makes room for anything, a quote shown on a card or a stack shown open */
@@ -3580,7 +3581,7 @@ function thRoomMakeKept(v) {
   thLayout(v, thSize, null);
   const key = JSON.stringify([thSpots(v), TH.sizes, v.groups.map((g) => [g.id, g.members]), v.discarded, thStacks(v),
     thStickies(v).map((n) => [n.id, n.in]), Object.keys(v.cards).filter((k) => thOnCanvas(v, k)), [...(TH.opened || [])],
-    Object.keys((TH.els && TH.els.rails) || {}), TH.qextra, TH.qfull, TH.usizes, TH.lifting || null, !!TH.drag]);
+    Object.keys((TH.els && TH.els.rails) || {}), TH.qextra, TH.qfull, TH.usizes, TH.lifting || null, !!TH.drag, !!TH.dropping]);
   const kept = TH.roomKept;
   if (kept && kept.v === v && kept.cards === v.cards && kept.key === key) {
     for (const [kind, all] of Object.entries(kept.spots)) {

@@ -624,9 +624,18 @@ def run_all(scratch: Path, only=None):
         return trash_mod.where()
 
     trash_mod.TRASH = suite_trash
-    for name in AREAS if only is None else only:
+    areas = AREAS if only is None else only
+    progress = os.environ.get("IDIOGRAPH_PROGRESS") == "1"
+    last_report = 0
+    for index, name in enumerate(areas, 1):
+        if progress and time.monotonic() - last_report >= 60:
+            print(f"[areas] {index}/{len(areas)} starting {name}", file=sys.stderr, flush=True)
+            last_report = time.monotonic()
+        failures_before = len(FAILED)
         began, counted = time.monotonic(), len(PASSED) + len(FAILED) + len(SKIPPED)
         area(name, scratch)
+        if progress and len(FAILED) > failures_before:
+            print(f"[areas] FAILED {name} ({len(FAILED) - failures_before} checks)", file=sys.stderr, flush=True)
         if not isinstance(server_mod.CONFIG_PATH, Path):
             # named for idg-20h, so the next full gate shows which area leaks it, without failing
             print(f"  note  {name} left server.CONFIG_PATH a {type(server_mod.CONFIG_PATH).__name__}; set back to a Path")
@@ -905,8 +914,25 @@ def queue_through_heavy(argv: list[str] | None = None) -> None:
                           *(sys.argv[1:] if argv is None else argv)])
 
 
+# Contiguous cuts based on Windows and Linux 0.9.40 job timings. Later areas
+# include more browser drives. New areas always join a part automatically.
+CI_CUTS = {4: (180, 360, 415), 2: (400,)}
+
+
+def ci_part(spec):
+    part, total = map(int, spec.split("/"))
+    if total not in CI_CUTS or not 1 <= part <= total:
+        raise ValueError(spec)
+    names = [name for name in AREAS
+             if 1 + sum(int(name[1:].split("_", 1)[0]) >= cut for cut in CI_CUTS[total]) == part]
+    if not names:
+        raise ValueError(spec)
+    return names
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--ci-part", help="one complete CI partition, e.g. 1/4 or 2/2")
     ap.add_argument("--scratch")
     ap.add_argument("--main-data", help="where the GRAVITY cases are, for a run with none of them")
     ap.add_argument("--area", action="append",
@@ -949,6 +975,14 @@ def main():
     if only is None and train_reason(args.train) is None:
         print(REFUSAL)
         return 2
+    if args.ci_part:
+        if only is not None or args.changed or args.app or args.train or os.environ.get("GITHUB_ACTIONS") != "true":
+            ap.error("--ci-part is for unfiltered GitHub jobs only")
+        try:
+            only = ci_part(args.ci_part)
+        except ValueError:
+            ap.error("invalid CI partition")
+        print(f"CI part {args.ci_part}: {len(only)} of {len(AREAS)} areas")
     if args.main_data:
         set_main_data(args.main_data)
     # a run of its own removes its scratch folder at the end, however it ends; --scratch keeps the folder named
@@ -965,7 +999,9 @@ def run_main(args, scratch, only):
     began = time.monotonic()
     passed, failed, skipped = run_all(scratch, only)
 
-    if only is None:
+    if args.ci_part and [name for name, _, _ in TIMINGS] != only:
+        raise RuntimeError("CI did not run every assigned area exactly once")
+    if only is None or args.ci_part:
         print("\nThe slowest areas:")
         for name, seconds, count in slowest():
             print(f"  {seconds:7.1f}s  {count:4d} checks  {name}")

@@ -55,6 +55,10 @@ on:
         description: Run the suite on a Mac too
         type: boolean
         default: false
+      linux_tests:
+        description: Run the Linux suite too
+        type: boolean
+        default: false
       linux_server:
         description: Freeze the app's server on Linux and start it once, headless
         type: boolean
@@ -77,17 +81,15 @@ env:
   BUILD_FOR: ${{ github.ref_type == 'tag' && github.ref_name || inputs.app || 'idiograph' }}
 
 jobs:
-  windows:
+  # Each part has a clean runner. A failure leaves the others running so
+  # rerunning failed jobs keeps all successful results on this exact commit.
+  windows-tests:
     runs-on: windows-latest
-    # 75 minutes, and with signing on (a tag's run with SIGNPATH_ENABLED set) up to five hours, since a person approves each of its two requests
-    timeout-minutes: ${{ github.ref_type == 'tag' && vars.SIGNPATH_ENABLED == 'true' && 300 || 75 }}
-    # read-only, for the SignPath action to find the artifact it signs
-    permissions:
-      contents: read
-      actions: read
-    env:
-      INSTALLER: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.installer) }}
-      SIGNING: ${{ github.ref_type == 'tag' && vars.SIGNPATH_ENABLED == 'true' }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       # the files as committed, as GitHub's zip gives them, never turned to CRLF by the runner's git
       - run: git config --global core.autocrlf false
@@ -105,8 +107,25 @@ jobs:
       # writer the installers ship (area 174), and typst-py, the typesetting engine of a run from source, at
       # the version whose Typst the installers' typesetter is pinned to (typst1, 9 November 2026)
       - run: python -m pip install --disable-pip-version-check -r requirements.txt
-      - run: python tests/test_idiograph.py
+      - run: python tests/test_idiograph.py --ci-part ${{ matrix.part }}/4
 
+  windows:
+    needs: windows-tests
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.installer)
+    runs-on: windows-latest
+    # 75 minutes, and with signing on (a tag's run with SIGNPATH_ENABLED set) up to five hours, since a person approves each of its two requests
+    timeout-minutes: ${{ github.ref_type == 'tag' && vars.SIGNPATH_ENABLED == 'true' && 300 || 75 }}
+    # read-only, for the SignPath action to find the artifact it signs
+    permissions:
+      contents: read
+      actions: read
+    env:
+      INSTALLER: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.installer) }}
+      SIGNING: ${{ github.ref_type == 'tag' && vars.SIGNPATH_ENABLED == 'true' }}
+    steps:
+      # the files as committed, as GitHub's zip gives them, never turned to CRLF by the runner's git
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
       # the installer, on the Python the app then carries
       - if: env.INSTALLER == 'true'
         uses: actions/setup-python@v5
@@ -435,9 +454,13 @@ jobs:
   # ./verify itself runs only on the maintainer's Mac, since its snapshot takes APFS clones and it waits
   # its turn on that machine
   linux:
-    if: github.event_name == 'pull_request' || (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'idiograph-v')))
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.linux_tests) || (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'idiograph-v')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -450,7 +473,7 @@ jobs:
             requirements.txt
       - run: python tests/check_source.py
       - run: python -m pip install --disable-pip-version-check -r requirements.txt
-      - run: python tests/test_idiograph.py
+      - run: python tests/test_idiograph.py --ci-part ${{ matrix.part }}/2
       - name: Every .py compiles
         run: git ls-files -z '*.py' | xargs -0 python -m py_compile
       - name: Every script of the page's own parses

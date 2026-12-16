@@ -1574,7 +1574,14 @@ def check_idiograph(view: View) -> tuple[bool, str, str | None]:
     one, so IDIOGRAPH_TRAIN=1 tells the suite so. Outside a train it skips itself."""
     tests = view.root / "tests"
     if not tests.is_dir():
-        return True, "[idiograph] tests does not exist yet, skipped", None
+        return False, "[idiograph] missing suite", "idiograph"
+    # Check the generated manual, navigation and version before the expensive
+    # browser drives. The full suite still checks all of them on every green run.
+    writer = view.root / "packaging" / "site_whats_new.py"
+    if writer.is_file():
+        status, report = run([sys.executable, str(writer), "--check"], cwd=view.root)
+        if status:
+            return False, f"[site] run packaging/site_whats_new.py and review its changes\n{report}", "site"
     # No -t: the start directory is its own top level, so a plain tests folder
     # with no __init__.py stays importable. Passing the parent broke this once.
     # the suite reads the same local gate file, and the real data's folders when there are any
@@ -1583,23 +1590,23 @@ def check_idiograph(view: View) -> tuple[bool, str, str | None]:
         env["IDIOGRAPH_MAIN_DATA"] = str(MAIN_DATA)
     if ACADEMY:
         env["IDIOGRAPH_ACADEMY"] = str(ACADEMY)
-    code, out = run([sys.executable, "-m", "unittest", "discover", "-s", str(tests)],
-                    cwd=view.root, env=env)
-    # The empty-suite branch comes first: unittest exits 5, not 0, when it
-    # collects nothing, and an empty suite is a gap to report, not a failure.
-    if "NO TESTS RAN" in out or "Ran 0 tests" in out:
-        # As of 21 September 2026 the Idiograph suite is a standalone script with
-        # its own runner, not unittest TestCases, so discovery collects nothing.
-        # Say so rather than reporting a pass nobody earned. Fix: expose TestCases
-        # there, or teach this check that tool's own entry point.
-        return True, "[idiograph] discovery collected 0 tests, so nothing was checked here", None
-    if code != 0:
+    # Surface progress and failing areas immediately, without printing the
+    # full transcript twice or treating a progress line as a gate verdict.
+    lines = []
+    with subprocess.Popen([sys.executable, "-m", "unittest", "discover", "-s", str(tests)],
+                          cwd=view.root, env={**os.environ, **env, "IDIOGRAPH_PROGRESS": "1"},
+                          text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        for line in proc.stdout:
+            if line.startswith("[areas] "):
+                print(line, end="", flush=True)
+            else:
+                lines.append(line)
+    out = "".join(lines)
+    if proc.returncode != 0:
         return False, f"[idiograph] suite failed\n{out.strip()}", "idiograph"
-    # The suite prints its count line when it has run. A skip without one means it took
-    # this run for one outside a train, so nothing was checked, and that is no pass.
-    if "skipped=" in out and not SUITE_COUNT_RX.search(out):
-        return False, f"[idiograph] the suite skipped itself, so nothing was checked\n{out.strip()}", \
-            "idiograph-not-run"
+    counts = SUITE_COUNT_RX.findall(out)
+    if len(counts) != 1 or not re.fullmatch(r"[1-9]\d* passed, 0 failed, \d+ skipped", counts[0]):
+        return False, f"[idiograph] missing or invalid suite totals\n{out.strip()}", "idiograph"
     return True, f"[idiograph] suite passes\n{out.strip()}", None
 
 

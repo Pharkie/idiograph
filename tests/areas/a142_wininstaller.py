@@ -541,11 +541,13 @@ def test_wininstaller(scratch):
     gated = [ln for ln in installer.splitlines() if ln.strip().startswith("- ") and "env.SIGNING" not in ln]  # SignPath's steps, off unless SIGNING, are signprep's (21 November 2026)
     mac_job = jobs.split("\n  mac-app:\n", 1)[1].split("\n  release:\n", 1)[0] if "\n  mac-app:\n" in jobs else ""
     check("142, updated 20 October (229): the installers are built by hand and on a version tag, never on a push to "
-          "main, the Windows one after the suite on the same machine, on the Python the app carries, by Tauri's bundler",
+          "main, the Windows one after all Windows test jobs succeed, on the Python the app carries, by Tauri's bundler",
           '\n    tags: ["v*", "idiograph-v*", "sift-v*", "trace-v*"]\n' in workflow and "\n      installer:\n" in workflow
           and "default: true" in workflow
           and "INSTALLER: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.installer) }}"
-          in windows and windows.index("python tests/test_idiograph.py") < windows.index("python packaging/build_windows.py")
+          in windows and "\n  windows:\n    needs: windows-tests\n" in windows
+          and windows.index("python tests/test_idiograph.py") < windows.index("needs: windows-tests") < windows.index("python packaging/build_windows.py")
+          and "always()" not in windows and "!cancelled()" not in windows
           and [ln.strip() for ln in gated] == ["- if: env.INSTALLER == 'true'"] * 5 + [
               "- if: env.INSTALLER == 'true' && github.ref == 'refs/tags/idiograph-v0.9.40'", "- if: env.INSTALLER == 'true'"]
           and 'python-version: "3.13"' in installer and "@tauri-apps/cli@$env:TAURI_CLI_VERSION" in installer
@@ -569,5 +571,5 @@ def test_wininstaller(scratch):
           and '"$APP_NAME-Setup.exe" "$APP_NAME.dmg" "$APP_NAME.app.tar.gz"' in release
           and "contents: write" in release and "--draft" in release and "GH_TOKEN: ${{ github.token }}" in release
           and "\npermissions:\n  contents: read\n" in workflow and workflow.count("contents: write") == 1
-          and workflow.replace("secrets.SIGNPATH_API_TOKEN", "").count("secrets.") == 0 and "matrix" not in workflow)
+          and workflow.replace("secrets.SIGNPATH_API_TOKEN", "").count("secrets.") == 0 and "matrix" not in release and "matrix" not in installer)
 

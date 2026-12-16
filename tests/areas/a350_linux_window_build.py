@@ -27,6 +27,7 @@ from .support import check
 STUB = '''#!{python}
 import json, os, signal, socketserver, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 mode, app = {mode!r}, {app!r}
 if mode == "silent":
     time.sleep(60)
@@ -34,6 +35,25 @@ if mode == "stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 else:
     signal.signal(signal.SIGTERM, lambda *a: os._exit(0))
+if mode == "delayed_helper":
+    reader, writer = os.pipe()
+    if os.fork() == 0:
+        os.close(reader)
+
+        def finish(*a):
+            time.sleep(0.5)
+            (Path.home() / "last-write").write_text("done")
+            Path(__file__).with_suffix(".stopped").touch()
+            os._exit(0)
+
+        signal.signal(signal.SIGTERM, finish)
+        os.write(writer, b"1")
+        os.close(writer)
+        signal.pause()
+        os._exit(1)
+    os.close(writer)
+    os.read(reader, 1)
+    os.close(reader)
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -234,6 +254,11 @@ def test_linux_window_build(scratch: Path):
         check("350: the results are kept: the server's answer, the page, the end and the port closed",
               results["server"]["app"] == "idiograph" and results["page_bytes"] > 0 and results["port_closed"] is True
               and results["ended_in_seconds"] is not None, str(results))
+        stopped = root / "window-delayed_helper-idiograph.stopped"
+        stopped.unlink(missing_ok=True)
+        got = driven("delayed_helper", start_wait=30, end_wait=15)
+        check("350: the drive waits for a helper's last write to the temporary home after the launcher exits",
+              got == "passed" and stopped.is_file(), got)
         got = driven("obey", app="sift", start_wait=30, end_wait=15)
         check("350: a server that answers as another app fails it", "answered as 'sift'" in got, got)
         got = driven("nowindow", start_wait=30, end_wait=15)

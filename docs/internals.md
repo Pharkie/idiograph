@@ -7780,7 +7780,16 @@ once, at the end. The full suite runs in the orchestrator's train, about four a 
 hand-over, by `./verify` at the repository's root (18 October). From the app's folder in a downloaded copy,
 `.venv\Scripts\python tests\test_idiograph.py` on Windows, and
 `.venv/bin/python tests/test_idiograph.py` from the repo root. `.github/workflows/windows-installer.yml`
-runs every area with Python 3.11 on GitHub's machines, before it builds the Windows installer. The checks print area by area, and the last lines give the time and count the passed, the failed and the skipped. The fixture is the demo case that ships with the app, Juno's,
+runs every area with Python 3.11. Four Windows jobs and two Linux jobs split the registered areas
+at boundaries chosen from release timings. Each job has a fresh checkout and its own scratch directory.
+Area 141 checks that each platform covers every registered area exactly once. Windows packaging depends
+on all four Windows jobs. Use GitHub's **Re-run failed jobs** for a runner outage on an unchanged commit.
+Inspect failed assertions before a retry. A code change needs a fresh run. For a rehearsal, dispatch the
+workflow with the installer off and Linux tests on. This runs both suites without publishing anything.
+
+The full local gate runs all areas together, checks generated site files before starting the suite and reports
+progress and failed area names while the suite runs. Only the final gate verdict authorises a commit.
+ The checks print area by area, and the last lines give the time and count the passed, the failed and the skipped. The fixture is the demo case that ships with the app, Juno's,
 built once per run from `demo/source/` as the demo shipped her until 26 October, statements on her
 first six turns and the rest to do (`support.head_start`), since the demo itself now ships finished and
 the checks that annotate, trim or assign need turns still to do. A demonstration left half finished

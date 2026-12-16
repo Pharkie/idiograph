@@ -322,7 +322,7 @@ def test_distclone(scratch):
     jobs = workflow.split("\njobs:\n", 1)[1] if "\njobs:\n" in workflow else ""
     # the Windows job alone, the Mac app's own job after it since 17 October (the third Tauri build, 173)
     windows = jobs.split("\n  mac-app:\n", 1)[0].split("\n  release:\n", 1)[0]
-    suite = windows.split("# the installer", 1)[0]
+    suite, installer = windows.split("\n  windows:\n", 1)
     after_mac = jobs.split("\n  macos:\n", 1)[1] if "\n  macos:\n" in jobs else ""
     mac, linux = after_mac.split("\n  linux:\n", 1) if "\n  linux:\n" in after_mac else (after_mac, "")
     check("141, 142, updated 23 October: the workflow runs the suite with Python 3.11 on Windows, a Mac and Linux on every pull request, and on Windows and a Mac by hand, never on a push to main or another branch",
@@ -331,11 +331,20 @@ def test_distclone(scratch):
           and "runs-on: windows-latest" in windows and "if:" not in suite
           and "runs-on: macos-latest" in mac
           and "if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.macos)" in mac
-          and "runs-on: ubuntu-latest" in linux and "if: github.event_name == 'pull_request' || (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'idiograph-v')))\n" in linux
+          and "runs-on: ubuntu-latest" in linux and "if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.linux_tests) || (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'idiograph-v')))\n" in linux
           and suite.count('python-version: "3.11"') == 1 == mac.count('python-version: "3.11"') == linux.count('python-version: "3.11"')
-          and windows.count("timeout-minutes:") == 1 == mac.count("timeout-minutes:") == linux.count("timeout-minutes:")
-          and workflow.count("cache: pip") == 6 and "matrix" not in workflow and workflow.replace("secrets.SIGNPATH_API_TOKEN", "").count("secrets") == 0
+          and suite.count("timeout-minutes:") == installer.count("timeout-minutes:") == 1 == mac.count("timeout-minutes:") == linux.count("timeout-minutes:")
+          and workflow.count("cache: pip") == 6 and workflow.count("matrix:") == 2 and workflow.replace("secrets.SIGNPATH_API_TOKEN", "").count("secrets") == 0
           and workflow.count("python -m pip install --disable-pip-version-check -r requirements.txt") == 3
           and all("python tests/check_source.py" in job for job in (suite, linux))
           and workflow.count("python tests/test_idiograph.py") == 3 and "git config --global core.autocrlf false" in suite
           and not support.source(".github/workflows/tests.yml").exists())
+    import test_idiograph as runner
+    for job, count in ((suite, 4), (linux, 2)):
+        parts = [runner.ci_part(f"{i}/{count}") for i in range(1, count + 1)]
+        names = [area for part in parts for area in part]
+        check(f"141: all {count} CI parts together cover every area exactly once, including new areas",
+              "fail-fast: false" in job and f"part: {list(range(1, count + 1))}" in job
+              and "python tests/test_idiograph.py --ci-part ${{ matrix.part }}/" + str(count) + "\n" in job
+              and all(parts) and len(names) == len(set(names)) and set(names) == set(runner.AREAS)
+              and "continue-on-error" not in job)

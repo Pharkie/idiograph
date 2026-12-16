@@ -22,7 +22,7 @@ anything looks, which needs a person on a Linux desktop. The steps:
    result kept in `results.json`. It is a note, never a failure, since no window manager runs and the title
    is the page's.
 5. A SIGTERM to the app's whole process group, which the window hears as Quit (the server stopped first),
-   and the run fails unless the window ends and the port closes within a time.
+   and the run fails unless the group ends and the port closes within a time.
 
 Every result goes in `results.json` beside the app's log in `--out`, and the log's last lines are printed
 on a failure. The standard library only. Nothing here reaches any service but this machine's.
@@ -99,18 +99,39 @@ def last(log: Path, n: int = 40) -> str:
 
 
 def end_group(proc: subprocess.Popen, seconds: float) -> float | None:
-    """SIGTERM to `proc`'s whole group, which an AppImage's runtime, its window and the window's server all
-    belong to, and the seconds until the leader ends, or None when it is still running after `seconds`."""
+    """SIGTERM to the app's process group, and the seconds until all its members have stopped."""
     begun = time.monotonic()
     try:
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:
-        return 0.0
+        pass
+    if wait_group(proc, begun + seconds):
+        return round(time.monotonic() - begun, 2)
+    return None
+
+
+def wait_group(proc: subprocess.Popen, deadline: float) -> bool:
     try:
-        proc.wait(timeout=seconds)
+        proc.wait(timeout=max(0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
-        return None
-    return round(time.monotonic() - begun, 2)
+        return False
+
+    # The AppImage launcher can exit while the window or its helpers still write to the temporary home.
+    # Zombies have exited and may remain listed until their new parent reaps them.
+    group = str(proc.pid)
+    while True:
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return True
+        snapshot = subprocess.run(["ps", "-axo", "pgid=,stat="], capture_output=True, text=True, check=True)
+        if not any(pgid == group and not state.startswith("Z")
+                   for pgid, state in (line.split() for line in snapshot.stdout.splitlines())):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.1, remaining))
 
 
 def drive(app: Path, app_id: str, out: Path, start_wait: float = START_WAIT, end_wait: float = END_WAIT) -> dict:
@@ -128,16 +149,11 @@ def drive(app: Path, app_id: str, out: Path, start_wait: float = START_WAIT, end
                                     start_new_session=True)
 
         def fail(why: str) -> None:
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait()
             results["failed"] = why
             (out / "results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
             raise SystemExit(f"{why}\n--- {log.name}, its last lines:\n{last(log)}")
 
+        took = None
         try:
             state, end = None, time.monotonic() + start_wait
             while time.monotonic() < end and proc.poll() is None:
@@ -181,12 +197,12 @@ def drive(app: Path, app_id: str, out: Path, start_wait: float = START_WAIT, end
                 fail("The server still listens after the window ended.")
             print(f"The window ended in {took} s and the server's port closed", flush=True)
         finally:
-            if proc.poll() is None:
+            if took is None:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                proc.wait()
+                wait_group(proc, time.monotonic() + 5)
     (out / "results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     return results
 
