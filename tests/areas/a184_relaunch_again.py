@@ -58,7 +58,7 @@ const RETURN_KEY = 'idiograph-return', HOME_KEY = 'idiograph-home';
 const sessionStorage = { getItem: (k) => (k === RETURN_KEY ? 'a case' : null) };
 const asked = [];
 const updAsk = async (op, more) => { asked.push([op, more]); return null; };
-const updDraw = () => {}; const wnFoot = () => {}; const updTicks = () => {};
+const drawDesktopUpdates = () => {}; const wnFoot = () => {}; const updTicks = () => {};
 const $ = () => ({ hidden: true });
 """ + bits + r"""
 (async () => {

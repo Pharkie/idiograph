@@ -202,6 +202,36 @@ jobs:
       - if: env.INSTALLER == 'true'
         name: Windows Defender's scan
         run: python packaging/build_windows.py --app ${{ env.APP }} --scan
+      - if: env.INSTALLER == 'true' && github.ref == 'refs/tags/v0.9.40'
+        name: Verify the manual Windows upgrade from 0.9.37
+        shell: pwsh
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP 'Idiograph-0.9.37.exe'
+          Invoke-WebRequest 'https://github.com/Pharkie/idiograph/releases/download/v0.9.37/Idiograph-Setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne 'ca681f1b4a9ba56878057c64c631f8ebcc7fd5c5e476ca8c497f4ffcf8879ad3') {
+            throw 'The 0.9.37 installer differs from the published checksum'
+          }
+          $exe = Join-Path $env:LOCALAPPDATA 'Idiograph\Idiograph.exe'
+          function Install-IdiographVersion($setup, $expected) {
+            $run = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+            if ($run.ExitCode -ne 0) { throw "Setup failed for $expected" }
+            $version = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Idiograph' DisplayVersion
+            if ($version -ne $expected -or !(Test-Path $exe)) { throw "Expected $expected, found $version" }
+            Write-Host "Installed Idiograph $version"
+          }
+          Install-IdiographVersion $old '0.9.37'
+          $before = (Get-FileHash $exe).Hash
+          $sample = Join-Path $env:APPDATA 'Idiograph\upgrade-check'
+          New-Item -ItemType Directory -Force $sample | Out-Null
+          Copy-Item -Recurse 'demo\pristine' $sample
+          $files = Get-ChildItem -Recurse -File $sample | Get-FileHash
+          if (!$files) { throw 'No sample files found' }
+          Install-IdiographVersion "$PWD\dist\Idiograph-Setup.exe" '0.9.40'
+          if ((Get-FileHash $exe).Hash -eq $before) { throw 'The executable did not change' }
+          foreach ($file in $files) {
+            if ((Get-FileHash $file.Path).Hash -ne $file.Hash) { throw 'Sample data changed' }
+          }
+          Write-Host "Upgrade preserved $($files.Count) sample files"
       - if: env.INSTALLER == 'true'
         uses: actions/upload-artifact@v4
         with:

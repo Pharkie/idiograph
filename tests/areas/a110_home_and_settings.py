@@ -308,7 +308,7 @@ const shown = () => ({ pick: !$('home-pick').hidden, page: !$('home-project').hi
         script.write_text(support.i18n_js() +
             "const els = {};\n"
             "const $ = (id) => els[id] || (els[id] = { id, hidden: true, scrollTop: 5 });\n"
-            "const tabs = ['general', 'formats', 'ai'].map((p) => ({ dataset: { pane: p }, cls: new Set(),\n"
+            "const tabs = ['general', 'updates', 'formats', 'ai'].map((p) => ({ dataset: { pane: p }, cls: new Set(),\n"
             "  attrs: {}, tabIndex: -1, classList: { toggle(c, on) {} }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {} }));\n"
             "const document = { querySelectorAll: () => tabs };\n"
             + "\n".join(pieces) + "\n"

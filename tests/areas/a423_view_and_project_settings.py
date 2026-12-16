@@ -316,8 +316,8 @@ def test_view_and_project_settings(scratch: Path):
         screen_ids = ("set-rounds", "set-minutes", "set-target", "nudge-switches", "data-nudge", "set-minimap",
                       "set-larger", "set-show-statements", "set-stacked", "set-widths-reset", "set-status-bar",
                       "set-interviewer", "pane-statements", "pane-pets")
-        check("423: Settings has General, Language and formats and AI features alone, and none of a screen's or a "
-              "project's settings", tabs == ["general", "formats", "ai"] and not [i for i in screen_ids if i in dialog],
+        check("423: Settings has General, Updates, Language and formats and AI features alone, and none of a screen's or a "
+              "project's settings", tabs == ["general", "updates", "formats", "ai"] and not [i for i in screen_ids if i in dialog],
               f"{tabs} {[i for i in screen_ids if i in dialog]}")
         check("423: the statement prompt, the test bench and PETs' model are under AI features, Your name under General",
               all(x in dialog[dialog.index('id="pane-ai"'):] for x in ('id="set-prompt"', 'id="bench"', 'id="set-pets-model"'))

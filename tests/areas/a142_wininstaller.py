@@ -546,7 +546,8 @@ def test_wininstaller(scratch):
           and "default: true" in workflow
           and "INSTALLER: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.installer) }}"
           in windows and windows.index("python tests/test_idiograph.py") < windows.index("python packaging/build_windows.py")
-          and len(gated) == 6 and all(ln.strip() == "- if: env.INSTALLER == 'true'" for ln in gated)
+          and [ln.strip() for ln in gated] == ["- if: env.INSTALLER == 'true'"] * 5 + [
+              "- if: env.INSTALLER == 'true' && github.ref == 'refs/tags/v0.9.40'", "- if: env.INSTALLER == 'true'"]
           and 'python-version: "3.13"' in installer and "@tauri-apps/cli@$env:TAURI_CLI_VERSION" in installer
           and 'TAURI_CLI_VERSION: "2.12.1"' in workflow, str(gated))
     check("142, updated 20 October (229): it needs no Inno Setup, and uploads the app's Setup as the run's artifact",

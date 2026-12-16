@@ -2858,12 +2858,12 @@ const anyOverlayOpen = () => overlaysHere().some((id) => !$(id).hidden);
 const PANES_BY_APP = {
   // Idiograph's the app's own settings alone since viewbuild (Adam, 17 November 2026): a screen's own are in its
   // View and a project's in Project settings
-  idiograph: ['general', 'formats', 'ai'],
+  idiograph: ['general', 'updates', 'formats', 'ai'],
   sift: ['general', 'formats', 'databases', 'sift', 'zotero', 'ai'],
   trace: ['general', 'formats', 'trace', 'ai'],
 };
 // every category the card holds, and the ones this app's Settings show, in their order
-const PANES_ALL = ['general', 'formats', 'databases', 'sift', 'zotero', 'trace', 'ai'];
+const PANES_ALL = ['general', 'updates', 'formats', 'databases', 'sift', 'zotero', 'trace', 'ai'];
 const PANES = PANES_BY_APP[APP];
 let paneHeld = 'general';
 
@@ -3725,6 +3725,10 @@ async function updAsk(op = 'read', more = {}) {
   if (!bridge) return null;
   const view = await bridge(op, more);
   if (view) updTake(view);
+  else if (op === 'read' || op === 'check') {
+    $('about-manual').hidden = false;
+    $('update-manual').hidden = false;
+  }
   return view;
 }
 
@@ -3737,7 +3741,7 @@ function updTake(view) {
     UPD.relaunching = false;
     say(UPD.view.reason || t('shell.updates.not_relaunched', { app: APP_NAME }), 9000);
   }
-  updDraw();
+  drawDesktopUpdates();
   wnFoot();
 }
 
@@ -3778,7 +3782,28 @@ function updWhen(iso) {
   return t('shell.updates.day_at', { day: tDate(at, { day: 'numeric', month: 'long' }), time });
 }
 
-function updDraw() {
+function updAbout(v) {
+  $('about-check').hidden = !v;
+  $('about-manual').hidden = !!v && v.state !== 'failed';
+  $('about-auto').hidden = !v;
+  if (!v) return;
+  $('about-auto').textContent = v.check === true ? t('shell.updates.daily_on')
+    : v.check === false ? t('shell.updates.daily_off') : t('shell.updates.daily_unset');
+}
+
+// Reuse the Updates tab's progress, errors and install actions. Keep unsaved settings intact.
+function updFromAbout() {
+  hide('about');
+  if ($('settings').hidden) openSettings('updates');
+  else showPane('updates');
+  const state = UPD.view && UPD.view.state;
+  const target = state === 'ready' ? 'update-relaunch' : state === 'available' ? 'update-get' : 'update-check-now';
+  $(target).focus();
+  $('update-set').scrollIntoView({ block: 'nearest' });
+  if (!['ready', 'checking', 'downloading'].includes(state)) updAsk('check');
+}
+
+function drawDesktopUpdates() {
   const v = UPD.view;
   const line = updLine(v);
   $('update-line').hidden = !line;
@@ -3792,8 +3817,10 @@ function updDraw() {
     $('update-yes').onclick = line.onYes || null;
     $('update-no').onclick = line.onNo || null;
   }
-  // Settings, General: the rows only in the window, the ticks set as the card opens (updTicks)
+  // Settings, Updates: the rows only in the window, the ticks set as the card opens (updTicks)
+  updAbout(v);
   $('update-set').hidden = !v;
+  $('update-manual').hidden = !v || v.state !== 'failed';
   if (!v) return;
   $('update-running').textContent = t('shell.app_version', { app: APP_NAME, version: v.running });
   $('update-checked').textContent = v.checked ? t('shell.updates.last_checked', { when: updWhen(v.checked) }) : '';
@@ -4037,6 +4064,8 @@ function openAbout() {
   $('about-version').textContent = !v ? '' : build ? t('shell.about.version_build', { version: v, build })
     : t('shell.about.version', { version: v });
   $('about-version').hidden = !v;
+  updAbout(UPD.view);
+  updAsk();
   show('about');
   doneAtFoot('about');
 }
@@ -4395,6 +4424,7 @@ function appWords() {
   $('server-ops').setAttribute('aria-label', APP_NAME);
   $('server-restart').textContent = t('shell.server.restart', { app: APP_NAME });
   for (const el of document.querySelectorAll('.app-name')) el.textContent = APP_NAME;
+  if ($('pane-updates')) $('pane-updates').appendChild($('update-controls'));
   $('update-privacy').textContent = UPD_PRIVACY;
   $('quit-closed-word').textContent = t('shell.closing.quit_when_closed', { app: APP_NAME });
 }
@@ -4534,6 +4564,7 @@ function boot() {
   $('whatsnew-close').onclick = () => wnFootClose();
   $('whatsnew-done').onclick = () => hide('whatsnew');
   $('whatsnew-x').onclick = () => hide('whatsnew');
+  $('about-check').onclick = updFromAbout;
   $('about-done').onclick = () => hide('about');
   $('about-x').onclick = () => hide('about');
   $('settings-about').onclick = () => openAbout();

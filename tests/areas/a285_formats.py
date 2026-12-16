@@ -198,11 +198,12 @@ console.log(JSON.stringify(out));
     # ── the page in every app, and the line opening the page on translating
     pages = {app: support.page_text(app=app) for app in ("idiograph", "sift", "trace")}
     order = {app: next(ln for ln in shell_lines() if ln.strip().startswith(f"{app}: [")) for app in pages}
-    check("285: Language and formats follows General in each app's Settings, holding the Language rows and the "
+    check("285: Language and formats follows General and any Updates tab in each app's Settings, holding the Language rows and the "
           "three formats, General no longer holding Language",
           all('id="pane-formats"' in p and 'name="set-dates"' in p and 'name="set-numbers"' in p
               and p.index('id="pane-formats"') < p.index('id="set-language-computer"') for p in pages.values())
-          and all(f"['general', 'formats'," in ln for ln in order.values())
+          and all(("['general', 'updates', 'formats'," if app == "idiograph" else "['general', 'formats',") in ln
+                  for app, ln in order.items())
           and all("set-language" not in general_of(p) for p in pages.values()), str(order))
     check("285: the line under Language is the whole link to the page on translating, in each app's name",
           '<a href="/translating" target="_blank" rel="noopener" id="translate-link">Help translate Idiograph into your language.</a>' in pages["idiograph"]

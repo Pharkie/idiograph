@@ -60,19 +60,8 @@ try {
       </div>
     </div>
 <!--slot:lede-->
-    <!-- every app's highlights under its line, short items in a row that wraps whole (Adam, 21 October).
-         Idiograph's, as the launch film has them (22 October): Free, Open source, No cloud, Flexible, "Built
-         for IPA" taken out since 2 November (methods2, Adam: the app is for thematic analysis too).
-         Sift's and Trace's: Free, Open source, Flexible, No cloud.
-         Beside Free, Adam's Ko-fi (22 October): a button in Ko-fi's look, its cup with the heart drawn here as an inline SVG (21 November 2026: Ko-fi's own picture of it is not under our licence) and
-         its bold Quicksand, small and quiet since 26 October, copied into the app under vendor/. No script or frame from Ko-fi and nothing
-         fetched from it or any font service, since this page holds the local API to the participants' files,
-         and the link opens in the system's browser, as About's address does. After Ko-fi, inside Free's item so it
-         keeps with Ko-fi when the row wraps, the quiet link to the Support card (supportcard, 28 October 2026,
-         Adam's wording 1), in Settings' About link's look. The row wraps as two groups, Free with Ko-fi and its
-         link, then Open source, No cloud and Flexible together, so no word is ever left alone on a line (homehead,
-         5 November 2026, Adam) -->
-    <ul class="lede-points" aria-label="{{page.lede.label}}"><li class="lp-free"><span>{{page.lede.free}}</span></li><li class="lp-rest"><span>{{page.lede.open_source}}</span><span data-only="idiograph">{{page.lede.no_cloud}}</span><span>{{page.lede.flexible}}</span><span data-only="sift trace">{{page.lede.no_cloud}}</span></li></ul>
+    <!-- Wrap in whole groups, with the IPA wording only on Idiograph. -->
+    <ul class="lede-points" aria-label="{{page.lede.label}}"><li class="lp-free lp-rest" data-only="idiograph"><span>{{page.lede.ipa_native}}</span><span>{{page.lede.free}}</span></li><li class="lp-free" data-only="sift trace"><span>{{page.lede.free}}</span></li><li class="lp-rest"><span>{{page.lede.open_source}}</span><span data-only="sift trace">{{page.lede.flexible}}</span><span>{{page.lede.no_cloud}}</span></li></ul>
     <!-- what the Preview Edition means (Adam, 21 October 2026), in a quiet panel under the line and its highlights (13 November, Adam: after them, where it stood
          under the lockup since 22 October), Idiograph's alone and shown while the server's
          PREVIEW_EDITION is on, a small warning sign at its start drawn as the bars' icons are, in the crux orange -->
@@ -180,7 +169,7 @@ try {
          the plan, 20 October 2026): General first, the same in all three apps, Appearance, Celebrations,
          Updates and Closing, then the app's own, Sift's Databases, Projects and Zotero, Trace's Projects, and
          last AI features, each app's own. Idiograph's holds the app's own settings alone since viewbuild (Adam, 17
-         November 2026): General, Language and formats and AI features, a screen's own being in its View and a
+         November 2026): General, Updates, Language and formats and AI features, a screen's own being in its View and a
          project's in Project settings. The page shows its own app's tabs alone (data-only). Below about 700px the
          list becomes a row of tabs above the content. The home screen's Settings opens on General and each
          screen's own settings on its own category, and the category chosen holds while the card is open. The tab
@@ -188,6 +177,7 @@ try {
     <div class="settings-body">
       <div class="settings-nav" id="settings-nav" role="tablist" aria-label="{{page.settings.categories}}" aria-orientation="vertical">
         <button type="button" role="tab" id="tab-general" data-pane="general" aria-controls="pane-general">{{page.settings.general}}</button>
+<!--slot:settings-update-tab-->
         <button type="button" role="tab" id="tab-formats" data-pane="formats" aria-controls="pane-formats">{{page.settings.formats}}</button>
 <!--slot:settings-tab-->
         <button type="button" role="tab" id="tab-ai" data-pane="ai" aria-controls="pane-ai">{{page.ai.title}}</button>
@@ -231,33 +221,32 @@ try {
           <!-- the line names what is celebrated, the round only while Work in rounds is ticked (16 October) -->
           <p class="fineprint cheer-line" id="cheer-line" data-only="idiograph">{{shell.cheer.line}}</p>
           <div class="switches"><label><input type="checkbox" id="set-sound"> {{page.cheer.sound}}</label></div>
-          <!-- Updates, in Idiograph's own window alone (18 October, the fourth Tauri build), before Closing: the
-               version running with What's new, Check for updates, which the home screen asks once,
-               Download updates without asking, which waits on it, both written on Save each only once it
-               has moved, and Check now with the last check's time and what it found, Adam's words (18
-               October, the fifth Tauri build). A browser's tab shows none of it -->
-          <div id="update-set" hidden>
-            <h4 class="pane-sub" id="update-sub">{{page.updates.title}}</h4>
-            <div class="key-row update-version"><span id="update-running"></span><button type="button" class="ghost small"
-                 id="update-notes">{{page.updates.whats_new}}</button></div>
-            <div class="switches">
-              <label><input type="checkbox" id="set-update-check"> {{page.updates.check}}</label>
-              <label><input type="checkbox" id="set-update-download"> {{page.updates.download_auto}}</label>
-            </div>
-            <p class="fineprint" id="update-privacy">{{shell.updates.privacy}}</p>
-            <div class="key-row"><button type="button" class="ghost small" id="update-check-now">{{page.updates.check_now}}</button><button
-                 type="button" class="ghost small" id="update-get" hidden>{{shell.updates.download}}</button><button type="button"
-                 class="ghost small" id="update-relaunch" hidden>{{shell.updates.relaunch_now}}</button><span class="fineprint" id="update-checked"></span></div>
-            <p class="fineprint" id="update-state" hidden></p>
-            <p class="warn" id="update-failed" hidden></p>
-          </div>
           <!-- the app itself, last of General: it quits by itself a few minutes after its last tab
                closes, unless something is still running, on for a new install (16 October) -->
           <h4 class="pane-sub" id="close-sub">{{page.closing.title}}</h4>
           <div class="switches"><label><input type="checkbox" id="set-quit-closed"> <span id="quit-closed-word">{{shell.closing.quit_when_closed}}</span></label></div>
+          <!-- Shared updater controls. Idiograph moves them into its dedicated tab at startup. -->
+          <div id="update-controls">
+            <div id="update-set" hidden>
+              <div class="key-row update-version"><span id="update-running"></span><button type="button" class="ghost small"
+                   id="update-notes">{{page.updates.whats_new}}</button></div>
+              <div class="switches">
+                <label><input type="checkbox" id="set-update-check"> {{page.updates.daily}}</label>
+                <label><input type="checkbox" id="set-update-download"> {{page.updates.download_auto}}</label>
+              </div>
+              <p class="fineprint" id="update-privacy">{{shell.updates.privacy}}</p>
+              <div class="key-row"><button type="button" class="ghost small" id="update-check-now">{{page.updates.check_now}}</button><button
+                   type="button" class="ghost small" id="update-get" hidden>{{shell.updates.download}}</button><button type="button"
+                   class="ghost small" id="update-relaunch" hidden>{{shell.updates.relaunch_now}}</button><span class="fineprint" id="update-checked"></span></div>
+              <p class="fineprint" id="update-state" role="status" hidden></p>
+              <p class="warn" id="update-failed" role="alert" hidden></p>
+            </div>
+            <a class="fineprint" data-only="idiograph" id="update-manual" href="https://github.com/Pharkie/idiograph/releases/latest" target="_blank" rel="noopener noreferrer">{{page.updates.manual}}</a>
+          </div>
         </section>
 
-        <!-- Language and formats (fmtcore, 28 October 2026, Adam's B and wording 1 of that day), after General in all
+<!--slot:settings-updates-->
+        <!-- Language and formats (fmtcore, 28 October 2026, Adam's B and wording 1 of that day), in all
              three apps: Language, moved here from General (i18nus), then Dates, Times of day and Numbers, each
              starting on Same as this computer, named by what the computer gives, each choice written as an
              example of itself (drawFormats). Ticking a row saves it and loads the page again in it, Settings open
@@ -564,6 +553,11 @@ try {
     <h2 id="about-title" class="app-name" data-only="sift trace">Idiograph</h2>
     <div class="about-lockup pe" data-only="idiograph"><svg class="lockup" viewBox="0 0 107.33 15" role="img" aria-label="Idiograph" fill="none"><use href="/marks.svg#idiograph" width="15" height="15"/><path transform="translate(19.2 12.5)" stroke="currentColor" stroke-width="1.3" stroke-linecap="square" stroke-linejoin="miter" d="M0.65 -9.35V-0.65M5.35 -0.65V-9.35H8.3A4.35 4.35 0 0 1 8.3 -0.65ZM16.95 -9.35V-0.65M21.65 -5a4.35 4.35 0 1 0 8.7 0a4.35 4.35 0 1 0 -8.7 0M41.93 -7.91A4.35 4.35 0 1 0 43.05 -5H39.5M47.35 -0.65V-9.35H50.9A2.17 2.17 0 0 1 50.9 -5H47.35M50.7 -5L54.3 -0.65M58.15 -0.65L62.1 -9.35L66.05 -0.65M59.8 -3.4H64.4M70.15 -0.65V-9.35H73.5A2.38 2.38 0 0 1 73.5 -4.6H70.15M80.18 -9.35V-0.65M87.47 -9.35V-0.65M80.18 -5H87.47"/></svg><span class="pe-stamp">{{page.preview_edition}}</span></div>
     <p class="fineprint about-version" id="about-version"></p>
+    <div data-only="idiograph">
+      <button type="button" class="ghost small" id="about-check" hidden>{{page.updates.check}}</button>
+      <span class="fineprint" id="about-auto" hidden></span>
+      <a class="fineprint" id="about-manual" href="https://github.com/Pharkie/idiograph/releases/latest" target="_blank" rel="noopener noreferrer">{{page.updates.manual}}</a>
+    </div>
     <p class="about-by">{{page.about.by}}</p>
     <!-- the licence's line (21 October): the author named once, on the line above (it is the original, so never
          the "Based on" credit NOTICE's section 7(b) term asks a derived work to keep), its link the LICENSE

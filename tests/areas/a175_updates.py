@@ -184,10 +184,14 @@ def test_updates(scratch):
     # ── D. the page: the line asked once, the ready line, the foot's line, and no bridge in a browser's tab
     node = shutil.which("node")
     if node:
-        bits = "\n".join(js_function(app_js, n) for n in ("updLine", "updDownloading", "updWhen")) + "\n" + \
+        bits = "\n".join(js_function(app_js, n) for n in ("updLine", "updDownloading", "updWhen", "updAbout", "updFromAbout",
+                                                          "updTake", "drawDesktopUpdates")) + "\n" + \
             app_js[app_js.index("const UPD_PRIVACY"):].split("\n", 1)[0]
+        # Classic scripts share a global scope. Load the newsletter renderer last,
+        # just like the app. A colliding name used to silently swallow every push.
+        bits += "\n" + js_function(support.text("apps/idiograph/static/distil.js"), "updDraw")
         harness = scratch / "upd-175.js"
-        harness.write_text(support.i18n_js() + "const APP_NAME = 'Idiograph';\nconst UPD = {};\nconst updAsk = () => null;\nconst updRelaunch = () => null;\n" + bits + r"""
+        harness.write_text(support.i18n_js() + "const APP_NAME = 'Idiograph';\nconst UPD = {};\nconst calls = []; const updAsk = op => calls.push(op);\nconst updRelaunch = () => null;\n" + bits + r"""
 const line = (v) => { const l = updLine(v); return l && { said: l.said, more: l.more || '', yes: l.yes || '', no: l.no || '' }; };
 const out = {
   asked: line({ check: null, state: 'idle' }),
@@ -201,6 +205,33 @@ const out = {
   today: updWhen(new Date().toISOString()).startsWith('today at '),
   bad: updWhen('not a time'),
 };
+const elements = {};
+const $ = id => elements[id] ||= { focus() {}, scrollIntoView() {} };
+const hide = id => { $(id).hidden = true; };
+const openSettings = pane => calls.push('open-' + pane);
+const showPane = pane => calls.push('show-' + pane);
+const wnFoot = () => {};
+const updBuild = () => null;
+$('settings').hidden = true;
+updTake({here:true, check:null, state:'idle'});
+out.consent = $('update-line').hidden === false && $('update-set').hidden === false;
+updTake({here:true, check:true, download:false, state:'available', version:'0.9.39'});
+out.offer = $('update-get').hidden === false && $('update-state').textContent.includes('0.9.39');
+updTake({here:true, check:true, state:'ready', version:'0.9.39'});
+out.readyAction = $('update-relaunch').hidden === false && $('update-get').hidden === true;
+updAbout(null);
+out.manual = $('about-check').hidden && !$('about-manual').hidden;
+UPD.view = { check: false, state: 'idle' };
+updAbout(UPD.view);
+out.off = !$('about-check').hidden && $('about-manual').hidden && $('about-auto').textContent;
+$('settings').hidden = false;
+updFromAbout();
+$('settings').hidden = true;
+UPD.view.state = 'ready';
+updFromAbout();
+out.calls = calls;
+updAbout({ state: 'failed', check: true });
+out.fallback = !$('about-manual').hidden;
 console.log(JSON.stringify(out));
 """, encoding="utf-8")
         run = subprocess.run([node, str(harness)], capture_output=True, text=True, encoding="utf-8")
@@ -208,6 +239,11 @@ console.log(JSON.stringify(out));
             got = json.loads(run.stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
             got = {"error": (run.stdout + run.stderr)[-400:]}
+        check("175: desktop consent, download and relaunch still render with the email signup loaded",
+              got.get("consent") and got.get("offer") and got.get("readyAction"), str(got)[:300])
+        check("175: About checks once without resetting open settings, keeps a ready update and offers manual recovery",
+              got.get("manual") and got.get("off") == "Daily checks off" and got.get("fallback")
+              and got.get("calls") == ["show-updates", "check", "open-updates"], str(got)[:300])
         two = lambda key: bool((got.get(key) or {}).get("yes")) and bool((got.get(key) or {}).get("no"))  # noqa: E731
         check("175: the home screen's line asks once with two answers, offers a newer version only when it does not "
               "download by itself, says how far a download has got, says the update is ready with two answers, and "

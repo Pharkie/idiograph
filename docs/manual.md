@@ -50,7 +50,14 @@ On Linux, download `Idiograph-x86_64.AppImage`, make it executable and run it. U
 does not update itself.
 
 The first time Idiograph opens, Home asks whether to check for updates. If you say yes, Idiograph asks GitHub
-once a day whether there is a newer version. You can change this in Settings, under General. Every update is
+once a day whether there is a newer version. In the desktop app, **Settings → Updates**
+has separate choices for daily checks and automatic downloads. Choose **Save** after changing them.
+To check once, even with daily checks off, choose **Check now** there or **Check for updates** in About.
+If an update is available, choose **Download**, then **Relaunch now**. A downloaded update also installs
+when you quit. If the updater is unavailable, or you use a Linux .deb, download the matching package
+from the [latest release](https://github.com/Pharkie/idiograph/releases/latest) and install it over your copy.
+
+Every built-in update is
 signed by Idiograph's author. Idiograph installs an update only when its signature matches the key built into
 every copy, so nobody else can send you one. A new version installs over the old one, and your projects and
 settings stay as they were.

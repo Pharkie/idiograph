@@ -5,6 +5,13 @@ Newest first. Each version's notes are what the updater shows, eight lines at mo
 
 What goes here: only major new features and real changes to how something works, among them what your AI agents can do, and any change to safety, privacy or your data. One plain line each, saying what you can now do, not how the screen shows it. Never: changed wording, labels or layout, small fixes, or a feature's parts (its buttons, tabs, counts). Several changes to one feature are one line. A version with nothing major has one line, or none.
 
+## 0.9.40, 16 December 2026
+
+Update prompts are visible again. In Settings, open Updates to check for a new version or choose automatic downloads.
+If you cannot see updates in 0.9.37 or 0.9.39, download and install 0.9.40 once over your existing copy.
+Move Set aside with other selected groups on a PETs or GETs board.
+Recover the previous board after an interrupted save. Statement numbers survive trimming the start of an older interview.
+
 ## 0.9.39, 14 December 2026
 
 Find a statement on a PETs or GETs board and step through the matching cards.

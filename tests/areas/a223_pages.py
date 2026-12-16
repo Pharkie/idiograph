@@ -18,7 +18,7 @@ import themes_ai
 
 # each app's Settings categories, in their order, as drawing 8 and Adam's calls of 20 October have them
 # Idiograph's Settings the app's own alone since viewbuild (Adam, 17 November 2026)
-TABS = {"idiograph": ["General", "Language and formats", "AI features (experimental)"],
+TABS = {"idiograph": ["General", "Updates", "Language and formats", "AI features (experimental)"],
         "sift": ["General", "Language and formats", "Databases", "Projects", "Zotero", "AI features (experimental)"],
         "trace": ["General", "Language and formats", "Projects", "AI features (experimental)"]}
 
