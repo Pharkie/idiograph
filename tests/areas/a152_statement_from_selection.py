@@ -101,7 +101,7 @@ const commit = async (row) => {
                   line(app, "const pairsNow = "), line(app, "const pairEmpty = "), line(app, "const workingPlace = "),
                   line(app, "const pendingQuote = ")] + [whole(app, n) for n in (
                       "rowPairs", "pairHtml", "pairsDrawn", "drawPairs", "insertPair", "workingPair", "pairsChanged",
-                      "turnPlainText", "quotePut", "commitQuote", "statementPut", "undoPush", "undoStep")]
+                      "turnPlainText", "quotePut", "commitQuote", "statementPut", "undoPush", "holdsWords", "undoStep")]
         scenario = r"""
 (async () => {
 const kqs = () => box.list.map((p) => p.querySelector('.pair-kq').value);

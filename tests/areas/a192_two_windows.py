@@ -161,8 +161,9 @@ function drawTurn() {
 const drawAct = () => {};
 const commits = [];
 const commit = (r) => { commits.push({ v: r.v, fields: JSON.parse(JSON.stringify(fields)) }); };
-""" + whole("showStale") + "\nconst STALE_LINE = 'line';\nconst STALE_RELOADED = 'reloaded';\n" + "\n".join(
-        whole(n) for n in ("hideStale", "drawFieldsFrom", "staleMineDraw", "staleReload", "staleBack", "staleOverwrite")) + r"""
+""" + next(ln for ln in app.splitlines() if ln.startswith("const fieldsNow = ")) + "\n" + whole("showStale") + "\nconst STALE_LINE = 'line';\nconst STALE_RELOADED = 'reloaded';\n" + "\n".join(
+        ("async " if f"async function {n}(" in app else "") + whole(n)
+        for n in ("hideStale", "drawFieldsFrom", "staleMineDraw", "staleReload", "staleBack", "staleOverwrite")) + r"""
 const now = { es: 'Saved elsewhere', en: '', kq: '', pairs: [{ es: 'Saved elsewhere', kq: '' }], unpaired: false, v: 'new' };
 const out = {};
 showStale(row, now);

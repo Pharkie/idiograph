@@ -211,7 +211,7 @@ def test_count_steady(scratch):
         whole(js, "function rowPairs("), whole(js, "function drawPairs("), whole(js, "function insertPair("),
         whole(js, "function pairsDrawn("), whole(js, "function pairsChanged("), whole(js, "function livePairs("),
         whole(js, "function esCountDraw("), whole(js, "function addAnother("), whole(js, "function removePair("),
-        whole(js, "function drawTurn("), whole(js, "function findFieldsAgain("), whole(js, "function goTo("),
+        whole(js, "function drawTurn("), whole(js, "function findFieldsAgain("), whole(js, "function holdsWords("), whole(js, "function heldStays("), whole(js, "function goTo("),
         whole(js, "async function commit("),
         listener(js, "$('pairs').addEventListener('input', (e) => {"),
     ])

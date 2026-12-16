@@ -222,7 +222,7 @@ def test_round_markers(scratch):
 
     # ── F. the count in node: forward decided moves only, Halfway and Last one, none on a close
     flash_src = "\n".join([ln for ln in js.splitlines() if ln.startswith(("function roundsOn(", "function roundsHere("))]
-                          + [whole(n) for n in ("countWord", "closingOnMove", "roundPlace", "flashCount", "roundsToClose", "afterCommit", "goTo")])
+                          + [whole(n) for n in ("countWord", "closingOnMove", "roundPlace", "flashCount", "roundsToClose", "afterCommit", "heldStays", "holdsWords", "goTo")])
     move_line = next(line for line in js.splitlines() if line.startswith("const move = "))
     script = scratch / "count-flash.js"
     script.write_text(support.i18n_js() +

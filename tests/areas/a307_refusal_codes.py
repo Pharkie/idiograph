@@ -308,7 +308,8 @@ def test_refusal_codes(scratch: Path):
         distil = support.text("apps/idiograph/static/distil.js")
         pieces = "".join([
             stmt(shell, "async function api("), stmt(shell, "const refusedAs = "), stmt(shell, "const RESTART_LINE = "),
-            needs, older, stmt(distil, "async function trimRestore("),
+            needs, older, stmt(distil, "function holdsWords("), stmt(distil, "function heldStays("),
+            stmt(distil, "async function trimRestore("),
         ])
         harness = r"""
 const FAMILY_APPS = {};

@@ -904,8 +904,9 @@ or restart the computer.
 
 Something else saved the passage while you were typing, such as another window or an AI agent. Nothing was
 saved, and your words are still in the fields. Reload loads the passage as it is now and keeps your words
-below to copy back. Overwrite saves your words over the change. A board shows the same line, "This board has
-changed since this page was loaded", with the same choices.
+below to copy back. Overwrite saves your words over the change. While your words are held below, the passage
+stays where it is: copy them into the fields and press Next, or choose Put my words back or Let my words go. A
+board shows the same line, "This board has changed since this page was loaded", with the same choices.
 
 ### A quote can take in only the passage just before or just after
 

@@ -8401,6 +8401,12 @@ function goTo(next, opts = {}) {
     if (!S.editing) { centreCurrent(true); focusEntry(); }
     return Promise.resolve();
   }
+  // words held under a card (Reload's, or a save that moved a statement while they edited it) are not put away by a move
+  // unasked: every move off the passage stays with a line until the words are saved, put back or let go (savefollow,
+  // 16 December 2026)
+  // Typed words are saved first, as any move's, and a save that carries the held words puts the card away
+  const held = heldStays();
+  if (held && !S.dirty) { say(held, 9000); return Promise.resolve(); }
   const leaving = current();
   const states = (S.data.progress && S.data.progress.states) || {};
   const counted = !!opts.count && next > S.at && (S.dirty || (states[leaving.key] || 'unvisited') === 'unvisited');
@@ -8409,6 +8415,8 @@ function goTo(next, opts = {}) {
   if (S.dirty) {
     return commit(leaving, false).then(() => {
       if (S.dirty) return;
+      const still = heldStays();
+      if (still) { say(still, 9000); return; }
       S.at = next;
       drawTurn();
       flashCount(counted);
@@ -9611,6 +9619,9 @@ function markListening() { markTurnAt(heardAt($('player').currentTime || 0)); }
 /* ───────────────────────────────────────────────────────── commits ── */
 
 async function reverseTransfer(entry, back) {
+  // the Undo of a move lands on the other passage, which would put away the card holding their words (savefollow)
+  const held = heldStays();
+  if (held) throw new Error(held);
   if (S.dirty) await commit(current(), false);
   if (S.dirty) throw new Error(t('distil.save.stale'));
   const row = rowByKey(back ? entry.dest : entry.source);
@@ -9641,6 +9652,7 @@ async function reverseTransfer(entry, back) {
 
 async function commit(row, advance) {
   row = row || current();
+  S.refusedWith = '';
   try {
     // the pairs, and the two cells they make beside them for a server from before the pairs
     const pairs = pairsNow();
@@ -9664,8 +9676,9 @@ async function commit(row, advance) {
     let afterMove = null;
     awayReset();
     if (data.v) row.v = data.v;
-    // words held under the card by a save that moved a statement stay until Put my words back (savesafe)
-    if (!(S.stale && S.stale.holds)) hideStale();
+    // words held under the card by a save that moved a statement stay until Put my words back (savesafe), or until a save
+    // that goes through carries them, copied into the fields by the researcher (savefollow, 16 December 2026)
+    if (!holdsWords() || heldIn(pairs, notes)) hideStale();
     row.pairs = Array.isArray(data.pairs) ? data.pairs : rowPairs({ es: cells.es, kq: cells.kq });
     row.es = row.pairs.map((p) => p.es).filter((t) => t.trim()).join('\n');
     row.kq = row.pairs.map((p) => p.kq).filter((t) => t.trim()).join('\n');
@@ -9693,10 +9706,27 @@ async function commit(row, advance) {
       else drawPairs(rowPairs(row));
       afterMove = edited || (typed && $('en').value !== notes);
       if (edited && at < 0) {
-        // the moved statement, edited, is on its own line and not in what is put back, which would write it here again
-        const gone = now.length === pairs.length ? move.from : -1;
+        // the moved statement, edited, is on its own line and not in what is put back, which would write it here again.
+        // With the count changed it is found by its quote, the neighbour's and almost always one, then by its words; when
+        // that is not one pair either, the pairs that could be it are shown as such and left out of what is put back, never
+        // written here again (savefollow, 16 December 2026)
+        const sentOne = pairs[move.from] || { es: '', kq: '' };
+        const only = (key) => (sentOne[key].trim() ? now.map((q, i) => (q[key] === sentOne[key] ? i : -1)).filter((i) => i >= 0) : []);
+        let gone = -1;
+        let maybe = false;
+        if (now.length === pairs.length) gone = move.from;
+        else {
+          const byKq = only('kq');
+          const byEs = only('es');
+          if (byKq.length === 1) gone = byKq[0];
+          else if (!byKq.length && byEs.length === 1) gone = byEs[0];
+          else maybe = true;
+        }
+        // when it cannot be told, every pair is put back and the card says one may be the moved one: a duplicate is seen
+        // and deleted, a word dropped is not seen (savefollow round 2)
         const keep = now.filter((q, i) => i !== gone).map((q) => ({ es: q.es, kq: q.kq }));
-        staleMineDraw(row, null, { pairs: keep, en: $('en').value, moved: gone >= 0 ? { es: now[gone].es, kq: now[gone].kq } : null });
+        staleMineDraw(row, null, { pairs: keep, en: $('en').value, moved: gone >= 0 ? { es: now[gone].es, kq: now[gone].kq } : null,
+          maybe: maybe ? (other.i > row.i ? 'later' : 'earlier') : '' });
         S.stale.holds = true;
         afterMove = typed && $('en').value !== notes;
       }
@@ -9732,10 +9762,16 @@ async function commit(row, advance) {
     drawStep();
     drawToPair();
     // and the passage stays when words were typed during the save, which the next save or move then takes
-    if (advance && !S.dirty && !(S.stale && S.stale.holds)) afterCommit(row);
+    if (advance && !S.dirty && !holdsWords()) afterCommit(row);
+    // and Next says why it stays while the card holds their words (savefollow, 16 December 2026)
+    else if (advance && holdsWords()) say(t('distil.save.words_held_next'), 9000);
   } catch (err) {
-    if (err.data && err.data.stale && row === current()) showStale(row, err.data.stale);
-    else say(err.message, 9000);
+    // a save refused over a card that holds their words leaves that card as it is: showStale would put it away
+    if (err.data && err.data.stale && row === current() && !holdsWords()) showStale(row, err.data.stale);
+    else {
+      S.refusedWith = err.data && err.data.stale && holdsWords() ? '' : err.message;
+      say(err.data && err.data.stale && holdsWords() ? t('distil.save.stale') : err.message, 9000);
+    }
   }
 }
 
@@ -9766,6 +9802,49 @@ function showStale(row, now) {
   $('stale-acts').hidden = false;
   $('stale-mine').hidden = true;
   $('stale').scrollIntoView({ block: 'nearest' });
+}
+
+/* whether the card on screen holds the researcher's words, under the line, for the passage in front */
+function holdsWords() {
+  const row = current();
+  const mine = S.stale && S.stale.mine;
+  return !!(row && mine && S.stale.key === row.key
+    && (mine.en.trim() || mine.moved || mine.pairs.some((p) => p.es.trim() || p.kq.trim())));
+}
+
+/* Whether every word held under the card is in `pairs` and `notes`, what a save sent: each held statement, quote and the
+   notes found whole in one field, spaces aside, its words whole words there and in their order, so "ok" is not found in
+   "Looking" and "Fear" not in "Fearful", and a save of the words copied across from the card puts it away and Next goes
+   on (savefollow, 16 December 2026) */
+function heldIn(pairs, notes) {
+  const mine = S.stale && S.stale.mine;
+  if (!mine) return true;
+  const flat = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+  const wordy = /[\p{L}\p{N}]/u;
+  const whole = (x, w) => {
+    for (let at = x.indexOf(w); at >= 0; at = x.indexOf(w, at + 1)) {
+      if (!(at > 0 && wordy.test(x[at - 1]) && wordy.test(w[0]))
+        && !(at + w.length < x.length && wordy.test(x[at + w.length]) && wordy.test(w[w.length - 1]))) return true;
+    }
+    return false;
+  };
+  const saved = [...pairs.flatMap((p) => [p.es, p.kq]), notes].map(flat).filter(Boolean);
+  const held = [...mine.pairs.flatMap((p) => [p.es, p.kq]), mine.en, ...(mine.moved ? [mine.moved.es, mine.moved.kq] : [])];
+  return held.map(flat).filter(Boolean).every((w) => saved.some((x) => whole(x, w)));
+}
+
+/* the fields as they stand, to tell whether they changed since the card was drawn */
+const fieldsNow = () => JSON.stringify([pairsNow().map((p) => [p.es, p.kq]), $('en').value]);
+
+/* Next's and Skip's line over a card that holds their words */
+function sayHeldNext() {
+  say(t('distil.save.words_held_next'), 9000);
+}
+
+/* A move off a passage whose card holds their words stays, with a line, until the words are saved or put back, as a move
+   off a passage with unsaved typing stays until the save goes through. '' when the move may go (savefollow, 16 December 2026) */
+function heldStays() {
+  return holdsWords() ? t('distil.save.words_held') : '';
 }
 
 const STALE_LINE = t('distil.save.stale');
@@ -9838,22 +9917,49 @@ function staleMineDraw(row, now, mine) {
     }
     list.appendChild(li);
   }
+  // none of the pairs told from the moved one: all are put back, and the line says one may be it and where it is now, the
+  // passage its quote is from, on either side
+  if (mine.maybe) {
+    const li = document.createElement('li');
+    li.className = 'stale-moved';
+    const label = document.createElement('span');
+    label.className = 'stale-kq';
+    label.textContent = mine.maybe === 'earlier' ? t('distil.save.moved_maybe_earlier') : t('distil.save.moved_maybe_later');
+    li.appendChild(label);
+    list.insertBefore(li, list.firstChild);
+  }
   list.hidden = !list.children.length;
   $('stale-notes').textContent = mine.en;
   $('stale-notes-wrap').hidden = !mine.en.trim();
   $('stale-mine').hidden = false;
+  // the fields as the card found them: Put my words back asks first when they have changed since, saved or not
+  S.stale.base = fieldsNow();
   $('stale').scrollIntoView({ block: 'nearest' });
 }
 
-/* what was typed back in the fields, over the passage as reloaded, to save with Next when he chooses */
-function staleBack() {
+/* what was typed back in the fields, over the passage as reloaded, to save with Next when they choose. Words typed or
+   saved in the fields since the card was drawn are replaced only once the researcher says so (savefollow, 16 December 2026) */
+async function staleBack() {
   const row = current();
   if (!S.stale || !S.stale.mine || !row || S.stale.key !== row.key) { hideStale(); return; }
-  const mine = S.stale.mine;
+  const card = S.stale;
+  const mine = card.mine;
+  if (card.base && fieldsNow() !== card.base && !(await askSure(t('distil.save.put_back_ask')))) return;
+  // the card, or the passage, changed while the question was open
+  if (S.stale !== card || current() !== row) return;
   hideStale();
   drawFieldsFrom(row, mine);
   S.dirty = true;
   drawAct();
+}
+
+/* The words under the card let go, on the researcher's own say: the card goes and the fields stay as they are, so
+   there is always a way on that does not put the held words back (savefollow, 16 December 2026) */
+async function staleDrop() {
+  const card = S.stale;
+  if (!card || !card.mine) { hideStale(); return; }
+  if (!(await askSure(t('distil.save.let_go_ask')))) return;
+  if (S.stale === card) hideStale();
 }
 
 /* what was typed saved over the change */
@@ -9871,6 +9977,8 @@ function staleOverwrite() {
 async function skipTurn() {
   const row = current();
   if (!row) return;
+  // Skip is the Next of a passage with nothing written, which a card holding their words stops as Next is stopped
+  if (holdsWords()) { sayHeldNext(); return; }
   try {
     const data = await api('/api/commit', {
       path: S.data.path, sheet: row.sheet, row: row.row, round: row.round,
@@ -12521,6 +12629,9 @@ async function undoStep(backwards) {
   try {
     // an edit can belong to one of Adam's turns, which is not a stop and has nowhere to go to
     if (row && row.stop && (!current() || current().key !== entry.key)) await goTo(row.pos);
+    // the move off the passage was stopped by the card holding their words, and said so. An entry on a turn that is not a
+    // stop (an interviewer note, a turn's text corrected) never leaves the passage, and goes on
+    if (row && row.stop && holdsWords() && (!current() || current().key !== entry.key)) return;
     // the move stays on the passage when its words could not be saved first, a save refused among the reasons, and then
     // nothing is undone: the entry's edit would be made in the fields of the passage in front and saved under this one's
     // row (undoguard, 14 December 2026). An entry that works through the server alone (a replace, a correction, a note)
@@ -12886,6 +12997,9 @@ async function reloadInPlace(land) {
    hands back. A field typed into and not yet saved is saved first, because the reload redraws the
    fields: a server that has not been restarted is asked first, so a 404 leaves everything alone. */
 async function assignApply(req) {
+  // the reload below would put away the card that holds their words (savefollow, 16 December 2026)
+  const held = heldStays();
+  if (held) throw new Error(held);
   const body = { path: S.data.path, sheet: req.sheet, row: req.row, to: req.to, start: req.start, end: req.end };
   if (S.dirty) {
     await api('/api/rows', { ...body, op: 'preview' });
@@ -12923,7 +13037,13 @@ async function runAssign(req) {
 /* Undo puts the rows back from the backup the assignment made, and whatever was written into
    those rows since goes onto the turn it was made on. */
 async function assignRestore(entry) {
-  if (S.dirty) await commit(current(), false);
+  const held = heldStays();
+  if (held) throw new Error(held);
+  if (S.dirty) {
+    await commit(current(), false);
+    // a refused save keeps the words in the fields: the reload below would wipe them (savefollow, 16 December 2026)
+    if (S.dirty) throw new Error(S.refusedWith || t('distil.undo.not_here_undo'));
+  }
   const b = entry.result.block;
   const here = current();
   const data = await api('/api/rows', {
@@ -13060,6 +13180,9 @@ function trimmedLine(data) {
    back, and the turn to land on. The entry keeps the turn he was on and the turn the reload put
    him on, so an undo with no move in between goes back to the turn he cut from. */
 async function trimApply(entry) {
+  // the reload below would put away the card that holds their words (savefollow, 16 December 2026)
+  const held = heldStays();
+  if (held) throw new Error(held);
   if (S.dirty) {
     await commit(current(), false);
     if (S.dirty) throw new Error(t('distil.trim.not_saved'));
@@ -13084,7 +13207,12 @@ async function trimApply(entry) {
 async function trimRestore(entry) {
   const id = entry.result && entry.result.id;
   if (!id) throw new Error(RESTART_LINE);
-  if (S.dirty) await commit(current(), false);
+  const held = heldStays();
+  if (held) throw new Error(held);
+  if (S.dirty) {
+    await commit(current(), false);
+    if (S.dirty) throw new Error(S.refusedWith || t('distil.undo.not_here_undo'));
+  }
   const here = current();
   let data;
   try {
@@ -14916,6 +15044,7 @@ function distilBoot() {
   $('stale-reload').onclick = () => staleReload();
   $('stale-overwrite').onclick = () => staleOverwrite();
   $('stale-back').onclick = () => staleBack();
+  $('stale-drop').onclick = () => staleDrop();
   // the columns' grips and Columns over them (17 October), where Previous and Quote under the fields
   // stood until then: a click on a passage moves, and a quote comes from the toolbar by the words
   $('cols-head').addEventListener('pointerdown', colGripDown);
