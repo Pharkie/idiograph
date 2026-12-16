@@ -512,6 +512,7 @@ AREAS = {
     "a486_team_handover": "idiograph",
     "a487_import_scope": "idiograph",
     "a488_rename_run": "idiograph",
+    "a489_team_placeall": "idiograph",
 }
 
 
