@@ -115,6 +115,10 @@ With no option a command reads every project Idiograph holds that is open to an 
 name a participant by its pseudonym alone. A pseudonym two projects share is refused in one line asking
 for `--project`, and so is `gets` while there are several. `--project "<name>"` takes the project of
 that name, as `cases` prints it, `--root <folder>` the project in that folder, and `--demo` the demo.
+`import`, `qdpx` and `project boards-in` need none of them with several projects open when the file is given by its full
+path: the file says which project it
+belongs to, and the run is kept, with its restore point, in that project's record of agents' changes and can be undone,
+as with one project open.
 The demo is Living with a dog, three invented interviews. It is always open to an agent, and it is the place to
 try a command first. `--demo` alone is the IPA demo. `--demo ta` (or `--demo=ta`) is the thematic analysis
 demo: the same three interviews coded in a thematic analysis project, with its code list and Themes board.

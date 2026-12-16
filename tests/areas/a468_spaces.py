@@ -48,7 +48,7 @@ def test_spaces(scratch: Path):
     shutil.rmtree(base, ignore_errors=True)
     root, config_file = make_project(base, server_mod)
     log = base / "agent-log.json"
-    was = (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH)
+    held_server = (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH)
     kept = (agent_changes.ALL_OPS, os.environ.get(agent_log.PLACE))
     agent_changes.ALL_OPS = None
     os.environ[agent_log.PLACE] = str(log)
@@ -152,7 +152,7 @@ def test_spaces(scratch: Path):
         check("468: Trajectories' notes are not rewritten on a read",
               trajectories.normal({"note": "a   note"}).get("note") == "a   note", "")
     finally:
-        server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = was
+        server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = held_server
         agent_changes.ALL_OPS = kept[0]
         if kept[1] is None:
             os.environ.pop(agent_log.PLACE, None)

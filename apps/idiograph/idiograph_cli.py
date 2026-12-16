@@ -1506,6 +1506,14 @@ def boards_asked(args) -> list | None:
     return out or None
 
 
+def returning_project_of(projects: list[Project], args) -> Project:
+    """The project a copy coming back belongs to, by its file, so that the command runs in that project's scope."""
+    file = Path(str(args.file or "")).expanduser().resolve()
+    if not file.is_file():
+        raise cli.Refused(i18n.t("cli.project_boards_in.that_file_is_not_there"))
+    return returning_project(projects, file)
+
+
 def cmd_project_boards_in(projects: list[Project], args) -> tuple:
     """A shared copy coming back: its boards added to the same participants' boards in the project it was
     sent from, each the next board, not current, named whose and when, as `routes.boards_in` adds them.
@@ -10738,12 +10746,14 @@ def perform(args) -> tuple[dict, list[str]]:
             return cmd_search(projects, closed, args)
         if (args.command, getattr(args, "act", None)) == ("project", "boards-in") and len(projects) > 1:
             # with no project named, the one the copy coming back belongs to
-            return cmd_project_boards_in(projects, args)
+            return run_in_scope(COMMANDS[("project", "boards-in")], returning_project_of(projects, args), args)
         command = COMMANDS[(args.command, getattr(args, "act", None))]
         if len(projects) == 1 and not closed:
             return run_in_scope(command, projects[0], args)
         if args.command in ("import", "qdpx"):
-            return command(import_project(projects, args.file), args)
+            # in the project the file belongs to, as every other single-project command runs, with its restore
+            # point, its line in the record of agents' changes, its undo and its dry-run guard (importscope)
+            return run_in_scope(command, import_project(projects, args.file), args)
         if args.command in ("cases", "validate") or (args.command, getattr(args, "act", None)) == ("agents", "changes"):
             return each_project(projects, closed, command, args)
         if getattr(args, "case", None) or getattr(args, "lpets", None):
