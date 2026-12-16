@@ -505,6 +505,7 @@ AREAS = {
     "a480_removed_by_agent": "idiograph",
     "a481_refresh_copies_toast": "idiograph",
     "a482_table_toggles": "idiograph",
+    "a483_count_every": "idiograph",
 }
 
 

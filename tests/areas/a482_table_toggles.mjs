@@ -152,20 +152,20 @@ try {
   const menu = await p.evaluate(() => ({ head: document.querySelector('#th-viewmenu .view-head').textContent, ticked: document.getElementById('th-view-count').checked,
     words: document.getElementById('th-view-count').closest('label').textContent.trim() }));
   c('its menu holds one tick under Encouragement, ticked on a new install',
-    menu.head === 'Encouragement' && menu.ticked && menu.words === 'The count of what is left after each placing', menu);
+    menu.head === 'Encouragement' && menu.ticked && menu.words === 'The count of what is left', menu);
   const flashed = (left) => p.evaluate((n) => {
     const f = document.getElementById('th-flash');
     f.classList.remove('on'); f.innerHTML = '';
-    thFlash(n);
+    thFlash(n, n + 1);
     return { on: f.classList.contains('on'), text: f.textContent, cheer: cheerOn() };
   }, left);
-  const withCount = await flashed(3);
-  c('with the tick on, a placing shows "3 left"', withCount.on && /3\s*left/.test(withCount.text), withCount);
+  const withCount = await flashed(5);
+  c('with the tick on, a placing shows "5 left"', withCount.on && /5\s*left/.test(withCount.text), withCount);
   await p.wait(600);
   await band(p, 'PETs\' Configure view, new beside Guidance: one tick under Encouragement, the count of what is left after each placing.', 'configure-view.png');
   await p.evaluate(() => { const b = document.getElementById('th-view-count'); b.checked = false; b.dispatchEvent(new Event('change', { bubbles: true })); });
   await p.wait(400);
-  const without = await flashed(3);
+  const without = await flashed(5);
   c('with the tick off, no "N left" shows, and Settings\' Celebrations is as it was', !without.on && without.text === '' && without.cheer === withCount.cheer, without);
   const last = await flashed(0);
   c('the line for the last one and the confetti are left alone', last.on && last.text.length > 0, last);

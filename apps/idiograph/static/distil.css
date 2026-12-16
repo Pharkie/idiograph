@@ -2005,3 +2005,11 @@ button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none;
   .pc-stages { justify-content: flex-start; }
   .st-tp:first-child { padding-left: 0; border-left: 0; }
 }
+
+/* Every 1, 5 or 10, under a count's tick in Configure view (idg-0kv3, Adam's option A of 15 December): three buttons, the
+   one in use pressed, greyed with the tick off */
+.view-every { display: flex; align-items: center; gap: 6px; padding: 2px 10px 6px 32px; font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
+.view-every-btn { min-width: 2.4em; padding: 3px 8px; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 5px; cursor: pointer; }
+.view-every-btn[aria-pressed="true"] { background: var(--paper-sunk); border-color: var(--rule-firm); font-weight: 600; }
+.view-every-btn:disabled { color: var(--ink-faint); cursor: default; }
+.view-every-btn:disabled[aria-pressed="true"] { font-weight: 400; }

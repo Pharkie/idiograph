@@ -141,7 +141,7 @@ function load(paced, decided, recorded = []) {
     const d = here.filter((r) => done.includes(r.number)).length;
     return { sheet, rounds: here.length, done: d, left: here.length - d, minutesLeft: 10 * (here.length - d) };
   });
-  S.data = { config: { work_in_rounds: paced }, rounds, progress: { states, roundsDone: done, roundsLeft: 3 - done.length,
+  S.data = { config: { work_in_rounds: paced, es_count_every: 1 }, rounds, progress: { states, roundsDone: done, roundsLeft: 3 - done.length,
     roundTurns: rounds.map((r) => ({ number: r.number, decided: r.stops.filter((s) => states[`${s.sheet}:${s.row}`] !== 'unvisited').length,
       total: r.stops.length, recorded: recorded.includes(r.number) })),
     sheetRounds, sheetsDone: sheetRounds.filter((x) => x.left === 0).length, sheetsLeft: sheetRounds.filter((x) => x.left > 0).length,

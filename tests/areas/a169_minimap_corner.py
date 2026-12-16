@@ -87,7 +87,7 @@ const box4 = (left, top, right, bottom) => ({ left, top, right, bottom, width: r
 const cls = () => ({ on: new Set(), toggle(c, v) { if (v === undefined) v = !this.on.has(c); if (v) this.on.add(c); else this.on.delete(c); return v; },
   add(c) { this.on.add(c); }, remove(c) { this.on.delete(c); }, contains(c) { return this.on.has(c); } });
 const mk = (id) => ({ id, checked: false, hidden: false, value: '', innerHTML: '', style: {}, classList: cls(), attrs: {}, dataset: {},
-  offsetHeight: 0, offsetWidth: 0, captured: [],
+  offsetHeight: 0, offsetWidth: 0, captured: [], querySelectorAll: () => [],
   setAttribute(k, v) { this.attrs[k] = String(v); }, setPointerCapture(p) { this.captured.push(p); },
   getBoundingClientRect: () => box4(933, 447, 1058, 737) });
 const $ = (id) => els[id] || (els[id] = mk(id));

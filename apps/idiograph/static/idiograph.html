@@ -570,6 +570,13 @@
          confetti and Settings' Celebrations are not touched by it -->
     <div class="view-head" id="view-encourage-head">{{page_idiograph.work.encouragement}}</div>
     <label class="view-row"><input type="checkbox" id="view-count"> {{page_idiograph.work.count_after_passage}}</label>
+    <div class="view-every" id="view-every" role="group" aria-label="{{page_idiograph.work.count_every}}">
+      <span>{{page_idiograph.work.count_every}}</span>
+      <button type="button" class="view-every-btn" data-every="1" aria-pressed="false">1</button>
+      <button type="button" class="view-every-btn" data-every="5" aria-pressed="true">5</button>
+      <button type="button" class="view-every-btn" data-every="10" aria-pressed="false">10</button>
+      <span>{{page_idiograph.work.count_every_after}}</span>
+    </div>
     <div class="row-menu-rule" role="separator"></div>
     <label class="view-row"><input type="checkbox" id="view-larger"> {{page_idiograph.work.larger_current_passage}}</label>
     <div class="row-menu-rule" role="separator"></div>
@@ -783,6 +790,13 @@
   <div class="row-menu view-menu" id="th-viewmenu" role="group" aria-label="{{page_idiograph.work.view}}" hidden>
     <div class="view-head" id="th-view-encourage-head">{{page_idiograph.work.encouragement}}</div>
     <label class="view-row"><input type="checkbox" id="th-view-count"> {{themes.view.count_left}}</label>
+    <div class="view-every" id="th-view-every" role="group" aria-label="{{themes.view.count_every}}">
+      <span>{{themes.view.count_every}}</span>
+      <button type="button" class="view-every-btn" data-every="1" aria-pressed="false">1</button>
+      <button type="button" class="view-every-btn" data-every="5" aria-pressed="true">5</button>
+      <button type="button" class="view-every-btn" data-every="10" aria-pressed="false">10</button>
+      <span>{{themes.view.count_every_after}}</span>
+    </div>
   </div>
   <div class="row-menu view-menu th-smenu" id="th-smenu" role="group" aria-label="{{page_idiograph.screens.status_bar}}" hidden></div>
   <!-- the close pairs' gap (20 October): the five gaps, the one in use ticked, and the pairs marked Not the

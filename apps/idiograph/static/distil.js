@@ -6774,6 +6774,12 @@ function drawViewMenu() {
   const cfg = viewConfig();
   $('view-larger').checked = largerPassage(cfg);
   $('view-count').checked = !(S.data && S.data.config && S.data.config.es_count === false);
+  // the Every row under it: the one in use pressed, the three disabled while the tick is off (idg-0kv3)
+  const everyNow = ((c) => (c === 1 || c === 10 ? c : 5))(S.data && S.data.config && S.data.config.es_count_every);
+  $('view-every').querySelectorAll('[data-every]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.every) === everyNow));
+    b.disabled = !$('view-count').checked;
+  });
   const rounds = roundsOn(cfg || {});
   const p = project();
   const fixed = !p || !!p.demo;
@@ -9989,6 +9995,8 @@ function flashCount(on = true) {
   }
   const word = countWord(place, total);
   if (!word) return;
+  // a plain place shows at the multiples of Every alone, Halfway and Last one at their own moments (idg-0kv3)
+  if (word === `${place} / ${total}` && place % ((c) => (c === 1 || c === 10 ? c : 5))(S.data && S.data.config && S.data.config.es_count_every) !== 0) return;
   const flash = $('count-flash');
   flash.innerHTML = (word === `${place} / ${total}` ? `${place}<span class="count-of"> / ${total}</span>` : esc(word)) + roundLine;
   // the class is taken off and put back, so a flash still showing starts again from the top
@@ -15137,6 +15145,10 @@ function distilBoot() {
     const back = () => { viewMenu(false); $('btn-view').focus(); };
     if (menuKeys(e, $('view-menu'), back)) return;
     if (e.key === 'Tab') back();
+  });
+  $('view-every').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-every]');
+    if (b && !b.disabled) setView('es_count_every', Number(b.dataset.every));
   });
   $('view-menu').addEventListener('change', (e) => {
     if (e.target.id === 'view-larger') setView('larger_passage', $('view-larger').checked);

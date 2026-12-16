@@ -4868,6 +4868,10 @@ function thViewWire() {
   $('th-viewmenu').addEventListener('change', (e) => {
     if (e.target.id === 'th-view-count') thStatusSave('board_count', $('th-view-count').checked);
   });
+  $('th-view-every').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-every]');
+    if (b && !b.disabled) thStatusSave('board_count_every', Number(b.dataset.every));
+  });
 }
 
 /* Guidance on the bar: the sidebar opened on its Guidance tab, and shut again while it shows it, the sidebar and
@@ -4903,7 +4907,8 @@ async function thStatusSave(key, value, more = {}) {
   if (key === 'palette_place' || key === 'palette_docked') thPalettePlace(); else if (key === 'arrange_way') thPaletteState();
   else if (key === 'card_quotes' || key === 'card_quotes_full' || key === 'card_text_short' || key === 'card_notes' || key === 'card_compact') thQuotesDraw();
   else if (key === 'close_pairs' || key === 'close_gap') thCloseDraw();
-  else if (key === 'table_unplaced' || key === 'table_binned') { thTableToggleDraw(); thTableDraw(); } else thStatusDraw();
+  else if (key === 'table_unplaced' || key === 'table_binned') { thTableToggleDraw(); thTableDraw(); }
+  else if (key === 'board_count' || key === 'board_count_every') { if ($('th-view-every')) thViewEveryDraw(); } else thStatusDraw();
   if (TH.smenu) thStatusMenuDraw();
   if (TH.cpmenu) thCloseMenuDraw();
   try {
@@ -6645,7 +6650,7 @@ function thMomentum(before) {
     if (TH.meta.placed_once) return;
     TH.meta.placed_once = true;
   }
-  thFlash(left);
+  thFlash(left, was);
   if (left === 0) confetti(3);
 }
 
@@ -6659,15 +6664,30 @@ function thViewMenu(open) {
   btn.setAttribute('aria-expanded', String(!!open));
   if (!open) return;
   $('th-view-count').checked = !(TH.config && TH.config.board_count === false);
+  thViewEveryDraw();
   const box = btn.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(box.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${box.bottom + 8}px`;
 }
 
-function thFlash(left) {
+/* the Every row of Configure view drawn: the one in use pressed, all three greyed while the tick is off */
+function thViewEveryDraw() {
+  const on = !(TH.config && TH.config.board_count === false);
+  const c = TH.config && TH.config.board_count_every;
+  const every = c === 1 || c === 10 ? c : 5;
+  $('th-view-every').querySelectorAll('[data-every]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.every) === every));
+    b.disabled = !on;
+  });
+}
+
+function thFlash(left, was = left + 1) {
   if (!cheerOn() || thCalm()) return;
   // "N left" is taken away by Configure view's tick for it (idg-6e0), the line for the last one and the confetti staying
   if (left !== 0 && TH.config && TH.config.board_count === false) return;
+  // and shows only where what is left reaches or passes a multiple of Every (idg-0kv3): from 37 with 5 at 35, 30 ... 5, and
+  // three placed at once from 37 at 34, which passes 35
+  if (left !== 0) { const c = TH.config && TH.config.board_count_every; const n = c === 1 || c === 10 ? c : 5; if (Math.ceil(left / n) * n >= was) return; }
   const flash = $('th-flash');
   const last = left === 0;
   flash.innerHTML = last ? (TH.mode === 'gets' ? t('themes.flash.every_pet') : t('themes.flash.every_statement')) : t('themes.flash.left_html', { n: left });

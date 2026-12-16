@@ -252,7 +252,7 @@ def test_round_markers(scratch):
         "const clear = () => { for (const e of Object.values(els)) { e.set.clear(); e.ops.length = 0; e.innerHTML = ''; } };\n"
         "const progress = (done, states, recorded) => ({ roundsDone: done, states: states || {}, complete: null,\n"
         "  roundTurns: ROUNDS.map((r) => ({ number: r.number, decided: 0, total: r.stops.length, recorded: (recorded || []).includes(r.number) })) });\n"
-        "S.data = { rounds: ROUNDS, progress: progress([]), config: { work_in_rounds: true } };\n"
+        "S.data = { rounds: ROUNDS, progress: progress([]), config: { work_in_rounds: true, es_count_every: 1 } };\n"
         "const n1 = ROUNDS[0].stops.length;\n"
         "const out = {};\n"
         "(async () => {\n"

@@ -150,7 +150,7 @@ const cls = () => ({ on: new Set(), toggle(c, v) { if (v === undefined) v = !thi
   contains(c) { return this.on.has(c); } });
 const mk = (id) => ({ id, checked: false, hidden: false, disabled: false, value: '', style: {}, classList: cls(), attrs: {}, innerHTML: '', options: [],
   setAttribute(k, v) { this.attrs[k] = v; }, getBoundingClientRect: () => ({ right: 900, bottom: 40 }), offsetWidth: 200,
-  label: { classList: cls() }, closest() { return this.label; } });
+  label: { classList: cls() }, closest() { return this.label; }, querySelectorAll: () => [] });
 const $ = (id) => els[id] || (els[id] = mk(id));
 const window = { innerWidth: 1280 };
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));

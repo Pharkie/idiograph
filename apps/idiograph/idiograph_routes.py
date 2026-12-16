@@ -13483,6 +13483,10 @@ SETTINGS_DEFAULTS = (
         # kept; the confetti and Settings' Celebrations are not touched by it
         "es_count": True,
         "board_count": True,
+        # how often each count shows, every 1, 5 or 10 placed or passages (idg-0kv3, Adam on 15 December: option A), 5 on a
+        # new install and for settings kept before; anything but 1, 5 or 10 reads as 5
+        "es_count_every": 5,
+        "board_count_every": 5,
         # the Trajectories screen's status bar (trajbuild2, 10 November 2026): its key quotes off, short (three
         # lines) or full, Short on a new install, and Notes, each participant's note, off on a new install
         "traj_quotes": "short",
@@ -13531,6 +13535,11 @@ SETTINGS_DEFAULTS = (
 OWN_DEFAULTS = {key: value for _before, block in SETTINGS_DEFAULTS for key, value in block.items()}
 
 
+def count_every(value) -> int:
+    """How often a count shows: 1, 5 or 10, anything else (a string, a bool, 7) read as 5."""
+    return value if type(value) is int and value in (1, 5, 10) else 5
+
+
 def read_settings(cfg: dict, saved: dict) -> None:
     """Idiograph's own settings as the family's `merge_config` reads them from the file (the family codebase's
     fourth build, 22 October 2026, from it), each in place: the nudges over their defaults, the statements screen's columns, and the boards' quotes, notes, close pairs, toolbar and arrange
@@ -13558,6 +13567,8 @@ def read_settings(cfg: dict, saved: dict) -> None:
     cfg["es_quotes"] = saved.get("es_quotes") is not False
     for name in ("table_unplaced", "table_binned", "es_count", "board_count"):
         cfg[name] = saved.get(name) is not False
+    for name in ("es_count_every", "board_count_every"):
+        cfg[name] = count_every(saved.get(name))
     cfg["traj_quotes"] = saved.get("traj_quotes") if saved.get("traj_quotes") in ("off", "short", "full") else "short"
     cfg["traj_notes"] = saved.get("traj_notes") is True
     cfg["close_pairs"] = saved.get("close_pairs") is True
@@ -13605,6 +13616,9 @@ def save_settings(cfg: dict, body: dict) -> None:
                  "table_unplaced", "table_binned", "es_count", "board_count"):
         if name in body:
             cfg[name] = bool(body[name])
+    for name in ("es_count_every", "board_count_every"):
+        if name in body:
+            cfg[name] = count_every(body[name])
     if body.get("traj_quotes") in ("off", "short", "full"):
         cfg["traj_quotes"] = body["traj_quotes"]
     # the close pairs' gap, one of the menu's, anything else read as the minute
@@ -13954,7 +13968,7 @@ OWN_SETTINGS = ("interviewer", "round_minutes", "daily_target", "ai_prompt", "pe
                 "export_stacked", "export_for_sending", "export_descriptions", "export_portrait",
                 "export_participants", "card_quotes", "card_quotes_full", "card_text_short",
                 "es_quotes", "close_pairs", "traj_quotes", "traj_notes",
-                "table_unplaced", "table_binned", "es_count", "board_count",
+                "table_unplaced", "table_binned", "es_count", "board_count", "es_count_every", "board_count_every",
                 "close_gap", "status_counts", "palette_place", "palette_docked", "arrange_way", "minimap",
                 "statements_columns", "columns_hidden", "columns_stacked", "stack_top", "stack_split")
 

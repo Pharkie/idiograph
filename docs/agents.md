@@ -1729,7 +1729,8 @@ same save, so an agent sets a quote as before, with `turn write` and its pairs, 
 Quotes on its status bar, whole or folded to a line, is a view kept in the settings as `es_quotes`, never
 in the workbook. The same holds for the Table view's Unplaced and Set aside toggles (`table_unplaced`, `table_binned`) and for
 the ticks in Configure view that hide the count after each passage and the "N left" after each placing (`es_count`,
-`board_count`): they are views of the screen, kept in the settings, and no agent reads or sets them. An agent's export takes
+`board_count`) and the rows under them that say how often each shows, every 1, 5 or 10 (`es_count_every`, `board_count_every`,
+5 unless the file holds 1 or 10): they are views of the screen, kept in the settings, and no agent reads or sets them. An agent's export takes
 its own `--not-placed` and `--binned`, whatever the toggles show.
 
 A new board, from a plain structure:
