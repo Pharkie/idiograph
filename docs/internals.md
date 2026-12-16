@@ -1778,7 +1778,7 @@ where the Current board or the board named places it, with its label's export la
 and label, and `open`, the tool, its inputs and the command line that read it whole. A page holds `--limit` hits,
 25 by default and 200 at most, and `more` is the offset of the next, passed back as `--more`. It only reads. `board export --word` and `--pdf` are the exports it makes, the PETs screen's Word
 document through `themes_word.write` and the table of PETs' PDF through `print_pdf.write` (Typst since typst5), with `--dry-run` and no `--note`, since they change nothing he
-made, and never over a file, a PDF over its own name only with `--replace`. The PDF goes beside the workbook
+made, and never over a file, a PDF over its own name only with `--replace`. An export's `--replace` (any of them, Word, PDF, canvas, CSV) puts the old file in the Trash first through `trash.replace_with` (documents.place, print_pdf.place, canvas_out.write), refusing with `trash.file_failed` and the old file untouched when the move fails, and `agent_changes.through` collects what it moved (`trash.collect`) into a line of the record naming the path and where it went (`replaced`, exportguard, 16 December 2026), no restore point holding it; a dry run moves and records nothing, and the app's own Export has no `replace`. The PDF goes beside the workbook
 as on 19 October, or where `--out` names (20 October, `print_pdf.where_to`), a folder or a file ending .pdf,
 `--board-note` the print view's Board note. `gets export`, MCP's
 `gets_export`, is the GETs screen's print card as a PDF, `print_pdf.write_gets` typesetting `gets_print.typst_data` with

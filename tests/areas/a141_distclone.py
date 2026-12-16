@@ -76,7 +76,8 @@ def test_distclone(scratch):
             (tool / name).chmod(0o755)
     stub(repo_root.joinpath(".venv", *inside))
     stub(copy_tool.joinpath(".venv", *inside))
-    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("IDIOGRAPH_")}
+    # every IDIOGRAPH_ setting dropped but the suite's Trash flag, so a child never reaches the real Bin (exportguard2)
+    clean_env = {k: v for k, v in os.environ.items() if not k.startswith("IDIOGRAPH_") or k == "IDIOGRAPH_SUITE_TRASH"}
 
     def sh(*args, path: str | None = None, cwd: Path = base):
         env = dict(clean_env, PATH=path) if path is not None else clean_env

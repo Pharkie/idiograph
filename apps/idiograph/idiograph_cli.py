@@ -704,6 +704,20 @@ def cmd_trajectories_apply(p: Project, args) -> tuple:
 
 # ------------------------------------------------- the exports no screen had before (exportnew, 16 November 2026)
 
+def trashed_of(made: dict) -> dict:
+    """Where an export put the old file it took the place of, for an answer: {"trashed": {"where", "at"}}, or nothing."""
+    return {"trashed": made["trashed"]} if made.get("trashed") else {}
+
+
+def replaced_said(dry_run: bool) -> str:
+    """What an export that takes the place of a file already there says: the old file goes to the Trash first
+    (exportguard, 16 December 2026), which a dry run only says it would do."""
+    import trash
+    if dry_run:
+        return i18n.t("cli.said.it_would_take_the_place_of_the_old_to_trash", where=trash.where())
+    return i18n.t("cli.said.it_took_the_place_of_the_old_to_trash", where=trash.where())
+
+
 def document_format(args, formats: tuple) -> str:
     """The format a document export's flags ask for, a PDF unless --word or --csv, one of them alone."""
     asked = [f for f in ("word", "csv") if getattr(args, f, False)]
@@ -723,13 +737,13 @@ def document_export(p: Project, args, kind: str, body: dict, where: Path, said) 
     except (WorkbookError, srv.OutsideRoot) as exc:
         raise cli.Refused(str(exc)) from None
     dated = i18n.t("cli.said.the_plain_name_was_taken_so") if made["dated"] else ""
-    if made.get("replaced"):
-        dated = i18n.t("cli.said.it_took_the_place_of_the")
+    if made.get("replaced") and (args.dry_run or made.get("trashed")):
+        dated = replaced_said(args.dry_run)
     head = i18n.t("cli.said.dry_run_nothing_was_written_it") if args.dry_run else "Wrote"
     text = i18n.t("cli.documents.in", head=head, name=made["name"], folder=made["folder"], said=said(made["counts"]),
                   dated=dated)
     out = {"file": made["name"], "path": made["path"], "folder": made["folder"], "format": fmt, "dated": made["dated"],
-           "replaced": bool(made.get("replaced")), "counts": made["counts"], "said": text,
+           "replaced": bool(made.get("replaced")), **trashed_of(made), "counts": made["counts"], "said": text,
            **{k: v for k, v in body.items() if k not in ("format", "out", "replace", "dry_run")}}
     return (dict(out, dry_run=True) if args.dry_run else out), [text]
 
@@ -3164,14 +3178,14 @@ def cmd_board_export(p: Project, args) -> tuple:
     counts = made["counts"]
     said = (i18n.t("cli.board_export.placed_not_placed_and_in_the", pets=i18n.t("cli.n.pet", n=counts['pets']), statements=i18n.t("cli.n.statement", n=counts['statements']), not_placed=counts['not_placed'], discarded=counts['discarded']))
     dated = i18n.t("cli.said.the_plain_name_was_taken_so") if made["dated"] else ""
-    if made.get("replaced"):
-        dated = i18n.t("cli.said.it_took_the_place_of_the")
+    if made.get("replaced") and (args.dry_run or made.get("trashed")):
+        dated = replaced_said(args.dry_run)
     if args.dry_run:
         text = i18n.t("cli.board_export.dry_run_nothing_was_written_it", name=made['name'], where=where, said=said, dated=dated)
     else:
         text = i18n.t("cli.board_export.wrote", name=made['name'], where=where, said=said, dated=dated)
     out = {"case": b["case"], "board": made["version"]["id"], "name": made["version"]["name"], "file": made["name"],
-           "format": "pdf" if pdf else "word", "dated": made["dated"], "replaced": bool(made.get("replaced")),
+           "format": "pdf" if pdf else "word", "dated": made["dated"], "replaced": bool(made.get("replaced")), **trashed_of(made),
            "for_sending": ticks["sending"], "portrait": portrait, "counts": counts, "labels": labels, "said": text}
     if pdf:
         out.update(path=made["path"], folder=made["folder"], board_note=bool(getattr(args, "board_note", False)),
@@ -3191,8 +3205,8 @@ def canvas_refused(args, flags) -> None:
 def canvas_said(made: dict, where: str, dry_run: bool) -> str:
     """The line a canvas export says."""
     dated = i18n.t("cli.said.the_plain_name_was_taken_so") if made["dated"] else ""
-    if made.get("replaced"):
-        dated = i18n.t("cli.canvas_said.it_took_the_place_of_the", upper=made['kind'].upper())
+    if made.get("replaced") and (dry_run or made.get("trashed")):
+        dated = replaced_said(dry_run)
     if dry_run:
         return i18n.t("cli.canvas_said.dry_run_nothing_was_written_it", name=made['name'], where=where, dated=dated)
     size = i18n.t("cli.canvas_said.by_pixels", pixels=made['pixels'][0], pixels2=made['pixels'][1]) if made.get("pixels") else ""
@@ -3232,7 +3246,7 @@ def board_canvas(p: Project, args) -> tuple:
     text = canvas_said(made, where, args.dry_run)
     out = {"case": b["case"], "board": str(board.get("id") or ""), "name": board.get("name") or themes.FIRST_NAME,
            "file": made["name"], "path": made["path"], "folder": made["folder"], "format": kind, "canvas": True,
-           "dated": made["dated"], "replaced": bool(made.get("replaced")), "said": text,
+           "dated": made["dated"], "replaced": bool(made.get("replaced")), **trashed_of(made), "said": text,
            **{k: made[k] for k in ("bytes", "pixels") if k in made}}
     return (dict(out, dry_run=True) if args.dry_run else out), [text]
 
@@ -3315,14 +3329,14 @@ def cmd_gets_export(p: Project, args) -> tuple:
         said = i18n.t("cli.gets_export.lpets_at", lpets=i18n.t("cli.n.lpet", n=c["gets"]),
                       timepoints=i18n.t("cli.n.timepoint", n=c["participants"]))
     dated = i18n.t("cli.said.the_plain_name_was_taken_so") if made["dated"] else ""
-    if made.get("replaced"):
-        dated = i18n.t("cli.said.it_took_the_place_of_the")
+    if made.get("replaced") and (args.dry_run or made.get("trashed")):
+        dated = replaced_said(args.dry_run)
     head = i18n.t("cli.said.dry_run_nothing_was_written_it") if args.dry_run else "Wrote"
     text = i18n.t("cli.gets_export.in", head=head, name=made['name'], folder=made['folder'], gets_what=print_pdf.gets_what(made['what']), said=said, dated=dated)
     out = {"board": made["version"]["id"], "name": made["version"]["name"], "file": made["name"], "path": made["path"],
            "folder": made["folder"], "format": "pdf", "what": made["what"], "detail": made["detail"],
            "notes": made["notes"], "get": made["get"], "for_sending": bool(getattr(args, "for_sending", False)),
-           "participants": people is not None, "dated": made["dated"], "replaced": bool(made.get("replaced")),
+           "participants": people is not None, "dated": made["dated"], "replaced": bool(made.get("replaced")), **trashed_of(made),
            "counts": c, "said": text}
     return (dict(out, dry_run=True) if args.dry_run else out), [text]
 
@@ -3405,7 +3419,7 @@ def gets_canvas(p: Project, args, board: dict) -> tuple:
     text = canvas_said(made, f"in {made['folder']}", args.dry_run)
     out = {"board": str(board.get("id") or ""), "name": name, "file": made["name"], "path": made["path"],
            "folder": made["folder"], "format": kind, "canvas": True, "notes": bool(getattr(args, "notes", False)),
-           "dated": made["dated"], "replaced": bool(made.get("replaced")), "said": text,
+           "dated": made["dated"], "replaced": bool(made.get("replaced")), **trashed_of(made), "said": text,
            **{k: made[k] for k in ("bytes", "pixels") if k in made}}
     return (dict(out, dry_run=True) if args.dry_run else out), [text]
 

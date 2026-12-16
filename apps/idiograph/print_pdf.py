@@ -20,7 +20,6 @@ Word document's do. The workbook, the themes file and the GETs file are only rea
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime
 from pathlib import Path
 
@@ -28,6 +27,7 @@ import i18n
 import themes as th
 import themes_print
 import themes_word
+import trash
 from workbook import WorkbookError
 
 
@@ -89,8 +89,9 @@ def place(folder: Path, stem: str, replace: bool, now: datetime, dry_run: bool, 
     if replace:
         part = folder / f".{stem}.pdf.part"
         part.write_bytes(data)
-        os.replace(part, path)
-        return out
+        # an old file there goes to the Trash first, and when it cannot nothing is replaced (exportguard)
+        old = trash.replace_with(part, path)
+        return dict(out, trashed=trash.trashed(old)) if old else out
     while True:
         try:
             # opened only when no file has the name, so a file there is never written over

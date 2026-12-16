@@ -61,6 +61,7 @@ import os
 import re
 import secrets
 import shutil
+import sys
 import tempfile
 import time
 import zlib
@@ -1419,21 +1420,39 @@ def through(p, args, run_op, writes: frozenset):
                 got = read_in(root, rel)
                 if got is not None and list(got[1]) == list(st):
                     unread[rel] = got[0]
+        import trash
+        replaced = None
         try:
-            answer, lines = run_op(args)
+            # an export that takes the place of a file moves the old one to the Trash first (exportguard), and
+            # which files it moved is what the line below names
+            with trash.collect() as replaced:
+                answer, lines = run_op(args)
         except BaseException:
-            after = tracked(root, since=before)
-            if moved(before, after):
-                # a write that failed part way: the run kept, so what it wrote can be undone
+            try:
+                after = tracked(root, since=before)
+                if moved(before, after) or replaced:
+                    # a write that failed part way: the run kept, so what it wrote can be undone
+                    if fresh:
+                        keep_run(root, run)
+                    settle(root, run, foreign, before, after, standing)
+                    if replaced:
+                        # the old file already in the Trash is still named, though the export did not finish
+                        e = append(root, noting_replaced(entry_for(p, args, run, {}, moved(before, after), []), replaced,
+                                                         root, case_names(p), words_of(root, args)))
+                        run.setdefault("steps", {})[e["id"]] = {}
+                        run["changes"] = int(run.get("changes") or 0) + 1
+                        save_run(root, run)
+            except Exception as exc:  # noqa: BLE001 (the record failing never takes the write's own error's place)
+                # said where it can be read, as the Trash move itself is, so a moved file is never passed over unnamed
+                print(f"The record of agents' changes could not be written after a failed write: "
+                      f"{type(exc).__name__}: {srv.display_path(str(exc))}", file=sys.stderr, flush=True)
+            finally:
                 if fresh:
-                    keep_run(root, run)
-                settle(root, run, foreign, before, after, standing)
-            if fresh:
-                let_go(run)
+                    let_go(run)
             raise
         after = tracked(root, since=before)
         changed = moved(before, after)
-        if not changed and not reason_alone(args, answer):
+        if not changed and not reason_alone(args, answer) and not replaced:
             # it wrote nothing of the project's: no line, and a new run no restore point, nothing left behind. A turn
             # skip's reason for passages decided already is the one line with no file (skipreason): its step holds
             # no file, so its undo puts nothing back
@@ -1449,7 +1468,8 @@ def through(p, args, run_op, writes: frozenset):
         # changed is changed, never "made" again (lowsE, 21 November 2026)
         made = [f for f in changed if f not in before]
         step = step_of(root, changed, before, known, unread)
-        e = append(root, entry_for(p, args, run, answer, changed, made))
+        entry = entry_for(p, args, run, answer, changed, made)
+        e = append(root, noting_replaced(entry, replaced, root, case_names(p), words_of(root, args)) if replaced else entry)
         run.setdefault("steps", {})[e["id"]] = step
         run["changes"] = int(run.get("changes") or 0) + 1
         if e.get("reason") and isinstance(answer, dict):
@@ -1459,6 +1479,79 @@ def through(p, args, run_op, writes: frozenset):
             run["folder_renamed"] = True
         save_run(root, run)
     return answer, lines
+
+
+def words_of(root, args) -> list:
+    """The real names no line of the record may hold: the ones `hide_request` kept on the op, or read now."""
+    got = getattr(args, "secret_words", None)
+    return list(got) if got is not None else secret_words(root, args)
+
+
+def under(path, root) -> Path | None:
+    """`path` from `root`'s folder when it lies inside it, else None. A path that names the folder in other letter case,
+    as a Mac's disk allows, is inside too: each folder above it is asked whether it is the root itself (exportguard2)."""
+    try:
+        path, root = Path(path).resolve(), Path(root).resolve()
+    except OSError:
+        return None
+    try:
+        return path.relative_to(root)
+    except ValueError:
+        pass
+    for above in path.parents:
+        try:
+            if os.path.samefile(above, root):
+                return path.relative_to(above)
+        except OSError:
+            continue
+    return None
+
+
+def shown_path(root, path: str, names: dict, words) -> str:
+    """A file's path as the record says it: inside the project from the project's folder, its case folder by the
+    participant's pseudonym and never its second name, and a path outside it with each case folder in it by its
+    pseudonym too (`srv.display_path`) and each real name taken out, as every other field of a line is (namesop)."""
+    rel = under(path, root) if root is not None else None
+    if rel is None:
+        return agent_log.hidden_words(srv.display_path(str(path or "")), words)
+    parts = list(rel.parts)
+    if len(parts) > 1:
+        import gets as gets_mod
+        parts[0] = names.get(parts[0]) or gets_mod.who(srv.display_case(parts[0]))
+    return agent_log.hidden_words("/".join(parts), words)
+
+
+def noting_replaced(entry: dict, replaced: list, root=None, names: dict | None = None, words=()) -> dict:
+    """A line of the record said to name the files an export took the place of, each by its path and where in the
+    Trash the old one went (exportguard, 16 December 2026): `replaced` on the line, and its `what_changed` saying so
+    after whatever else the change did. Paths are shown as the record shows every name (`shown_path`). A line with
+    no file of the project is a Trash case, as a project's removal is: its undo is to take the file out of the Trash."""
+    names = names or {}
+    shown = [{"path": shown_path(root, r["path"], names, words), "where": r["where"],
+              "kept_at": agent_log.hidden_words(srv.display_path(r.get("kept_at") or ""), words)} for r in replaced]
+    said = " ".join(i18n.t("agentchanges.export_replaced", path=r["path"], where=r["where"]) +
+                    (" " + i18n.t("agentchanges.export_replaced_at", at=r["kept_at"]) if r["kept_at"] else "")
+                    for r in shown)
+    out = dict(entry, replaced=shown,
+               what_changed=f"{entry['what_changed']} {said}" if entry.get("files") else said)
+    if not entry.get("files"):
+        out["undo_with"] = {"run": entry["run"], "trash": True, "command": ""}
+    return out
+
+
+def export_trash_lines(root, run_id: str, ids=None) -> list:
+    """For an undo, one line for each file an export of the run took the place of (the lines `ids` when given): the
+    old file is in the Trash, and nothing of the project's puts it back."""
+    out = []
+    for e in read(root):
+        if str(e.get("run") or "") != str(run_id) or not e.get("replaced"):
+            continue
+        if ids is not None and str(e.get("id") or "").lower() not in ids:
+            continue
+        for r in e["replaced"]:
+            at = " " + i18n.t("trash.at", at=r["kept_at"]) if r.get("kept_at") else ""
+            out.append(i18n.t("agentchanges.undo.export_trash", path=r["path"], where=r["where"], at=at))
+    return out
 
 
 def settle(root, run: dict, foreign: set, before: dict, after: dict, standing: dict | None = None) -> list:
@@ -1858,6 +1951,14 @@ def undo_run(p, args) -> tuple:
             lines.append("  " + i18n.t("agentchanges.undo.back", what=answer["back_said"]))
         if gone:
             lines.append("  " + i18n.t("agentchanges.undo.gone", what=answer["gone_said"]))
+        trashed = export_trash_lines(root, run["id"])
+        if trashed and not (back or gone):
+            raise cli.Refused(i18n.t("agentchanges.undo.export_nothing", id=run["id"]), *trashed)
+        # a run that also replaced a file with an export: its project files go back, and the old file stays in the
+        # Trash, which the answer says, its lines and `in_trash` both (exportguard2)
+        lines.extend("  " + t for t in trashed)
+        if trashed:
+            answer["in_trash"] = trashed
         if args.dry_run:
             return answer, lines
         if not (back or gone):
@@ -1990,6 +2091,9 @@ def undo_changes(p, args) -> tuple:
                 raise cli.Refused(i18n.t("agentchanges.undo_change.already", id=e["id"], by=alone[e["id"]]["run"]))
             if run is not None and run.get("undone"):
                 raise cli.Refused(i18n.t("agentchanges.undo_change.run_undone", id=e["id"], run=run["id"]))
+            if e.get("replaced") and not e.get("files"):
+                raise cli.Refused(i18n.t("agentchanges.undo.export_nothing", id=e["id"]),
+                                  *export_trash_lines(root, e.get("run"), {str(e["id"]).lower()}))
             if not undoable(step) or e.get("op") == "participant rename":
                 raise cli.Refused(i18n.t("agentchanges.undo_change.no_copies", id=e["id"], run=e.get("run") or ""))
             todo.append((e, run, step))

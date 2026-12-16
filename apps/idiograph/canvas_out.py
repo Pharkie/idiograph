@@ -13,7 +13,6 @@ picture is the board at its own size at twice its scale, so a slide or a thesis 
 """
 from __future__ import annotations
 
-import os
 import re
 import struct
 from datetime import datetime
@@ -23,6 +22,7 @@ import boot
 import i18n
 import print_pdf
 import themes_word
+import trash
 from workbook import WorkbookError
 
 KINDS = ("pdf", "png")
@@ -73,8 +73,9 @@ def write(made: dict, data: bytes) -> dict:
     if made.get("replaced"):
         part = path.with_name(f".{path.name}.part")
         part.write_bytes(data)
-        os.replace(part, path)
-        return made
+        # an old file there goes to the Trash first, and when it cannot nothing is replaced (exportguard)
+        old = trash.replace_with(part, path)
+        return dict(made, trashed=trash.trashed(old)) if old else made
     folder, stem, ext = path.parent, path.stem, path.suffix
     while True:
         try:

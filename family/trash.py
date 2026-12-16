@@ -15,6 +15,8 @@ settings, never in a project.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import ctypes
 import ctypes.util
 import json
@@ -41,6 +43,10 @@ RECORD_SUFFIX = ".removed.jsonl"
 LAST_PATH = ""
 # a removal by an agent shows on Home this many days, then only the record keeps it
 RECENT_DAYS = 30
+# set by the suite's runner for the whole run, in this process and every child: `move` then refuses the real Trash
+SUITE_FLAG = "IDIOGRAPH_SUITE_TRASH"
+# what `move` refused while the suite ran, which the runner fails on
+BLOCKED: list = []
 # held while a move to the Trash and the reading of where it went run, so two removals never swap their places
 MOVE_LOCK = threading.Lock()
 
@@ -149,7 +155,13 @@ def busy(folder: Path) -> bool:
 
 def move(folder: Path) -> str:
     """The folder put in the system's Trash, never deleted. Answers where it went, the Trash's own name. A move
-    the system refuses raises its reason, and the folder stays where it was."""
+    the system refuses raises its reason, and the folder stays where it was. While the suite runs (`SUITE_FLAG`, which
+    its runner sets) this is never reached for real: the system finds the Bin by the user's account, not by HOME, so
+    a check that got here would move a scratch file into the person's own Bin. It is refused and counted in `BLOCKED`,
+    and the runner fails on any."""
+    if os.environ.get(SUITE_FLAG):
+        BLOCKED.append(str(folder))
+        raise OSError("the suite never moves anything to the real Trash")
     if PLATFORM == "darwin":
         _mac(folder)
     elif PLATFORM == "win32":
@@ -234,7 +246,7 @@ def _freedesktop(folder: Path, home: Path | None = None) -> None:
     home = home or Path.home()
     data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
     folder = Path(folder)
-    dev = folder.stat().st_dev
+    dev = folder.lstat().st_dev
     can = data / "Trash"
     try:
         can.mkdir(parents=True, exist_ok=True)
@@ -265,7 +277,7 @@ def _freedesktop(folder: Path, home: Path | None = None) -> None:
         break
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("[Trash Info]\nPath={}\nDeletionDate={}\n".format(
-            quote(str(folder.resolve()), safe="/"), time.strftime("%Y-%m-%dT%H:%M:%S")))
+            quote(os.path.abspath(folder), safe="/"), time.strftime("%Y-%m-%dT%H:%M:%S")))
     try:
         os.rename(folder, files / name)
     except OSError:
@@ -273,6 +285,101 @@ def _freedesktop(folder: Path, home: Path | None = None) -> None:
         raise
     global LAST_PATH
     LAST_PATH = str(files / name)
+
+
+# ------------------------------------------------------------------ a file an agent's export took the place of
+
+# the files an agent's export put in the Trash while one runs, collected by `collect` so the record of agents'
+# changes can name them (exportguard, 16 December 2026)
+REPLACED: contextvars.ContextVar = contextvars.ContextVar("trash_replaced", default=None)
+
+
+@contextlib.contextmanager
+def collect():
+    """A list that fills with each file `replace_with` moves to the Trash inside the block: {"path", "kept_at", "where"}."""
+    got: list = []
+    token = REPLACED.set(got)
+    try:
+        yield got
+    finally:
+        REPLACED.reset(token)
+
+
+def shown(path) -> str:
+    """A path as a line, an answer or the log says it: each case folder in it by its pseudonym alone, never its second
+    name (`server.display_path`), whether the path is inside a project or not (exportguard2)."""
+    import server
+    return server.display_path(str(path or ""))
+
+
+def trashed(old: dict) -> dict:
+    """An export's answer of where the old file it took the place of went: {"where", "at"}, `at` as `shown` says it."""
+    return {"where": old["where"], "at": shown(old["kept_at"])}
+
+
+def file_away(path) -> str:
+    """One file moved to the system's Trash, never deleted, answering where in it the file went ("" where the system
+    does not say). A move the system refuses is a plain line of its own and the file stays where it was; the
+    system's own words go to the log alone."""
+    path = Path(path)
+    with MOVE_LOCK:
+        global LAST_PATH
+        LAST_PATH = ""
+        try:
+            TRASH(path)
+        except WorkbookError:
+            raise
+        except Exception as exc:          # the system's own refusal, whatever it is
+            why = str(exc).strip() or type(exc).__name__
+            print(f"The move of {shown(path)} to the Trash was refused: {shown(why)}", file=sys.stderr, flush=True)
+            raise refused(i18n.t("trash.file_failed", where=where(), name=shown(path.name))) from None
+        return LAST_PATH
+
+
+def replace_with(part, path) -> dict | None:
+    """The new file `part`, written already beside `path`, put in `path`'s place. A file already at `path` goes to
+    the Trash first, and when that is refused `part` is taken away and the refusal raised, so the old file is never
+    overwritten, only moved. When the new file then cannot be put in its place the old one is moved back, and where
+    that cannot be done the plain line says where it is. Answers {"path", "kept_at", "where"} for the file moved,
+    None when there was none."""
+    part, path = Path(part), Path(path)
+    old = None
+    try:
+        if path.is_dir() and not path.is_symlink():
+            raise refused(i18n.t("trash.is_folder", name=shown(path.name)))
+        if path.is_file() or path.is_symlink():
+            kept = file_away(path)
+            old = {"path": str(path), "kept_at": kept, "where": where()}
+            print(f"The old {shown(path)} went to the Trash{' at ' + shown(kept) if kept else ''}.", file=sys.stderr,
+                  flush=True)
+            sink = REPLACED.get()
+            if sink is not None:
+                sink.append(old)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            part.unlink()
+        raise
+    try:
+        os.replace(part, path)
+    except Exception as exc:
+        with contextlib.suppress(OSError):
+            part.unlink()
+        if old is None:
+            raise
+        print(f"The new {shown(path)} could not be put in place: {shown(exc)}", file=sys.stderr, flush=True)
+        kept = old["kept_at"]
+        try:
+            if not kept or path.exists():
+                raise OSError("not there to move back")
+            os.rename(kept, path)
+        except OSError:
+            raise refused(i18n.t("trash.replace_failed_kept", name=shown(path.name), where=where(),
+                                 at=(" " + i18n.t("trash.at", at=shown(kept))) if kept else "")) from None
+        sink = REPLACED.get()
+        if sink is not None and old in sink:
+            sink.remove(old)
+        raise refused(i18n.t("trash.replace_failed", name=shown(path.name))) from None
+    return old
 
 
 # ------------------------------------------------------------------ the app's own record

@@ -47,7 +47,6 @@ import csv
 import html
 import io
 import json
-import os
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -57,6 +56,7 @@ import i18n
 import themes as th
 import themes_print as tp
 import themes_word as tw
+import trash
 from workbook import WorkbookError, no_quote
 
 TEMPLATE = boot.resource("typst") / "document.typ"
@@ -629,8 +629,9 @@ def place(folder: Path, stem: str, ext: str, replace: bool, now: datetime, dry_r
     if replace:
         part = folder / f".{stem}{ext}.part"
         part.write_bytes(data)
-        os.replace(part, path)
-        return out
+        # an old file there goes to the Trash first, and when it cannot nothing is replaced (exportguard)
+        old = trash.replace_with(part, path)
+        return dict(out, trashed=trash.trashed(old)) if old else out
     while True:
         try:
             with open(path, "xb") as handle:

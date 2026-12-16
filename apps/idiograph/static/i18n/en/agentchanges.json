@@ -51,6 +51,10 @@
   "agentchanges.made": "Made {what}.",
   "agentchanges.no_files": "No file of the project changed.",
   "agentchanges.removed": "Removed from Idiograph's list. Its folder is left as it is.",
+  "agentchanges.export_replaced": "Export replaced {path}. The old file was moved to the {where}.",
+  "agentchanges.export_replaced_at": "It is at {at}.",
+  "agentchanges.undo.export_nothing": "{id} replaced a file with an export, which no restore point holds, so nothing was put back.",
+  "agentchanges.undo.export_trash": "The old {path} is in the {where}{at}. Take it out of the {where} yourself.",
   "agentchanges.removed_trash": "Removed from Idiograph. Its folder was moved to the {where}.",
   "agentchanges.n.changes": {
     "one": "{n} change",

@@ -13901,6 +13901,8 @@ def document_reply(made: dict) -> dict:
     out = {"name": made["name"], "path": made["path"], "folder": made["folder"], "shown": [made["name"]],
            "dated": made["dated"], "replaced": made.get("replaced", False), "format": made["format"],
            "counts": made["counts"]}
+    if made.get("trashed"):
+        out["trashed"] = made["trashed"]
     return dict(out, dry_run=True) if made.get("dry_run") else out
 
 

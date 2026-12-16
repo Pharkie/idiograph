@@ -29,6 +29,7 @@ import importlib
 import inspect
 import io
 import os
+import shutil
 import re
 import subprocess
 import sys
@@ -507,6 +508,7 @@ AREAS = {
     "a482_table_toggles": "idiograph",
     "a483_count_every": "idiograph",
     "a484_workbook_prev": "idiograph",
+    "a485_export_guard": "idiograph",
 }
 
 
@@ -595,6 +597,27 @@ def run_all(scratch: Path, only=None):
     # lands in this machine's own log (agentlog, 3 November 2026)
     import agent_log
     os.environ[agent_log.PLACE] = str(scratch / "suite-agent-log.json")
+    # and the Trash a folder in the scratch folder for the whole run, in this process and a child: the system finds the Bin
+    # by the user's account, not by HOME, so a check that replaced a file with the real move would put it in this
+    # computer's own Bin. The real move refuses while the flag is set, and the run fails on any that tried
+    # (exportguard, 16 December 2026)
+    import trash as trash_mod
+    suite_bin = scratch / "suite-trash"
+    suite_bin.mkdir(parents=True, exist_ok=True)
+    real_trash = trash_mod.TRASH
+    trash_mod.BLOCKED.clear()
+    os.environ[trash_mod.SUITE_FLAG] = "1"
+
+    def suite_trash(path):
+        target, n = suite_bin / Path(path).name, 1
+        while target.exists():
+            n += 1
+            target = suite_bin / f"{Path(path).name}.{n}"
+        shutil.move(str(path), str(target))
+        trash_mod.LAST_PATH = str(target)
+        return trash_mod.where()
+
+    trash_mod.TRASH = suite_trash
     for name in AREAS if only is None else only:
         began, counted = time.monotonic(), len(PASSED) + len(FAILED) + len(SKIPPED)
         area(name, scratch)
@@ -603,6 +626,10 @@ def run_all(scratch: Path, only=None):
             print(f"  note  {name} left server.CONFIG_PATH a {type(server_mod.CONFIG_PATH).__name__}; set back to a Path")
             server_mod.CONFIG_PATH = Path(server_mod.CONFIG_PATH)
         TIMINGS.append((name, time.monotonic() - began, len(PASSED) + len(FAILED) + len(SKIPPED) - counted))
+    trash_mod.TRASH = real_trash
+    os.environ.pop(trash_mod.SUITE_FLAG, None)
+    check("the suite never moved anything to the real Trash: every move went to the scratch Trash or was refused and counted",
+          not trash_mod.BLOCKED, str(trash_mod.BLOCKED[:5]))
     left = server_mod.STATE_PATH
     server_mod.STATE_PATH = real_state
     server_mod.CONFIG_PATH = real_config

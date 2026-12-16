@@ -2584,6 +2584,23 @@ the name, and changes nothing they made, so takes no `--note`. Through MCP they 
 `interviewer_notes`, `portrait`, `sheet`) and `codes_export` (`format`, `extracts`), each with `out`, `replace` and
 `dry_run`.
 
+**What `--replace` does to the file it takes the place of** (exportguard, 16 December 2026). Every export's
+`--replace`, `replace` through MCP (`board_export`, `gets_export`, `trajectories_export`, `transcript_export` and
+`codes_export`), in the project or wherever `--out` names, moves the file already there to the system's Trash first, the
+Bin on a Mac, the Recycle Bin on Windows, the Rubbish Bin on Linux, and only then puts the new file in its place. The
+old file is never written over or deleted. When the Trash will not take it (a locked file, a drive with no Trash, the
+system's privacy settings) nothing is exported, the answer is one plain line, and the old file stays as it was. The
+answer carries `replaced` and, with it, `trashed`, the Trash's name and where in it the file went (`at`, empty where
+the system does not say, a case folder in it by its pseudonym). In a project that keeps a record, By an agent and `agents changes` show the export as a line
+naming the file's path (from the project's folder inside it, and inside or outside it every case folder by its
+pseudonym) and where the old one went, `replaced` on the line, and no restore point puts it back: `agents undo-run` and `agents undo-change` on it say so
+and are refused, so take the file out of the Trash; an `agents undo-run` of a run that also changed the project's
+files puts those back and says the old file is still in the Trash, in its lines and in
+`in_trash`. If the new file cannot be put in place after the old one went to
+the Trash, the old one is moved back, or the answer says where it is. A dry run says "It would take the place of the file of that name, the old one going to the Bin" and
+writes nothing, moves nothing and leaves no line. A file that is not there yet is written as ever, anywhere `--out`
+names, with no move to the Trash. The app's own Export never replaces a file: it has no `replace`.
+
 An IPA project's GETs, its LGETs and a participant's LPETs go to Word too, as a thematic analysis project's table of
 themes does: `gets export --word`, with `--lpets <participant>` for their LPETs, which go beside their workbook as
 "<participant> - Board 1 - LPET table.docx", each under its table's own name.

@@ -266,7 +266,7 @@ TOOLS = [
                        "description": "True puts the participant's label and pen portrait under the head, never their "
                                       "picture, as Pen portrait does. Left out, they stay out."},
           "replace": {"type": "boolean",
-                      "description": "With format pdf, true writes over a PDF of the same name, so its name stays the "
+                      "description": "With format pdf, true writes over a PDF of the same name, the old one going to the Trash first, so its name stays the "
                                      "same from one export to the next. Left out, the date goes in the name."},
           "board_note": {"type": "boolean",
                          "description": "With format pdf, true puts the board's note under the head, as the print "
@@ -285,7 +285,7 @@ TOOLS = [
          "Write a GETs board as a PDF at the project's root, or where out names, as the GETs screen's print "
          "card makes it: the GET table, "
          "the audit trail or the full set, every item or the quote alone, with participant notes or without. "
-         "It never writes over a file there unless replace is true. Otherwise the date and time go in the name. It changes "
+         "It never writes over a file there unless replace is true, and then the old file goes to the Trash first. Otherwise the date and time go in the name. It changes "
          "nothing the researcher made. With no board named, the primary board. Made by Typst, as the app's Export makes it. "
          "With lpets and canvas, a participant's LPETs canvas beside their workbook.",
          {"board": dict(mcp.TEXT, description="The GETs board by its id or its name."),
@@ -313,8 +313,8 @@ TOOLS = [
                                   "analysis project's table of themes, an IPA project's GETs or LGETs, and with "
                                   "lpets a participant's LPETs beside their workbook. Takes selected, notes, "
                                   "for_sending, descriptions, participants and dry_run alone."},
-          "replace": {"type": "boolean", "description": "True writes over a PDF of the same name. Left out, the "
-                                                        "date goes in the name."},
+          "replace": {"type": "boolean", "description": "True writes over a PDF of the same name, the old one going to the "
+                                                        "Trash first. Left out, the date goes in the name."},
           "canvas": {"type": "string", "enum": ["pdf", "png"],
                      "description": "In place of what, the canvas itself, as the print card's Canvas on one page "
                                     "makes it: pdf on one landscape page, png the whole canvas pictured at twice its "
@@ -725,7 +725,7 @@ TOOLS = [
          "Write the Trajectories board as a PDF, or with format word a Word document, at the project's root, as the "
          "Trajectories tab's Export makes it: each trajectory with its sentence and its participants in the researcher's order, "
          "each with their label and their LPETs as rows across the timepoints, the key quote and the state in each "
-         "cell. It never writes over a file there unless replace is true. Otherwise the date and time go in the name. It changes "
+         "cell. It never writes over a file there unless replace is true, and then the old file goes to the Trash first. Otherwise the date and time go in the name. It changes "
          "nothing the researcher made.",
          {"format": {"type": "string", "enum": ["pdf", "word"], "description": "pdf, the default, or word."},
           "notes": {"type": "boolean", "description": "True puts the researcher's note on each participant in, as Each "
@@ -734,7 +734,7 @@ TOOLS = [
                                                          "end, as Unplaced does. Left out, they stay out."},
           "out": dict(mcp.TEXT, description="Where the file goes, a full path to a folder or to a file with its "
                                             "ending. Left out, the project's root."),
-          "replace": {"type": "boolean", "description": "True writes over a file of the same name."}},
+          "replace": {"type": "boolean", "description": "True writes over a file of the same name, the old one going to the Trash first."}},
          writes="file"),
     # a thematic analysis project's code list (codes, 2 November 2026)
     # the forward trace (drawsword, 17 November 2026)
@@ -844,7 +844,7 @@ TOOLS = [
                                                          "and counts kept. Left out, they are in."},
           "out": dict(mcp.TEXT, description="Where the file goes, a full path to a folder or to a file with its "
                                             "ending. Left out, the project's root."),
-          "replace": {"type": "boolean", "description": "True writes over a file of the same name."}},
+          "replace": {"type": "boolean", "description": "True writes over a file of the same name, the old one going to the Trash first."}},
          writes="file"),
     mcp.tool("statement_length", "The project's statement length", ("length", None),
          "The words past which the length nudge speaks on a statement, the project's own, 15 by default, the "
@@ -990,7 +990,7 @@ TOOLS = [
           "sheet": dict(mcp.TEXT, description="One interview alone, by its sheet's name. Left out, every one."),
           "out": dict(mcp.TEXT, description="Where the file goes, a full path to a folder or to a file with its "
                                             "ending. Left out, beside their workbook."),
-          "replace": {"type": "boolean", "description": "True writes over a file of the same name."}},
+          "replace": {"type": "boolean", "description": "True writes over a file of the same name, the old one going to the Trash first."}},
          ["case"], writes="file"),
     mcp.tool("validate", "Check the files", ("validate", None),
          "Every file of the project read against its JSON Schema, each problem one plain line."),

@@ -66,7 +66,8 @@ def test_launcher(scratch):
     if link.is_symlink():
         link.unlink()
     link.symlink_to(macos.parent.parent)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("IDIOGRAPH_")}
+    # every IDIOGRAPH_ setting dropped but the suite's Trash flag, so a child never reaches the real Bin (exportguard2)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("IDIOGRAPH_") or k == "IDIOGRAPH_SUITE_TRASH"}
     plain = subprocess.run([str(link / "Contents" / "MacOS" / "Idiograph")], capture_output=True,
                            text=True, encoding="utf-8", env=env)
     over = subprocess.run([str(link / "Contents" / "MacOS" / "Idiograph")], capture_output=True,
