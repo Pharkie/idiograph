@@ -60,8 +60,8 @@ the flag alone decides. Until then Harbour's head is its earliest live waiter by
 enqueuedAt (else the id's leading milliseconds, else the file's time), in
 waiting/ or in Harbour's own queue folder, where an entry with no project is
 Harbour's. Otherwise it waits while another project has a waiter that queued
-before it and has waited over 20 minutes, or while its own place would make more
-than the machine's two, each live announced run counting its "places" (1 when
+before it and has waited over 20 minutes, but only for 30 seconds of a place standing free (heavy's grace), or while its own place would make more
+than the machine's places (the number in ~/.claude/machine-load/places, 2 when absent, as heavy reads it), each live announced run counting its "places" (1 when
 absent, 2 for Harbour's full gate), at most 60 minutes in all. A file counts only
 while its pid lives and that process started no later than a minute after the
 file's own time, so a reused pid counts for nothing. It then takes the run lock
@@ -70,8 +70,9 @@ file's own time, so a reused pid counts for nothing. It then takes the run lock
 ends. A run started inside another announced run, as when heavy runs ./verify,
 has its place already, so it neither waits nor is announced again. --fast, --docs
 and ./commit take no place, never wait, and run or commit while a full run waits.
-HEAVY_NO_WAIT=1 skips the wait, and HEAVY_QUEUES names the queue folders as it
-does for heavy. IDIOGRAPH_MACHINE_LOAD names another machine-load folder,
+A full run queues itself, whoever starts it, and sets HEAVY_RUN for what it starts, so the suite's
+own entry point, which also queues itself, takes no second place (idg-86y). HEAVY_NO_WAIT=1 skips
+the wait, and HEAVY_QUEUES names the queue folders as it does for heavy. IDIOGRAPH_MACHINE_LOAD names another machine-load folder,
 IDIOGRAPH_MACHINE_QUEUES its queue folders, IDIOGRAPH_MACHINE_CAP another cap in
 seconds and IDIOGRAPH_MACHINE_OLD another 20 minutes in seconds, for the gate's own
 tests. With IDIOGRAPH_VERIFY_TMP set and no IDIOGRAPH_MACHINE_LOAD, or on a machine
@@ -532,7 +533,8 @@ HEAVY = Path.home() / ".claude" / "bin" / "heavy"
 MACHINE_HOME = Path.home() / ".claude" / "machine-load"
 OLD_WAITER = 20 * 60.0  # seconds a waiter that queued first waits before a full run yields to it
 PID_GRACE_MS = 60 * 1000  # a file's process may start this long after the file's own time
-MACHINE_PLACES = 2  # the Mac's heavy places, machine-wide
+MACHINE_PLACES = 2  # the Mac's heavy places when machine-load/places is absent or unreadable
+OLD_GRACE = 30.0  # seconds a place may stand free for an older waiter of another project, as heavy's GRACE
 MACHINE_RUN_PLACES = 1  # what a full run takes, in its announcement
 MACHINE_CAP = 3600.0
 # Adam, 17 October about 19:35: while a Harbour full gate heads Harbour's queue, no run of another
@@ -552,6 +554,23 @@ def env_seconds(name: str, default: float) -> float:
         return max(0.0, float(value)) if value else default
     except ValueError:
         return default
+
+
+def machine_places(folder: Path | None) -> int:
+    """How many heavy places the Mac has, read as heavy's places() does (idg-86y): HEAVY_PLACES
+    wins (not in a gate test's own folder), else the digits of machine-load/places, 2 when the
+    file is absent or unreadable or says 0. Never a constant of this gate's own."""
+    value = ""
+    if folder is not None:
+        if not os.environ.get("IDIOGRAPH_MACHINE_LOAD", "").strip():
+            value = os.environ.get("HEAVY_PLACES", "")
+        if not value:
+            try:
+                value = (folder / "places").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                value = ""
+    digits = "".join(ch for ch in value if ch in "0123456789")
+    return int(digits) if digits and int(digits) > 0 else MACHINE_PLACES
 
 
 def heavy_queues() -> list[Path]:
@@ -712,6 +731,8 @@ class MachinePlace:
         # The tests' 20 minutes: a waiter counts only while its process started no later than a
         # minute after it queued, so a test cannot write one that has waited 20 minutes.
         self.old_ms = env_seconds("IDIOGRAPH_MACHINE_OLD", OLD_WAITER) * 1000
+        self.grace = env_seconds("HEAVY_GRACE_S", OLD_GRACE)
+        self.free_since: float | None = None  # when a place first stood free with an older waiter ahead
 
     def busy(self) -> str | None:
         """Why a full run waits now, by heavy's rule. First, a Harbour gate at the head of
@@ -720,7 +741,7 @@ class MachinePlace:
         rewritten every poll. Once any live Harbour waiter carries the field, the flag alone
         decides. Until then the head is Harbour's earliest live waiter in waiting/ or its own
         queue folder (an entry there with no project is Harbour's). Then another project's waiter that queued before it and has waited over 20 minutes, or too
-        few of the machine's two heavy places free for its own one, each live run counting its
+        few of the machine's heavy places (machine-load/places, 2 when absent) free for its own one, each live run counting its
         places. Yielding only to an earlier waiter keeps two fleets' waiters from each waiting on
         the other (17 October). A file counts only while entry_alive() says its run lives."""
         now = time.time() * 1000
@@ -749,11 +770,19 @@ class MachinePlace:
                 return GATE_HEADS
         elif heads.get(GATE_PROJECT, (0.0, ""))[1] == GATE_KIND:
             return GATE_HEADS
-        if aged:
-            return "another project's queue"
         held = sum(entry_places(e) for p, e in machine_entries(self.folder) if entry_alive(e, p))
-        if held + MACHINE_RUN_PLACES > MACHINE_PLACES:
-            return "two heavy places held"
+        places = machine_places(self.folder)
+        if held + MACHINE_RUN_PLACES > places:
+            self.free_since = None
+            return f"the {places} heavy places held"
+        if aged:
+            # As heavy does: an older waiter of another project goes first only while this run's
+            # place has stood free under 30 seconds, so a place never stands empty while a run waits.
+            if self.free_since is None:
+                self.free_since = time.time()
+            if time.time() - self.free_since < self.grace:
+                return "another project's queue"
+        self.free_since = None
         return None
 
     def started_inside(self) -> Path | None:
@@ -1624,6 +1653,10 @@ def gate(mode: str) -> int:
     try:
         if place:
             place.wait()
+            if place.folder is not None:
+                # Whatever this run starts is part of its place: heavy's own convention (idg-86y), so
+                # the suite's entry point, which queues itself, takes no second place.
+                os.environ.setdefault("HEAVY_RUN", f"{MACHINE_PROJECT}-{os.getpid()}")
         return gate_run(mode, place)
     finally:
         if place:

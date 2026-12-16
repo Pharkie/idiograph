@@ -7742,6 +7742,17 @@ workbook from the demo transcript, and a second sheet is added to the scratch co
 about the sheet it was not pointed at. The whole suite passes on a machine with no GRAVITY data on
 it at all.
 
+The Mac's heavy runs queue themselves (idg-86y, 16 December 2026), so Codex and Adam queue without being told, as
+Claude's builders do. `tests/test_idiograph.py` re-runs itself through `~/.claude/bin/heavy idiograph test` at the top of
+`main`, once it is sure something will run (a refused run, `--help` and a wrong argument take no place), only when
+`HEAVY_RUN` is unset, which heavy sets in every run it starts, so a caller that still wraps heavy around it takes no second
+place; it runs where it stands on Windows, on GitHub's runners and on a machine with no heavy. `./verify` in full mode
+already waited and announced itself in `machine-load/` before it takes any lock (the gate's own code, not heavy's), whoever
+starts it, counts the Mac's places from `~/.claude/machine-load/places` as heavy does (2 when absent) and, as heavy does, yields to an older waiter of another project for only 30 seconds of a free place, and now sets `HEAVY_RUN` for what it starts, so the suite inside it takes no second place; `./land` holds
+`.verify/landing.lock` while its `./verify` waits for a place, as it always did, and reads the same last line. `./verify
+--fast`, `--docs` and `./commit` run in seconds without the suite and stay out of the queue. The scripts under `packaging/`
+(builds, shots, renders, films) are the release path's and queue as that path sets them.
+
 Idiograph's tooling cleans up after itself (diskhygiene, 20 November 2026), since its runs once filled a Mac's disk
 with headless Chrome processes, their profile folders, thousands of temporary folders and lock files and over 100 GB
 of builders' output. A run of the suite makes its scratch folder with `support.run_scratch`, which points the

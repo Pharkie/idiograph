@@ -12,7 +12,7 @@ The suite's fixture is the demo, so it runs on any machine. The checks on the ma
 
 The venv is `.venv` at the root (openpyxl, lxml, pytest). Call its python by its path. Never write a symlink or a wrapper script to it.
 
-`./verify` is the gate. Read its last stdout line, never the exit code: `VERIFY: GREEN merge=yes mode=full sha=<sha> tree=<state> snap=<tree>`. `./verify --fast` takes seconds. While building, run the areas a change touches, `.venv/bin/python tests/test_idiograph.py --changed`, and leave the full suite to the gate.
+`./verify` is the gate. Read its last stdout line, never the exit code: `VERIFY: GREEN merge=yes mode=full sha=<sha> tree=<state> snap=<tree>`. `./verify --fast` takes seconds. While building, run the areas a change touches, `.venv/bin/python tests/test_idiograph.py --changed`, and leave the full suite to the gate. The suite's runner and the full `./verify` queue themselves on the shared Mac through `~/.claude/bin/heavy` (a waiter in `~/.claude/machine-load/waiting/`), so run them bare and never wrap them again.
 
 Claude and Codex share the checkout. From clean main run `./land /path/to/reviewed.patch -m "<msg>"` with the patch outside tracked files. It holds `.verify/landing.lock` through the full gate, `./commit` and a push of the verified commit to origin/main. Read the last line for `LAND: GREEN`. If busy, leave the holder's checkout alone. A failed gate reverses unchanged patch paths. If those files changed, inspect the checkout. A failed push leaves the local commit intact. Compare with origin/main before retrying the push.
 

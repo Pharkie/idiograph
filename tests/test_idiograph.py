@@ -856,6 +856,21 @@ class ESHelperChecks(unittest.TestCase):
                       + "\n  ".join(failed))
 
 
+HEAVY = Path.home() / ".claude" / "bin" / "heavy"
+
+
+def queue_through_heavy(argv: list[str] | None = None) -> None:
+    """Join the shared Mac's queue before any work (idg-86y, Adam on 14 December 2026): a run of
+    the suite waits its turn through ~/.claude/bin/heavy, so Codex and Adam queue without being told.
+    heavy puts HEAVY_RUN in the environment of every run it starts, so a run started by heavy, or
+    inside a gate that holds a place, goes ahead at once and takes no second place. On a machine
+    without heavy, on Windows and on GitHub's runners the suite runs where it stands."""
+    if os.environ.get("HEAVY_RUN") or os.name == "nt" or not HEAVY.is_file():
+        return
+    os.execv(str(HEAVY), [str(HEAVY), "idiograph", "test", sys.executable, os.path.abspath(__file__),
+                          *(sys.argv[1:] if argv is None else argv)])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scratch")
@@ -878,6 +893,8 @@ def main():
         own = of_app(args.app) if args.app else None
     except ValueError as exc:
         ap.error(f"no app {exc}, the apps are idiograph, sift and trace")
+    if args.area or args.changed or args.app or train_reason(args.train):  # a refused run takes no place
+        queue_through_heavy()
     if args.changed:
         got = changed_areas()
         if got is None:
