@@ -2876,6 +2876,14 @@ or suggest instead.", and so is a write to the GETs board when it is someone els
 of their participants updates by itself as they work, read-only: what came in shows on the project's page under
 the question, and an open screen says its "changes made elsewhere". `team show --json` adds `sync`: `tags` by
 participant, `arrivals` today (`name`, `participant`, `at`), `waiting` and `offline`.
+When the lead hands a participant, or the GETs board, to another member, the computer of the member who worked
+on it sends what it holds that has not gone, as a last version, at its next look, before it takes in anything of the
+new owner's (the lead's own computer too). The others take that version in when nothing of the new owner's has
+come, and keep it in the participant's `_Archive` when it has. A version of the new owner's never replaces files
+here that are not what this computer last sent or last took in without a copy of them in the `_Archive` first, and
+where the last version could not be sent that copy is the only one. `sync` also lists `clashes`, each with `kept`:
+`yours` or `theirs` (two computers of one member crossed), `handed` (changes kept here as the participant went to
+another member) or `last` (the old owner's last version, kept here).
 
 **The researcher's own boards of a teammate's participants.** On a participant someone else works on, they still make and edit boards
 of their own, with every `board` op and its dry run as on any board. They are kept apart in their copy, never in the

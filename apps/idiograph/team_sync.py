@@ -117,6 +117,8 @@ LATER_DAYS = 3
 RECORDINGS_KEPT = 300
 # days the page says that a computer's changes and another of the same member's crossed
 CLASH_DAYS = 7
+# how long a participant's former owner may still send a last version of it, from the list that moved it (idg-yuv)
+FORMER_DAYS = 30
 # a new name beside a file's place, written then renamed into place
 INCOMING = ".incoming"
 GETS = "gets"
@@ -299,7 +301,7 @@ def load_state(root: Path, strict: bool = True) -> dict:
         data = {}
     data = data if isinstance(data, dict) else {}
     for key in ("sent", "held", "held_by", "clashes", "arrivals", "gave", "recordings", "too_large", "hold", "files_hold",
-                "list_refused", "copying", "rec_copying"):
+                "list_refused", "copying", "rec_copying", "placed", "former", "owners", "handing"):
         data[key] = data.get(key) if isinstance(data.get(key), dict) else {}
     data["copied"] = list(data.get("copied") or [])
     # the computers given every recording. A state from before relayopen has none, and its versions carried the
@@ -1231,11 +1233,14 @@ def archive_name(archive: Path, name: str, label: str) -> Path:
     return target
 
 
-def keep_aside(root: Path, base: Path, gets: bool, files: dict[str, bytes], label: str, incoming: bool) -> int:
+def keep_aside(root: Path, base: Path, gets: bool, files: dict[str, bytes], label: str, incoming: bool,
+               baseline: dict | None = None) -> int:
     """What differs between a version's files and the ones in place, kept in the `_Archive` (the participant's, the
     GETs board's at the project's root) before anything is written over: the files in place as they stand, or with
     `incoming` the version's own files, set aside unwritten. A board file's History chunks are left, as `place`
-    leaves them. Answers how many files were kept."""
+    leaves them. With a `baseline` (`last_known`'s prints), a file in place that is what this computer last sent or
+    last took in is not kept, since a copy of it is on the others' computers already: only a changed one, or one
+    it never sent, is (idg-yuv). Answers how many files were kept."""
     archive = (Path(root) if gets else Path(base)) / "_Archive"
     kept = 0
     for rel, content in sorted(files.items()):
@@ -1251,11 +1256,34 @@ def keep_aside(root: Path, base: Path, gets: bool, files: dict[str, bytes], labe
             continue
         if not incoming and here is None:
             continue
+        if baseline is not None and not incoming:
+            known = baseline.get(rel)
+            if isinstance(known, list) and len(known) == 3 and known[2] == hashlib.sha256(here).hexdigest():
+                continue
         archive.mkdir(parents=True, exist_ok=True)
         tmp = archive_name(archive, parts[-1], label)
         tmp.write_bytes(content if incoming else here)
         kept += 1
     return kept
+
+
+def last_known(state: dict, what: str) -> tuple[dict, str]:
+    """What this computer last had of a participant (or the GETs board) that the others have too, by each file's path
+    in the version: its prints and where they come from, `sent` (this computer's own last version) or `placed` (the
+    last version it took in from another member), whichever is the later; `{}` when it has neither (idg-yuv)."""
+    found = [(kind, got) for kind, got in (("placed", state["placed"].get(what)), ("sent", state["sent"].get(what)))
+             if isinstance(got, dict) and isinstance(got.get("print"), dict) and got["print"]]
+    if not found:
+        return {}, ""
+    kind, pick = max(found, key=lambda one: str(one[1].get("at") or ""))
+    return pick["print"], kind
+
+
+def note_placed(state: dict, what: str, n: int, base: Path, files) -> None:
+    """A version from another member taken in, noted as what this computer has of the participant now, so the next
+    one that comes finds what has changed here since."""
+    state["placed"][what] = {"n": n, "print": prints([(base / Path(*PurePosixPath(rel).parts), rel) for rel in files], {}),
+                             "at": now_iso()}
 
 
 def of_mine(root: Path, data: dict, what: str) -> dict | None:
@@ -1299,11 +1327,14 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict) -> str:
     there = (Path(root) / pack_mod.GETS_FILES[0]).exists() if gets else base.exists()
     # the lead's first full copy of a participant, or of the GETs board, this computer has nothing of yet
     first = inner.get("member") == roster.get("lead") and held_n == 0 and not there
-    if not first and inner.get("member") != owner:
+    sender_member = str(inner.get("member") or "")
+    # the member who worked on it before the list moved it, sending the last of his work (idg-yuv)
+    former = not first and sender_member != owner and sender_member == former_owner(state, what)
+    if not first and sender_member != owner and not former:
         return "not_owner"
     me = str(data.get("member") or "")
     # this member's own work, sent from another of his computers
-    twin = not first and owner == me
+    twin = not first and owner == me and not former
     sender = str(inner.get("device") or "")
     held_by = str((state["held_by"] or {}).get(what) or "")
     sent_n = int((state["sent"].get(what) or {}).get("n") or 0) if twin else 0
@@ -1342,6 +1373,8 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict) -> str:
         if same_files(files, base) or on_base:
             state["held"][what] = max(held_n, n)
             state["held_by"][what] = sender
+            if not twin and owner != me:
+                note_placed(state, what, n, base, files)
             if twin:
                 # what is here is what he holds, or what the changes here were made on: the count moves on, so the
                 # next one goes above it, and nothing is sent twice
@@ -1375,6 +1408,24 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict) -> str:
             if keep_aside(root, base, gets, files, "before the other computer's n%d" % n, incoming=False):
                 state["clashes"][what] = dict(tell, kept="theirs")
                 log_clash(root, "taken", what, sender)
+        elif former and there:
+            # the last of his work, after the list moved the participant on: taken in when this computer has only what
+            # it took in from him, nothing of the new owner's since and nothing changed here, else set aside unwritten,
+            # so what is here is never put over
+            here = prints([(base / Path(*PurePosixPath(rel).parts), rel) for rel in files], {})
+            if not nothing_of_new_owner(state, what, here, files):
+                keep_aside(root, base, gets, files, f"from {tell['computer']} n{n}", incoming=True)
+                state["held"][what] = max(held_n, n)
+                state["clashes"][what] = dict(tell, kept="last")
+                log_clash(root, "last", what, sender)
+                return "clash"
+        elif not twin and not first and there:
+            # another member's version over what this computer has: the files in place that are not what it last sent
+            # or last took in are unsent work, kept in the _Archive before they are put over (idg-yuv)
+            known, _kind = last_known(state, what)
+            if keep_aside(root, base, gets, files, f"before {tell['computer']}'s n{n}", incoming=False, baseline=known):
+                state["clashes"][what] = dict(tell, kept="handed")
+                log_clash(root, "handed", what, sender)
         place(files, base)
     state["held"][what] = max(n, held_n)
     state["held_by"][what] = sender
@@ -1382,9 +1433,115 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict) -> str:
         # his own participant's copy, or from his other computer: what came is what he holds, so nothing waits to go back
         on_disk = [(base / Path(*PurePosixPath(rel).parts), rel) for rel in files]
         state["sent"][what] = {"n": max(n, int(prior.get("n") or 0)), "print": prints(on_disk, {}), "at": now_iso()}
-    elif not first:
+    else:
+        note_placed(state, what, n, base, files)
+    if owner != me and not first:
         state["arrivals"][what] = {"member": str(inner.get("member") or ""), "at": now_iso(), "n": n}
     return "applied"
+
+
+def former_owner(state: dict, what: str) -> str:
+    """The member who worked on a participant (or the GETs board) before the list moved it, while he may still send
+    the last of his work; "" when none, or past FORMER_DAYS (idg-yuv)."""
+    got = state["former"].get(what)
+    if not isinstance(got, dict):
+        return ""
+    try:
+        at = datetime.fromisoformat(str(got.get("at")))
+    except (ValueError, TypeError):
+        return ""
+    if datetime.now(timezone.utc) - at.astimezone(timezone.utc) > timedelta(days=FORMER_DAYS):
+        return ""
+    return str(got.get("member") or "")
+
+
+def nothing_of_new_owner(state: dict, what: str, here: dict, files) -> bool:
+    """That this computer has, of a participant its list moved on, only what it took in from the member who had it
+    before: the last version it took in is no later than when the list moved, the files in place are those, and what
+    it sent of it, if anything, is those too (a copy seeded from them, never a change). Judged by the prints, not by
+    where the latest one came from, so the new owner's looking first, which sends nothing, counts for none of his work
+    (idg-yuv, review 1)."""
+    placed = state["placed"].get(what) if isinstance(state["placed"].get(what), dict) else {}
+    got = placed.get("print") if isinstance(placed.get("print"), dict) else {}
+    if not got or int(placed.get("n") or 0) > int((state["former"].get(what) or {}).get("n") or 0):
+        return False
+    sent = (state["sent"].get(what) or {}).get("print")
+    sent = sent if isinstance(sent, dict) else {}
+
+    def sha(table, rel):
+        one = table.get(rel)
+        return one[2] if isinstance(one, list) and len(one) == 3 else None
+
+    return all(rel not in here or sha(got, rel) == here[rel][2] for rel in files) \
+        and all(sha(sent, rel) in (None, sha(got, rel)) for rel in files)
+
+
+def seed_sent(state: dict, what: str) -> None:
+    """A participant that moved to this member, whose files are what this computer last took in from the member who
+    had it: that is what he has sent of it, so his first look sends no unchanged copy at a number the old owner's last
+    version is about to take (idg-yuv, review 1)."""
+    _known, kind = last_known(state, what)
+    placed = state["placed"].get(what)
+    if kind == "placed" and isinstance(placed, dict):
+        state["sent"][what] = {"n": max(int(placed.get("n") or 0), int((state["sent"].get(what) or {}).get("n") or 0)),
+                               "print": placed["print"], "at": now_iso()}
+
+
+def owners_now(root: Path, data: dict) -> dict:
+    """Who works on each participant of this project and on the GETs board, by folder (GETS for the board)."""
+    out = {str(p["folder"]): owner_of(data, p["folder"]) for p in _routes().participant_books(root) if p["folder"]}
+    out[GETS] = gets_owner(data["roster"])
+    return out
+
+
+def handed_over(root: Path, data: dict, way, dev: dict, state: dict) -> list[str]:
+    """Who works on what, against what this computer last saw (`owners` in sync.json), and for each that has moved
+    from this member to another: its changes that have not gone are sent now, a last version numbered above the
+    last, before anything of the new owner's is taken in, and the old owner is kept as `former` so the others take
+    that last version though it is no longer his to send. A participant that has moved to this member starts from what
+    this computer took in (`seed_sent`). One that cannot go (no `way`, a hold, a refusal, no connection) stays in
+    `handing` and is tried again at each look for FORMER_DAYS, until it has gone, there is nothing left to send, or the
+    new owner's version has been taken in, which keeps what is here in the `_Archive` (`take_version`). Answers what
+    was sent (idg-yuv)."""
+    roster = data["roster"]
+    me = str(data.get("member") or "")
+    now = owners_now(root, data)
+    was = state["owners"] if isinstance(state["owners"], dict) else {}
+    state["owners"] = now
+    moved = {what: old for what, old in was.items() if what in now and old != now[what]}
+    for what, old in moved.items():
+        state["former"][what] = {"member": str(old), "at": now_iso(), "n": int(state["held"].get(what) or 0)}
+        if now[what] == me:
+            seed_sent(state, what)
+    lost = [what for what, old in moved.items() if old == me]
+    for what in list(state["handing"]):
+        if (former_owner(state, what) != me or now.get(what) in (None, me)
+                or int(state["held"].get(what) or 0) > int((state["former"].get(what) or {}).get("n") or 0)):
+            state["handing"].pop(what, None)
+        elif what not in lost:
+            lost.append(what)
+    if not lost:
+        return []
+    for what in lost:
+        state["handing"].setdefault(what, now_iso())
+    if way is None or alone(roster) or held_now(state):
+        return []
+    dev = dev or {}
+    sent_now = []
+    due = waiting(root, data, state, [i for i in mine(root, data, every=True) if i["what"] in lost], forced=False)
+    for what in set(lost) - {item["what"] for item in due}:
+        state["handing"].pop(what, None)
+    for item in due:
+        what = item["what"]
+        n = max(int((state["sent"].get(what) or {}).get("n") or 0), int(state["held"].get(what) or 0)) + 1
+        try:
+            send_one(root, data, dev, way, item, n)
+        except Exception:  # noqa: BLE001 - a refusal, a busy lock, no connection: tried again at the next look
+            continue
+        state["sent"][what] = {"n": n, "print": item["print"], "at": now_iso()}
+        state["handing"].pop(what, None)
+        sent_now.append(what)
+    return sent_now
 
 
 def log_clash(root: Path, how: str, what: str, device_from: str) -> None:
@@ -1524,6 +1681,9 @@ def take_one(root: Path, data: dict, dev: dict, way, team: str, state: dict, sen
             team_mod.take_roster(root, body)
             gave_over(was, body, inner, state)
             now_data = team_on(root) or data
+            # what this member worked on that the list has moved to another: his changes that have not gone are sent
+            # before any version of the new owner's later in this look is taken in (idg-yuv)
+            handed_over(root, now_data, way, dev, state)
             # a list stamped as the project started again on the relay: this member's own versions go again
             restarted_now(now_data, state)
             return now_data
@@ -1644,6 +1804,41 @@ TAKEN_HERE: dict[str, Callable] = {"devices": take_devices, "board": take_board,
                                    "stopped": take_stopped}
 
 
+def hand_over_first(root: Path) -> None:
+    """The look's first step: a participant this member handed away on this computer (the lead's own change to the list
+    is not a message to it) has its last version sent before the look takes in anything (idg-yuv)."""
+    data = team_on(root)
+    if data is None or alone(data["roster"]):
+        return
+    state = load_state(root)
+    was = dict(state["owners"])
+    now = owners_now(root, data)
+    if not any(w in now and old != now[w] for w, old in was.items()) and not state["handing"]:
+        changed = state["owners"] != now
+        if not was:
+            # the first look since this was added: what this computer holds of another member's participant, from
+            # versions it has taken in, is what it has of it that the others have, so the next ordinary version
+            # finds no changes here and keeps no copy (idg-yuv, review 2)
+            for item in mine(root, data, every=True):
+                what = item["what"]
+                if item["own"] or what in state["placed"] or not int(state["held"].get(what) or 0):
+                    continue
+                state["placed"][what] = {"n": int(state["held"].get(what) or 0), "print": prints(item["files"], {}),
+                                         "at": now_iso()}
+                changed = True
+        if changed:
+            state["owners"] = now
+            save_state(root, state)
+        return
+    dev = team_mod.device() or {}
+    try:
+        way = team_mod.transport_for(data, dev) if held_now(state) == "" else None
+    except team_mod.TeamError:
+        way = None
+    handed_over(root, data, way, dev, state)
+    save_state(root, state)
+
+
 def sync(root: Path, now: bool = False, dry_run: bool = False, pull_too: bool = True) -> dict:
     """One look: what came taken in, then what waits sent. One run at a time for the project. `pull_too` False
     sends what waits and asks the route for nothing (the looks while the relay's live socket is up)."""
@@ -1652,6 +1847,7 @@ def sync(root: Path, now: bool = False, dry_run: bool = False, pull_too: bool = 
     if dry_run:
         return dict(push(root, now=now, dry_run=True), applied=[])
     with _RUN, run_lock(root):
+        hand_over_first(root)
         took = pull(root) if pull_too else {"applied": [], "offline": False}
         gave = push(root, now=now)
     return {"applied": took["applied"], "taken": took.get("taken") or [], "sent": gave["sent"],

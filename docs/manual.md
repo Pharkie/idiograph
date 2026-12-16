@@ -931,6 +931,10 @@ With Working together on, only a participant's owner can change their work. You 
 or a title, or make boards of your own on their participant. To work on it yourself, ask the lead to hand the
 participant over in Who works on each.
 
+When the lead hands a participant you work on to someone else, what you had changed and not yet sent goes to the team
+as a last version at your next look. If it could not go, your changes are kept in the participant's `_Archive` folder
+before the new owner's version replaces them, and the project's page says so.
+
 ### Waiting to send: no connection
 
 Your changes are kept on your computer and go to the team when the connection is back. Nothing needs to be

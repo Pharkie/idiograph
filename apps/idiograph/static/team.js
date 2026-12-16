@@ -1068,9 +1068,14 @@ function wtPageDraw(team) {
   // two computers of one member changed a participant from one version: which was kept, and where the other is (idg-2v1)
   for (const c of team.clashes || []) {
     const kept = c.kept === 'yours';
-    const text = kept
-      ? (c.gets ? t('team.page.clash_kept_gets', { computer: c.computer }) : t('team.page.clash_kept', { computer: c.computer, participant: c.participant }))
-      : (c.gets ? t('team.page.clash_taken_gets', { computer: c.computer }) : t('team.page.clash_taken', { computer: c.computer, participant: c.participant }));
+    // a participant handed on: what was changed here and not sent is kept, or the last of the old owner's work (idg-yuv)
+    const text = c.kept === 'handed'
+      ? (c.gets ? t('team.page.clash_handed_gets', { computer: c.computer }) : t('team.page.clash_handed', { computer: c.computer, participant: c.participant }))
+      : c.kept === 'last'
+        ? (c.gets ? t('team.page.clash_last_gets', { computer: c.computer }) : t('team.page.clash_last', { computer: c.computer, participant: c.participant }))
+        : kept
+          ? (c.gets ? t('team.page.clash_kept_gets', { computer: c.computer }) : t('team.page.clash_kept', { computer: c.computer, participant: c.participant }))
+          : (c.gets ? t('team.page.clash_taken_gets', { computer: c.computer }) : t('team.page.clash_taken', { computer: c.computer, participant: c.participant }));
     said.push(['', WT_UP, text]);
   }
   // what was handed to this member today, and the invites that have been answered (teamsmall)
