@@ -36,7 +36,7 @@ net, the same for everyone with no setting:
   kept first, streamed, before anything changes, and one that cannot be kept refuses the undo in one line, nothing
   taken away; an undo failing part way keeps its run, so it is undone in its turn (undosource2). A file changed since the run's last write, or by someone else between its writes, would lose
   that change, so the undo is refused whole, naming each, nothing written. A run that renamed a participant's
-  folder is refused too, until the folder is renamed back. Nothing outside the project's folder is touched.
+  folder has the folder moved back whole, as one rename, before its files are put back (idg-3w0). Nothing outside the project's folder is touched.
 
 Kept: restore points for KEEP_DAYS days after their run's last write, and the last KEEP_RUNS whatever their age,
 the copies no point names any more taken away as a new point is made. The change record is kept whole.
@@ -723,15 +723,17 @@ def session_of(args) -> tuple[str, bool]:
 
 def current_run(root, args) -> dict | None:
     """The run this write belongs to, or None for a new one: a `--run` naming a run's id, r4, or its session, or the
-    session's latest run while its last write was within IDLE minutes."""
+    session's latest run while its last write was within IDLE minutes. A run that renamed a participant's folder is
+    closed (`rename_run`) and is never one."""
     key, named = session_of(args)
     runs = all_runs(root)
     given = one_line(getattr(args, "run", "") or "")
     by_id = next((r for r in runs if r["id"].lower() == given.lower()), None) if given else None
-    if by_id is not None and not by_id.get("undone"):
+    if by_id is not None and not by_id.get("undone") and not by_id.get("closed"):
         return by_id
+    # a run a participant's folder rename closed takes no further write: the next starts a run of its own
     mine = [r for r in runs if r.get("key") == key and not r.get("undone") and not r.get("undoes")
-            and not r.get("undoes_changes")]
+            and not r.get("undoes_changes") and not r.get("closed")]
     if not mine:
         return None
     last = mine[-1]
@@ -1422,6 +1424,10 @@ def through(p, args, run_op, writes: frozenset):
                     unread[rel] = got[0]
         import trash
         replaced = None
+        # a participant's folder renamed: every file of the project by name before it, whatever kind, so what the rename
+        # moved is known whole (rename_run)
+        renaming = key == ("participant", "rename") and getattr(args, "folder", False)
+        listed = file_names(root) if renaming else None
         try:
             # an export that takes the place of a file moves the old one to the Trash first (exportguard), and
             # which files it moved is what the line below names
@@ -1476,9 +1482,96 @@ def through(p, args, run_op, writes: frozenset):
             # turn skip's answer says its reason went into the record (skipreason)
             answer["recorded"] = True
         if key == ("participant", "rename") and getattr(args, "folder", False):
-            run["folder_renamed"] = True
+            rename_run(root, run, listed, answer, args)
         save_run(root, run)
     return answer, lines
+
+
+def file_names(root) -> set:
+    """Every file of the project by its path from the root, of any kind, the hidden folders not walked, and the
+    folders' own lock files left out: what a participant's folder holds beyond the files a restore point keeps."""
+    root = Path(root)
+    out = set()
+    for here, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        base = Path(here).relative_to(root).as_posix()
+        for name in files:
+            if name in DROPPINGS or name.startswith("~$"):
+                continue
+            out.add(name if base == "." else f"{base}/{name}")
+    return out
+
+
+def rename_run(root, run: dict, listed: set, answer, args) -> None:
+    """A run that renamed a participant's folder (idg-3w0, 16 December 2026): closed, so a later write starts a run of its
+    own, and given what the rename moved, whatever kind of file it was (`listed` is the project's files before it):
+    `moved`, `{old path: new path}` of each file, found by the rename's own naming (`case_files.renamed`, each part of
+    the path with the old pseudonym as a whole word taken by the new, else the folder's name alone); `renamed`,
+    `{old folder: new folder}`; and `moved_files`, the files the new folders hold when the rename is done, so an undo
+    tells a file put there since. Files the rename moved are no copies the run made, so none stays in `archived`. Its undo
+    moves the folder back whole as one rename (`undo_run`), and `step_in` reads the changes before it at the new paths."""
+    import case_files
+    import gets as gets_mod
+    said = answer if isinstance(answer, dict) else {}
+    old = gets_mod.who(str(said.get("old") or getattr(args, "case", "") or ""))
+    new = one_line(getattr(args, "name", "") or "") or gets_mod.who(str(said.get("new") or ""))
+    run["closed"] = True
+    if not (old and new and listed is not None):
+        return
+    after = file_names(root)
+    added = after - listed
+    moved = dict(run.get("moved") or {})
+    tops = dict(run.get("renamed") or {})
+    still = {f.split("/")[0] for f in after if "/" in f}
+    for rel in sorted(listed - after):
+        parts = rel.split("/")
+        # the folder's own word counts too (a folder renamed outside the app) where the folder itself is gone
+        own = gets_mod.who(srv.display_case(parts[0])) if len(parts) > 1 and parts[0] not in still else ""
+        olds = [x for x in dict.fromkeys([old, own]) if x]
+        top = case_files.renamed(parts[0], olds, new) if len(parts) > 1 and parts[0] not in still else parts[0]
+        whole = "/".join([top] + [case_files.renamed(part, [old], new) for part in parts[1:]]) if len(parts) > 1 \
+            else case_files.renamed(rel, [old], new)
+        topped = "/".join([top] + parts[1:])
+        there = next((c for c in (whole, topped) if c != rel and c in added and c not in moved.values()), None)
+        if there is None:
+            continue
+        moved[rel] = there
+        if len(parts) > 1 and parts[0] != there.split("/")[0]:
+            tops[parts[0]] = there.split("/")[0]
+    if not moved:
+        return
+    run["moved"] = moved
+    if tops:
+        run["renamed"] = tops
+        run["moved_files"] = sorted(f for f in after if f.split("/")[0] in set(tops.values()) and "/" in f)
+        run["archived"] = {k: v for k, v in (run.get("archived") or {}).items() if k.split("/")[0] not in set(tops.values())}
+
+
+def mapped(run: dict, rel: str) -> str:
+    """A path as a run that renamed a participant's folder left it: a file it moved at the new path, any other path under
+    a folder it renamed under the new folder's name."""
+    moved, tops = run.get("moved") or {}, run.get("renamed") or {}
+    if rel in moved:
+        return moved[rel]
+    top, _, rest = rel.partition("/")
+    return f"{tops[top]}/{rest}" if rest and top in tops else rel
+
+
+def step_in(run: dict, step):
+    """A change's files as they stand now: each path of a change made before its run's folder rename read at the path
+    the rename gave it (`rename_run`, `mapped`). Any other change as it is."""
+    if not isinstance(run, dict) or not (run.get("moved") or run.get("renamed")) or not isinstance(step, dict):
+        return step
+    return {mapped(run, rel): s for rel, s in step.items()}
+
+
+def folder_gone(root, run, step) -> bool:
+    """Whether a change made before its run renamed a participant's folder names a folder that is no longer there under the
+    new name, renamed again since: its files cannot be put back where they were."""
+    if not isinstance(run, dict) or not run.get("renamed") or not isinstance(step, dict):
+        return False
+    news = set(run["renamed"].values())
+    return any("/" in rel and rel.split("/")[0] in news and not (Path(root) / rel.split("/")[0]).is_dir() for rel in step)
 
 
 def words_of(root, args) -> list:
@@ -1905,11 +1998,93 @@ def carry_out(root, draft: dict, gone: list, back: list, clear: list, names: dic
     return mine, e
 
 
+def unmapped(run: dict, rel: str) -> str:
+    """A path as the run's rename found it: a file it moved at the old path, any other path under a folder it renamed
+    under the old folder's name (`mapped` the other way)."""
+    inv = {v: k for k, v in (run.get("moved") or {}).items()}
+    if rel in inv:
+        return inv[rel]
+    back = {v: k for k, v in (run.get("renamed") or {}).items()}
+    top, _, rest = rel.partition("/")
+    return f"{back[top]}/{rest}" if rest and top in back else rel
+
+
+def folder_refusals(root, run: dict) -> list:
+    """Why the folders a run renamed cannot be moved back whole, each a plain line, none when they can: the new folder
+    gone, the old name taken, a file in the folder put there since (one the rename did not move and the run did not make,
+    which cannot be told from the researcher's), or a file the rename gave a new name outside them (a picture) whose
+    old name is taken."""
+    tops, moved = run.get("renamed") or {}, run.get("moved") or {}
+    root = Path(root)
+    out = []
+    for old, new in tops.items():
+        if not (root / new).is_dir():
+            out.append(i18n.t("agentchanges.undo.folder_gone", id=run["id"], name=srv.display_case(new)))
+        elif (root / old).exists() or (root / old).is_symlink():
+            out.append(i18n.t("agentchanges.undo.folder_taken", id=run["id"], name=srv.display_case(old)))
+    for old, new in moved.items():
+        if new.split("/")[0] not in tops.values() and (root / new).is_file() and (root / old).exists():
+            out.append(i18n.t("agentchanges.undo.folder_taken", id=run["id"], name=srv.display_path(old)))
+    if out:
+        return out
+    known, news = set(run.get("moved_files") or []), set(tops.values())
+    strange = sorted(f for f in file_names(root) if "/" in f and f.split("/")[0] in news and f not in known)
+    if strange:
+        out.append(i18n.t("agentchanges.undo.folder_extra", id=run["id"], name=srv.display_case(strange[0].split("/")[0]),
+                          what=", ".join(srv.display_path(f.split("/", 1)[1]) for f in strange[:3])
+                          + (", ..." if len(strange) > 3 else "")))
+    return out
+
+
+def move_back(root, run: dict) -> tuple:
+    """The folders a run renamed moved back whole, each as one rename, and then each file the rename gave a new name, in
+    them or beside them (a picture), given its old name. Answers `{path now: path it had}`, the moves it made, so the
+    undo's own run can be undone as the same kind of move. A move that fails puts back the ones made before it."""
+    root = Path(root)
+    tops, moved = run.get("renamed") or {}, run.get("moved") or {}
+    done, applied = [], {}
+    try:
+        with locks.root(root):
+            for old, new in tops.items():
+                os.rename(root / new, root / old)
+                done.append((root / old, root / new))
+            back = {new: old for old, new in tops.items()}
+            for old, new in moved.items():
+                top, _, rest = new.partition("/")
+                at = f"{back[top]}/{rest}" if rest and top in back else new
+                if at == old:
+                    applied[new] = old
+                elif (root / at).is_file() and not (root / old).exists():
+                    (root / old).parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(root / at, root / old)
+                    done.append((root / old, root / at))
+                    applied[new] = old
+    except BaseException:
+        for here, was in reversed(done):
+            try:
+                os.replace(here, was)
+            except OSError:
+                pass
+        raise
+    return applied, done
+
+
+def move_forward(done: list) -> None:
+    """The moves `move_back` made put as they were, the last first."""
+    for here, was in reversed(done):
+        try:
+            os.replace(here, was)
+        except OSError:
+            pass
+
+
 def undo_run(p, args) -> tuple:
     """`agents undo-run <id>`: every file the run changed put back as it was before its first write, and each file it
     made taken away, kept first, all under the files' own locks. Refused whole when a file would lose a later
-    change, or when the run renamed a participant's folder. Itself a run of its own, so undone in its turn. With
-    --dry-run what it would put back and take away."""
+    change. A run that renamed a participant's folder has the folder moved back whole, as one rename, with each file the
+    rename gave a new name (a picture too) given its old one, and its files then put back from the restore point as
+    any run's; refused, nothing written, when the old name is taken or the folder holds a file put there since
+    (idg-3w0). Itself a run of its own, so undone in its turn. With --dry-run what it would put back and take away."""
     import cli
     root = p.root
     rid = one_line(getattr(args, "id", ""))
@@ -1925,15 +2100,18 @@ def undo_run(p, args) -> tuple:
                 # a run of no file, marked undone as it stood (skipreason)
                 raise cli.Refused(i18n.t("agentchanges.undo.already_alone", id=run["id"]))
             raise cli.Refused(i18n.t("agentchanges.undo.already", id=run["id"], by=run["undone"].get("run") or ""))
-        if run.get("folder_renamed"):
-            raise cli.Refused(i18n.t("agentchanges.undo.folder", id=run["id"]))
         lost = conflicts(root, run, names)
         if lost:
             raise cli.Refused(*([i18n.t("agentchanges.undo.refused", id=run["id"])] + lost
                                 + [i18n.t("cli.said.nothing_was_written")]))
+        stuck = folder_refusals(root, run)
+        if stuck:
+            raise cli.Refused(*(stuck + [i18n.t("cli.said.nothing_was_written")]))
         point_files = run.get("point") or {}
-        back = [f for f in run.get("changed") or [] if f in point_files]
-        gone = [f for f in run.get("made") or [] if f not in point_files and (Path(root) / f).is_file()]
+        # the paths the run's rename moved, read as they were before it: the undo moves the folder back first
+        back = sorted({unmapped(run, f) for f in run.get("changed") or [] if unmapped(run, f) in point_files})
+        gone = sorted({unmapped(run, f) for f in run.get("made") or []
+                       if unmapped(run, f) not in point_files and (Path(root) / f).is_file()})
         if not all(inside(root, f) for f in back + gone):
             raise cli.Refused(i18n.t("agentchanges.undo.outside"))
         sources = {f: kept_copy(root, f, point_files[f]) for f in back}
@@ -1974,9 +2152,29 @@ def undo_run(p, args) -> tuple:
         copies = [rel for rel, st in sorted((run.get("archived") or {}).items())
                   if inside(root, rel) and read_stat(Path(root) / rel) == list(st or [])]
         put = [(f, sources[f], (point_files[f].get("stat") or [None])[0]) for f in back]
-        mine, e = carry_out(root, draft, gone + copies, put, [(gone + copies, run.get("folders"))], names,
-                            {"request": one_line(getattr(args, "note", ""))[:WORDS_MOST], "op": "agents undo-run",
-                             "target": {"run": run["id"]}})
+        moves, done, rev_before = {}, [], None
+        if run.get("renamed"):
+            # the folder back whole under its old name first, so each file is put back in it (idg-3w0)
+            rev_before = tracked(root)
+            moves, done = move_back(root, run)
+        try:
+            mine, e = carry_out(root, draft, gone + copies, put, [(gone + copies, run.get("folders"))], names,
+                                {"request": one_line(getattr(args, "note", ""))[:WORDS_MOST], "op": "agents undo-run",
+                                 "target": {"run": run["id"]}})
+        except cli.Refused:
+            # refused before a file was written: the folders go back as they were
+            move_forward(done)
+            raise
+        if moves:
+            # the undo is undone in its turn as the same kind of move: what the folder move changed is its own, and the
+            # folders it holds now are the ones to move back
+            after_rev = tracked(root)
+            mine["changed"] = sorted(set(mine.get("changed") or []) | set(moved(rev_before, after_rev)))
+            mine["made"] = sorted(set(mine.get("made") or []) | {f for f in moved(rev_before, after_rev) if f not in (mine.get("point") or {})})
+            mine["moved"] = moves
+            mine["renamed"] = {v: k for k, v in (run.get("renamed") or {}).items()}
+            mine["moved_files"] = sorted(f for f in file_names(root) if f.split("/")[0] in set(mine["renamed"].values()) and "/" in f)
+            save_run(root, mine)
         run["undone"] = {"at": stamp(), "run": mine["id"], "by": agent_name(args) if via != "app" else "app"}
         save_run(root, run)
         answer.update(undo_run=mine["id"], change=e["id"])
@@ -2065,8 +2263,10 @@ def undo_changes(p, args) -> tuple:
     stood just before it from the copies its run kept, a file it made taken away, kept first, newest change first, so
     a later change named with it is undone before it. Refused whole, nothing written, when anything changed one of
     its files since, the researcher's edit or a later change not named, when it is undone already or its run is,
-    and when it keeps no copies (a change from before 13 November's agentreview2, or a participant's folder renamed),
-    which is then undone with its run. Itself a run of its own, which `agents undo-run` undoes in its turn. With
+    and when it keeps no copies (a change from before 13 November's agentreview2, or the rename of a participant's folder
+    itself), which is then undone with its run. A change made before its run renamed a participant's folder is read at
+    the paths the rename gave its files (`step_in`), so a file the rename only moved is put back where it is now, and a
+    file it also rewrote, a workbook's or a board's own words, is refused as changed since, by its new path. Itself a run of its own, which `agents undo-run` undoes in its turn. With
     --dry-run what it would put back and take away."""
     import cli
     root = p.root
@@ -2086,7 +2286,7 @@ def undo_changes(p, args) -> tuple:
             if e is None:
                 raise cli.Refused(i18n.t("agentchanges.undo_change.no_change", id=cid))
             run = runs.get(str(e.get("run") or ""))
-            step = ((run or {}).get("steps") or {}).get(e["id"])
+            step = step_in(run, ((run or {}).get("steps") or {}).get(e["id"]))
             if e["id"] in alone:
                 raise cli.Refused(i18n.t("agentchanges.undo_change.already", id=e["id"], by=alone[e["id"]]["run"]))
             if run is not None and run.get("undone"):
@@ -2096,6 +2296,9 @@ def undo_changes(p, args) -> tuple:
                                   *export_trash_lines(root, e.get("run"), {str(e["id"]).lower()}))
             if not undoable(step) or e.get("op") == "participant rename":
                 raise cli.Refused(i18n.t("agentchanges.undo_change.no_copies", id=e["id"], run=e.get("run") or ""))
+            if folder_gone(root, run, step):
+                # its folder renamed again since: no path to put its files back at is sure
+                raise cli.Refused(i18n.t("agentchanges.undo_change.folder_gone", id=e["id"]))
             todo.append((e, run, step))
         files = Files(root)
         lost = []
@@ -2244,7 +2447,7 @@ def review(p, offset: int = 0, limit: int = REVIEW_RUNS, mark: bool = False) -> 
     live_by_file: dict = {}
     for e in entries:
         run = runs.get(str(e.get("run") or ""))
-        step = ((run or {}).get("steps") or {}).get(e.get("id"))
+        step = step_in(run, ((run or {}).get("steps") or {}).get(e.get("id")))
         if not by_agent(e) or not step or e.get("id") in alone or (run or {}).get("undone"):
             continue
         for rel, s in step.items():
@@ -2293,10 +2496,10 @@ def change_view(e: dict, run: dict, alone: dict, files: Files, live_by_file: dic
     if e.get("reason"):
         from agent_log import agent_words
         out["reason"] = agent_words(e.get("reason"))
-    step = (run.get("steps") or {}).get(e.get("id"))
+    step = step_in(run, (run.get("steps") or {}).get(e.get("id")))
     if e.get("id") in alone:
         return dict(out, state="undone", undone_at=alone[e["id"]]["at"])
-    if run.get("undone") or not undoable(step) or e.get("op") == "participant rename":
+    if run.get("undone") or not undoable(step) or e.get("op") == "participant rename" or folder_gone(files.root, run, step):
         return dict(out, state="none")
     late = [rel for rel in sorted(step) if not files.stands(rel, step[rel])]
     if not late:
@@ -2327,8 +2530,8 @@ def run_action(run: dict, mine: list, alone: dict, files: Files) -> dict:
         return {"undo": "run", "undo_n": len(mine), "whole": True}
     ids = []
     for e in sorted(mine, key=lambda x: change_number(x.get("id")), reverse=True):
-        step = steps.get(e.get("id"))
-        if e.get("id") in alone or not undoable(step) or e.get("op") == "participant rename":
+        step = step_in(run, steps.get(e.get("id")))
+        if e.get("id") in alone or not undoable(step) or e.get("op") == "participant rename" or folder_gone(files.root, run, step):
             continue
         if all(files.stands(rel, s) for rel, s in step.items()):
             ids.append(e["id"])

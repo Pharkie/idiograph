@@ -510,6 +510,7 @@ AREAS = {
     "a484_workbook_prev": "idiograph",
     "a485_export_guard": "idiograph",
     "a486_team_handover": "idiograph",
+    "a488_rename_run": "idiograph",
 }
 
 

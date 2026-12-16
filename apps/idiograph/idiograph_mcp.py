@@ -1010,7 +1010,7 @@ TOOLS = [
          "A run of an agent undone whole: every file it changed put back as it was before its first change, from "
          "the restore point kept then, and each file it made taken away, kept first. It is refused whole, with "
          "nothing written, when that would lose a later change by the researcher or another agent, and the refusal "
-         "names each. It is refused too when the run renamed a participant's folder. The undo is a run of its own, undone in its turn. Run dry_run first and "
+         "names each. A run that renamed a participant's folder has the folder moved back whole, and is refused when the old name is taken or the folder holds a file put there since. The undo is a run of its own, undone in its turn. Run dry_run first and "
          "undo only on the researcher's word.",
          {"run": dict(mcp.TEXT, description="The run's id, r3, as agent_changes gives it.")}, ["run"],
          writes="changes"),

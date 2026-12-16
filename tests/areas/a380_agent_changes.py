@@ -8,7 +8,7 @@ A dry run and a read recording nothing. Two writes of one tool within 30 minutes
 `--run` its own, and a write after 30 minutes a new run. A run undone putting every file it changed back byte for
 byte as it was before its first write and taking a board it made away, its undo a run of its own that undoes it in
 its turn, and a second undo refused. The undo refused whole, nothing written, naming the file when a later change
-would be lost, and when the run renamed a participant's folder. A restore point copying only what changed since the
+would be lost. A run that renamed a participant's folder closed and undone whole (area 488). A restore point copying only what changed since the
 last. The ops only the app does refused with nothing written and logged as app_only, their dry runs answering. An
 MCP connection one run and a second its own. And the actions that waited before approvals were removed dropped as
 the project opens, their count noted once in the agent log. One change undone alone (agentreview2, 13 November):
@@ -755,13 +755,16 @@ def test_agent_changes(scratch: Path):
         check("380: a file changed by someone else between the run's writes refuses the undo, naming it",
               code != 0 and "changed by someone else between the run's changes" in err, err)
 
-        # ── 7. a folder renamed refuses the undo until it is renamed back
+        # ── 7. a folder renamed closes its run, which is undone whole with the folder back (renamerun, area 488)
         clock["at"] += timedelta(hours=2)
         ask("participant", "rename", "Cass", "Cara", "--folder")
         rid = lines()[-1]["run"]
+        ask("board", "fresh", "Ada", "--name", "After the rename")
+        check("380: the run that renamed a participant's folder is closed, the next write a run of its own",
+              runs()[rid].get("closed") is True and lines()[-1]["run"] != rid, json.dumps(runs()[rid])[:200])
         code, _x, err = run("agents", "undo-run", rid, "--note", "Undo the rename")
-        check("380: a run that renamed a participant's folder is not undone whole, the folder to be renamed back first",
-              code != 0 and "renamed a participant's folder" in err, err)
+        check("380: that run is undone whole, the folder back under its old name",
+              code == 0 and (root / "P3 - Cass").is_dir() and not (root / "P3 - Cara").exists(), err)
 
         # ── 8. the ops only the app does: refused, nothing written, logged as app_only, their dry runs answering
         before = digest(root)

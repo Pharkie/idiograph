@@ -671,14 +671,22 @@ parser:
   (`changed_line`, by the files' kinds, `kind_of`: a participant's transcript, boards or working files by pseudonym,
   the project's settings, the GETs, the LGETs, Trajectories, the code list), `files`, and `undo_with` (`undo_of`: the
   run's command, and the op's own, a replace's `batch`, an assignment's or a trim's `id`, the workbook `copy` kept,
-  the board `revision` made, `codes undo`). Never a participant's words. A participant's folder renamed marks the run
-  `folder_renamed`. Remove from Idiograph (`removing`) writes its line before the op, since with the Trash the record
+  the board `revision` made, `codes undo`). Never a participant's words. A participant's folder renamed closes the run (`closed`, so
+  `current_run` starts the next write's own) and gives it `moved`, `{old path: new path}` of each file the rename moved
+  (`rename_run`), which `step_in` reads each earlier change's files through for `agents undo-change`, the review and
+  the app's Undo, with `renamed` (`{old folder: new folder}`, any path under the old folder maps, and `folder_gone` refuses
+  a change whose folder was renamed again since) and `moved_files` (what the new folder held when the rename was done,
+  so a file put there since refuses the undo). `agents undo-run` moves each folder back whole, `move_back`, then the
+  files the rename renamed (pictures too, found by `file_names` before and after the op), then puts the tracked files
+  back as any run's; the files the rename moved are no copies the run made (`archived` drops them), and the undo's own
+  run records the same kind of move so it is undone in its turn (idg-3w0). Remove from Idiograph (`removing`) writes its line before the op, since with the Trash the record
   goes with the folder, and takes it out again when the op is refused.
 - `agents changes` (MCP `agent_changes`, `cmd_agents_changes`, `listing`) reads it newest first with the runs it
   names, `--since`, `--run`, `--limit`. `agents undo-run <id>` (MCP `agent_undo_run`, `undo_run`) checks `conflicts`
   first: a file the run changed that stands otherwise than its `after` (changed since its last write), or that is in
   its `foreign` (changed by someone else between its writes), refuses it whole, each named, nothing written, and so
-  does `folder_renamed`, and a path in the run's file outside the project (`inside`: relative, no `..`, inside the
+  does `folder_refusals` for a run that renamed a participant's folder (the new folder gone, the old name taken, a file in
+  it put there since), and a path in the run's file outside the project (`inside`: relative, no `..`, inside the
   folder once links are followed) refuses it as `outside`. Otherwise `carry_out`, shared with `undo_changes`, works
   under each file's own lock (`lock_of`: the participant's `Working/.idiograph.lock`, else the root's). First it keeps
   every file it will take away or write over in the store (`keep_file`, streamed, a recording too, and a watched

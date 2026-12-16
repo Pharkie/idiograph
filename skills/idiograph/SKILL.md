@@ -3004,8 +3004,15 @@ folder with it. Nothing outside the project's folder is touched. Run it with
 `--dry-run` first, which says
 what it would put back and take away, and undo only on their word. It is refused whole with nothing written when a file
 would lose a later change, their or another agent's, each named ("Juno's boards, changed after the run's last
-change", "changed by someone else between the run's changes"): undo the later run first, or leave it to them. A run
-that renamed a participant's folder is refused until the folder is renamed back. The undo is a run of its own,
+change", "changed by someone else between the run's changes"): undo the later run first, or leave it to them. A run that renamed a participant's folder is undone whole as any other (16 December 2026): the folder is moved back
+whole under its old name, as one rename, with each file the rename renamed inside it and the participant's picture, and the
+files put back in it from the run's restore point, so the participant's other files (the `_Archive`, a document beside the
+workbook) come back with it; it is refused, nothing written, when the old name is taken, the folder is gone, or the folder
+holds a file put there since. A rename closes its run, so
+the next write an agent makes starts a run of its own, and `agents undo-change` of a change made before the rename reads
+its files at the paths the rename gave them: a file the rename only moved (a participant's progress, a board's History) is put back
+there, a file it also rewrote (the workbook's and the boards' own words) is refused as changed since, by its new path,
+and the rename itself is undone with its run alone. The undo is a run of its own,
 which `agents undo-run` undoes in its turn, and the run it undid answers `undone`.
 
 `idiograph agents undo-change c12` (`agent_undo_change` through MCP, with `changes`) undoes one change alone, or
