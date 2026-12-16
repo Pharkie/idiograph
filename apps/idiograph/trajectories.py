@@ -266,9 +266,19 @@ def picture_kept(given) -> str:
     return name if re.fullmatch(r"[A-Za-z0-9][\w .-]{0,118}\.(png|jpg|svg)", name) else ""
 
 
+def check_write(root: Path) -> None:
+    """Working together's one writer asked for this file (teamguard, 16 December 2026): the board is the GETs owner's,
+    as the team's versions carry it with the GETs and the LGETs (`project_pack.GETS_FILES`). Refuses in one plain
+    line, nothing written; nothing out of team mode or for the owner."""
+    import gets
+    if gets.WRITE_GUARD is not None:
+        gets.WRITE_GUARD(Path(root))
+
+
 def write(root: Path, data: dict) -> Path:
     """Written into the same file in place, as the GETs file is (icloudsafe), refused where its name is empty and a
     numbered copy stands."""
+    check_write(root)
     path = path_of(root)
     board_history.guard_place(path)
     board_history.write_protected(path, (themes.render(data) + "\n").encode("utf-8"),
@@ -976,26 +986,52 @@ def board(data: dict | None, people: list[dict]) -> dict:
 
 
 def change(root: Path, cases: list[str], ops, when: str, dry_run: bool = False, note: str = "",
-           tool: str = "", lpets: dict | None = None, lpet_op=None, commit=None, set_person=None) -> dict:
+           tool: str = "", lpets: dict | None = None, lpet_op=None, commit=None, set_person=None, check=None) -> dict:
     """The operations applied to the project's board and written, with a History line, unless `dry_run`
     or nothing changed. `lpet_op` runs an operation on a participant's LPETs board in memory, and `commit`
-    writes those boards, called only once every operation has passed. Answers `changes`, a line each,
+    writes those boards, called only once every operation has passed, and `check` asks each one's writer first, a dry
+    run too. Answers `changes`, a line each,
     `dry_run`, and the file's state after, `data`."""
     held = load(root)
     data = json.loads(json.dumps(held)) if held else fresh(when)
     data.setdefault("tags", {})
     files: dict = {}
+    was = json.loads(json.dumps(data))
     said = apply(data, cases, ops, lpets=lpets, lpet_op=lpet_op, files=files, set_person=set_person, when=when)
+    # the board's own content, apart from its History and its time: a change that leaves it as it is (a participant's
+    # LPETs state, quote, bold, domain or reason) is that participant's writer's alone and writes no line here, so a
+    # member who works on the participant is not asked for the GETs owner's board (teamguard review)
+    # (a domain's colour, kept in `tags` as the board draws it, is not a change of the board for a change of LPETs alone,
+    # the board working a colour out for a word no op has coloured)
+    apart = ("history", "updated") + (("tags",) if isinstance(ops, list) and all(
+        isinstance(o, dict) and o.get("op") in LPET_OPS for o in ops) else ())
+    board_changed = {k: v for k, v in data.items() if k not in apart} != {k: v for k, v in was.items() if k not in apart}
+    # the board's own History line is written where this install may write the board, as it always was: by the GETs
+    # owner and out of team mode; a member's change that touches only a participant he works on leaves it out
+    line = board_changed
+    if said:
+        # the one writer's refusal comes before any file is written, and a dry run that would write is refused too
+        if board_changed:
+            check_write(root)
+        else:
+            try:
+                check_write(root)
+                line = True
+            except WorkbookError:
+                pass
+        if check is not None:
+            check()
     if said and not dry_run:
         if commit is not None:
             commit()
         if files:
             picture_files(root, files, when)
-        data["updated"] = when
-        data["history"] = (data.get("history") or []) + [
-            dict({"when": when, "changes": said}, **({"note": note} if note else {}), **({"tool": tool} if tool else {}))]
-        data["history"] = data["history"][-HISTORY_MAX:]
-        write(root, data)
+        if line:
+            data["updated"] = when
+            data["history"] = (data.get("history") or []) + [
+                dict({"when": when, "changes": said}, **({"note": note} if note else {}), **({"tool": tool} if tool else {}))]
+            data["history"] = data["history"][-HISTORY_MAX:]
+            write(root, data)
     return {"changes": said, "dry_run": bool(dry_run), "data": data}
 
 

@@ -2726,6 +2726,13 @@ sent with a copy. You sign as their computer: never read, copy or print either f
   `lead`, `you`, `computers`, `devices` each `id`, `name`, `added`, `this`), `participants` (`folder`, `label`,
   `owner`), `gets_owner`, `you_lead`, `alone`, `removed` (this member no longer on the list) and `asked` (a change
   to their own computers waiting for the lead's Idiograph).
+- Who may write what, for every op that writes. A participant's files, and their LPETs (`gets` with `lpets`), are
+  written only by whoever works on that participant. The GETs board, the LGETs of a project of two or more
+  timepoints and the Trajectories board (`trajectories apply`) are written only by `gets_owner`, since the team's
+  versions carry the three together. Any other member's write to one, a dry run of it too, is refused in one plain
+  line naming who works on it, with nothing written. A Trajectories change that touches only a participant's LPETs (state,
+  quote, bold, domain, why) asks that participant's writer alone; one that changes the board itself asks `gets_owner`,
+  and one that reaches a participant the member does not work on is refused whole. Reading them is never refused.
 - `idiograph team on --name "Ada"` (`team_on`): on, as Invite others to work on this project does in Project
   settings, or Start working together again for a team kept from before. The first time it makes this computer's keys
   and the team, with them as its lead, under their name, Settings' Your name when `--name` is left out. `--route

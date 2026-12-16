@@ -2716,9 +2716,19 @@ project by the nearest folder above holding a project file, and, where `team.jso
 `api_themes_export`, the command line's `board export`) and is not refused. The command line's `turn write` runs
 the guard before it reads the write, its dry run too, so a write that would change nothing is refused in the owner's
 words, never "Nothing to write" (smokefix, 9 November 2026). `team_sync.gets_guard` is
-`gets.WRITE_GUARD`, run by `gets.write` for the GETs file (not an LPETs file, `FILE_AT`), refused when
-`gets_owner` is someone else (`team.refused.not_yours_gets`). Both are set when the routes load
-(`team_sync.install_guards`). Versions: `mine` lists this member's participants (`participant_books`, their
+`gets.WRITE_GUARD`, run through `gets.check_write` by `gets.write` for the GETs file and the project's LGETs
+(`FILE_AT` at `LGETS_FILE`), refused when `gets_owner` is someone else (`team.refused.not_yours_gets`); a
+participant's LPETs file is asked of that participant's writer instead (`themes.guard_of`, `team.refused.not_yours`),
+and `trajectories.check_write` asks the GETs owner for the Trajectories board, as `project_pack.GETS_FILES` sends the
+three as one version (teamguard, 16 December 2026). `trajectories.change` asks it, and every LPETs file its change
+reaches (`check`, from `routes.traj_apply`), before any file is written, a dry run too, and the command line's
+`run_in_scope` asks `gets_guard` first for each `GETS_FILE_WRITES` act, so a refused write leaves no restore point.
+A Trajectories change that touches only a participant's LPETs (`LPET_OPS`: state, quote, bold, domain, why) asks that
+participant's writer alone, and a member's such change adds no line to the board's History and writes no Trajectories
+file (the GETs owner's and out-of-team writes still add it); a domain's colour in `tags` is not a board change for it.
+`gets.on_project_board` takes the LGETs by its file's name too, for Rename's carry (`case_files.gets_write`), and a time
+shift asks `gets.check_write` for every copy before the workbook is saved.
+Both are set when the routes load (`team_sync.install_guards`). Area 349 checks it in a longitudinal team project. Versions: `mine` lists this member's participants (`participant_books`, their
 workbook, the `Working/` files of its stem that are a progress file or `project_pack.PETS_FILE`, recordings by
 `kind_in_case` when `recordings` is on) and the GETs board when it is his (`project_pack.GETS_FILES`). `waiting`
 compares each one's prints (`[size, mtime_ns, sha256]` by path, the SHA-256 taken again only when the size or time

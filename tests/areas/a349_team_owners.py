@@ -475,6 +475,9 @@ def test_team_owners(scratch: Path):
 
         # 9. the relay's totals after a stale row and a delete (review-relaylows)
         totals_part(scratch)
+
+        # 10. a longitudinal project: the LGETs, the Trajectories board and a participant's LPETs are one-writer too
+        team_guard_part(scratch)
     finally:
         (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, team.DEVICE_PATH, transport.OVERRIDE, team_sync.WAIT) = kept
 
@@ -1379,6 +1382,299 @@ def restart_part(scratch, at, call):
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait(timeout=10)
+
+
+def team_guard_part(scratch: Path):
+    """The LGETs, the Trajectories board and a participant's LPETs under the one writer (teamguard, idg-1f0, 16 December
+    2026). In a longitudinal team project the GETs owner owns the LGETs and the Trajectories board, as the team's
+    versions carry them with the GETs (`GETS_FILES`), and each participant's LPETs are their writer's. A member's write
+    to any of the three he does not own is refused in the plain line the GETs board's refusal says, through the app's
+    routes, the command line and MCP alike, with every file as it was and no record, a dry run that would write refused
+    too, a change on the Trajectories board that reaches a participant he does not work on refused whole; the owner's
+    same writes succeed, and out of team mode all three still write. Demo copies only."""
+    import importlib.util
+    if importlib.util.find_spec("cryptography") is None:
+        return skip("349: the LGETs, Trajectories and LPETs under the one writer", "no cryptography in this Python")
+    import agent_changes
+    import agent_log
+    import cli
+    import gets as gets_mod
+    import i18n
+    import idiograph_routes as routes
+    import locks
+    import mcp_server
+    import server as server_mod
+    import team
+    import team_sync
+    import trajectories as traj_mod
+    import transport
+    import workbook as wb_mod
+    from workbook import WorkbookError
+    from .a394_lipa_demo import as_cloned
+
+    base = scratch / "teamguard-349"
+    shutil.rmtree(base, ignore_errors=True)
+    base.mkdir(parents=True)
+    fresh = base / "clone"
+    shutil.copytree(support.source("demo"), fresh, ignore=as_cloned)
+    kept = (server_mod.DEMO_DIR, server_mod.SHIPPED_DEMO, server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE,
+            team.DEVICE_PATH, transport.OVERRIDE, team_sync.WAIT, os.environ.get(agent_log.PLACE), agent_changes.ALL_OPS)
+    was_place = kept[7]
+    hub = transport.Hub()
+    try:
+        server_mod.DEMO_DIR = server_mod.SHIPPED_DEMO = fresh
+        os.environ[agent_log.PLACE] = str(base / "agent-log.json")
+        agent_changes.ALL_OPS = None
+        transport.OVERRIDE = lambda dev, data: transport.Loopback(dev.get("id") or "", hub=hub)
+        demo = server_mod.demo_lipa_dir()
+        routes.fill_demo()
+
+        def make(name: str) -> dict:
+            root = base / name
+            shutil.copytree(demo, root, ignore=shutil.ignore_patterns("pristine", "source"))
+            held = json.loads((root / server_mod.PROJECT_FILE).read_text(encoding="utf-8"))
+            held["agents"] = {"allowed": True, "at": "2026-12-16T09:00:00+00:00"}
+            (root / server_mod.PROJECT_FILE).write_text(json.dumps(held), encoding="utf-8")
+            # each install's settings in a folder of its own, beside which its device file goes
+            (base / f"{name}-home").mkdir()
+            config = base / f"{name}-home" / "config.json"
+            config.write_text(json.dumps({"projects": [{"root": str(root)}], "interviewer": "Interviewer", "corpus": "",
+                                          "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
+            return {"root": root, "config": config, "id": name}
+
+        lead, member, solo = make("lead"), make("member"), make("solo")
+
+        def at(who: dict) -> None:
+            server_mod.CONFIG_PATH = who["config"]
+            server_mod.ROOT_OVERRIDE = None
+            team.DEVICE_PATH = None
+
+        def call_team(who: dict, **body):
+            at(who)
+            return routes.api_team(dict(body, root=str(who["root"])))
+
+        call_team(lead, op="on", name="Ada")
+        made = call_team(lead, op="invite")
+        call_team(member, op="join", words=made["link"], name="Bo")
+        call_team(lead, op="admit", invite=made["invite"], match=True)
+        call_team(member, op="joined", invite=made["invite"])
+        # Nell is Bo's; Arlo and Hollis, the GETs, the LGETs and the Trajectories board are Ada's
+        call_team(lead, op="set", owners={"Nell": "Bo"})
+        call_team(lead, op="send")
+        call_team(member, op="send")
+
+        def route(who: dict, path: str, **body):
+            at(who)
+            body = dict(body)
+            body.setdefault("root", routes.project_id(who["root"]))
+            with routes.route_scope(path, body):
+                return server_mod.ROUTES[path](body)
+
+        def workbook(who: dict, name: str) -> str:
+            return str(next(Path(who["root"], name).glob(f"{name} - *.xlsx")))
+
+        def refused(fn) -> str:
+            try:
+                fn()
+            except WorkbookError as exc:
+                return str(exc)
+            return ""
+
+        def tree(who: dict) -> dict:
+            return {p.relative_to(who["root"]).as_posix(): p.read_bytes() for p in sorted(Path(who["root"]).rglob("*"))
+                    if p.is_file() and not p.name.endswith(".lock") and ".idiograph-team" not in p.parts}
+
+        def cli_run(who: dict, *args) -> tuple:
+            at(who)
+            code, out, err = cli.run(["--root", str(who["root"]), "--config", str(who["config"]), "--json", *args])
+            return code, out + err
+
+        def mcp_call(who: dict, tool: str, **given) -> dict:
+            at(who)
+            srv = mcp_server.Server(str(who["root"]), config=str(who["config"]))
+            answer = srv.receive(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                             "params": {"name": tool, "arguments": given}}))
+            return answer["result"]
+
+        said_gets = i18n.t("team.refused.not_yours_gets", name="Ada")
+        said_arlo = i18n.t("team.refused.not_yours", participant="Arlo", name="Ada")
+        said_nell = i18n.t("team.refused.not_yours", participant="Nell", name="Bo")
+
+        # the files each write goes to
+        for who in (lead, member, solo):
+            at(who)
+        arlo, nell = workbook(member, "Arlo"), workbook(member, "Nell")
+        lgets_file = Path(member["root"]) / gets_mod.LGETS_FILE
+        traj_file = traj_mod.path_of(member["root"])
+        arlo_lpets = gets_mod.lpets_path(Path(arlo))
+        check("349: a longitudinal copy of the demo has its LGETs, its Trajectories board and each participant's LPETs",
+              lgets_file.is_file() and traj_file.is_file() and arlo_lpets.is_file()
+              and gets_mod.lpets_path(Path(nell)).is_file(), str([lgets_file, traj_file, arlo_lpets]))
+
+        def lgets_api(who):
+            return route(who, "/api/gets-boards", op="revision", name="A guarded revision")
+
+        def lpets_api(who, name):
+            return route(who, "/api/gets-boards", workbook=workbook(who, name), lpets=True, op="revision",
+                         name="A guarded revision")
+
+        def traj_api(who, dry=False):
+            return route(who, "/api/trajectories-ops", workbook=workbook(who, "Arlo"),
+                         ops=[{"op": "note_board", "note": "A board note"}], dry_run=dry)
+
+        def screen_save(who, **scope):
+            """What the GETs screen sends on a save: its board as it read it, a label drawn round its first card."""
+            st = route(who, "/api/gets", **scope)
+            first = st["cards"][0]["key"]
+            v = dict(st["version"], cards={c["key"]: {"x": c["x"], "y": c["y"]} for c in st["cards"]},
+                     groups=[{"id": "G9", "label": "A guarded label", "members": [first], "x": 0, "y": -60}],
+                     discarded=[], picks={}, notes=[])
+            return route(who, "/api/gets-save", **dict(scope, version=v))
+
+        def locks_free(who) -> bool:
+            names = ("Arlo", "Hollis", "Nell")
+            return not any(locks.is_held(p) for p in [locks.root_lock(who["root"])]
+                           + [wb_mod.case_lock(Path(workbook(who, n))) for n in names])
+
+        def ask(who, lines, kind, **extra):
+            """A write each client makes, answering its refusal's line ("" when it went through)."""
+            if kind == "api":
+                return refused(lambda: lines(who))
+            if kind == "cli":
+                code, out = cli_run(who, *lines)
+                return "" if code == 0 else out
+            result = mcp_call(who, lines[0], **lines[1])
+            return "" if not result.get("isError") else json.dumps(result)
+
+        log_file = Path(os.environ[agent_log.PLACE])
+        before = tree(member)
+        got = {"lgets": refused(lambda: lgets_api(member)), "lpets": refused(lambda: lpets_api(member, "Arlo")),
+               "traj": refused(lambda: traj_api(member)), "traj_dry": refused(lambda: traj_api(member, dry=True)),
+               "lgets_save": refused(lambda: screen_save(member)),
+               "lpets_save": refused(lambda: screen_save(member, workbook=workbook(member, "Arlo"), lpets=True))}
+        check("349: through the app's routes the member's write to the LGETs, to the Trajectories board and to another "
+              "participant's LPETs, a screen's save and a board's revision alike, is refused in the plain line, the "
+              "Trajectories dry run too, and every file is as it was",
+              got == {"lgets": said_gets, "lpets": said_arlo, "traj": said_gets, "traj_dry": said_gets,
+                      "lgets_save": said_gets, "lpets_save": said_arlo}
+              and tree(member) == before and locks_free(member), json.dumps(got))
+
+        # the command line and MCP, a write and a dry run of one
+        said = {}
+        for key, args in {"cli_lgets": ("gets", "revision", "--name", "Guarded", "--note", "A request"),
+                          "cli_lgets_dry": ("gets", "note", "Board 1", "A note", "--dry-run"),
+                          "cli_lpets": ("gets", "revision", "--lpets", "Arlo", "--name", "Guarded", "--note", "A request"),
+                          "cli_traj": ("trajectories", "apply", "--ops", str(base / "note-board.json"), "--note", "A request"),
+                          "cli_traj_dry": ("trajectories", "apply", "--ops", str(base / "note-board.json"), "--dry-run")}.items():
+            if key.startswith("cli_traj"):
+                (base / "note-board.json").write_text(json.dumps({"operations": [{"op": "note_board", "note": "A note"}]}),
+                                                      encoding="utf-8")
+            said[key] = ask(member, args, "cli")
+        said["mcp_lgets"] = ask(member, ("gets_revision", {"name": "Guarded", "request": "A request"}), "mcp")
+        said["mcp_lpets"] = ask(member, ("gets_revision", {"name": "Guarded", "request": "A request", "lpets": "Arlo"}), "mcp")
+        said["mcp_traj"] = ask(member, ("trajectories_apply", {"operations": [{"op": "note_board", "note": "A note"}],
+                                                                   "request": "A request"}), "mcp")
+        gets_line = {k: said_gets in v for k, v in said.items() if "lpets" not in k}
+        check("349: through the command line and MCP the member's write to the LGETs and to the Trajectories board "
+              "is refused in the GETs board's line, a dry run of one too, and a write to Ada's participant's LPETs in "
+              "the participant's line, every file as it was, so no restore point and no change record, and no lock left, the agents' log of calls"
+              " saying each was refused",
+              all(gets_line.values()) and said_arlo in said["cli_lpets"] and said_arlo in said["mcp_lpets"]
+              and tree(member) == before and locks_free(member)
+              and all(e.get("code") == "refused" for e in json.loads(log_file.read_text(encoding="utf-8"))["entries"]),
+              json.dumps({"gets": gets_line, "arlo": [said_arlo in said["cli_lpets"], said_arlo in said["mcp_lpets"]],
+                          "moved": sorted(k for k in set(tree(member)) | set(before) if tree(member).get(k) != before.get(k)),
+                          "locks": locks_free(member), "mcp": said["mcp_lgets"][:200]}))
+
+        # one change that reaches a participant the GETs owner does not work on is refused whole, dry run too
+        before_lead = tree(lead)
+        both = [{"op": "note_board", "note": "A note to both"},
+                {"op": "state", "participant": "Arlo", "lpet": "G1", "timepoint": "T1", "state": "Guarded one"},
+                {"op": "state", "participant": "Nell", "lpet": "G1", "timepoint": "T1", "state": "Guarded two"}]
+        whole = {dry: refused(lambda: route(lead, "/api/trajectories-ops", workbook=workbook(lead, "Arlo"), ops=both,
+                                            dry_run=dry)) for dry in (False, True)}
+        check("349: a Trajectories change by the GETs owner that reaches another's participant's LPETs is refused whole, "
+              "in that participant's line, a dry run too, no file written, Arlo's LPETs and the board as they were",
+              whole == {False: said_nell, True: said_nell} and tree(lead) == before_lead and locks_free(lead),
+              json.dumps(whole))
+
+        # Rename's carry writes the LGETs through `case_files.gets_write`, and a time shift writes the copies of a
+        # participant's statements: both refused whole for the member (teamguard review)
+        import case_files
+        lgets_data = json.loads(lgets_file.read_text(encoding="utf-8"))
+        sheet = wb_mod.read_case(Path(nell))["sheets"][0]["name"]
+        before = tree(member)
+        at(member)
+        carried = refused(lambda: case_files.gets_write(Path(member["root"]), lgets_file, lgets_data))
+        shifted = {dry: refused(lambda: routes.api_shift_times({"path": nell, "sheet": sheet, "by": 1, "dry_run": dry}))
+                   for dry in (True, False)}
+        check("349: Rename's write of the LGETs is refused the member in the GETs line, and his time shift of Nell's "
+              "sheet, a dry run too, is refused whole before the workbook or any copy is touched",
+              said_gets in carried and all(said_gets in v for v in shifted.values()) and tree(member) == before
+              and locks_free(member), json.dumps({"carried": carried, "shifted": shifted})[:600])
+
+        # a member edits his own participant's LPETs through the Trajectories route and the command line, while a
+        # change of the board's own content, and Ada's participant, are refused him
+        def state_op(who_name: str, text: str) -> dict:
+            return {"op": "state", "participant": who_name, "lpet": "G1", "timepoint": "T1", "state": text}
+
+        route(member, "/api/trajectories-ops", workbook=nell, ops=[state_op("Nell", "Bo's own state")])
+        route(member, "/api/trajectories-ops", workbook=nell,
+              ops=[{"op": "domain", "participant": "Nell", "lpet": "G1", "domain": "Ground"}])
+        nell_text = Path(gets_mod.lpets_path(Path(nell))).read_text(encoding="utf-8")
+        (base / "own-state.json").write_text(json.dumps({"operations": [state_op("Nell", "Bo's state by the line")]}),
+                                             encoding="utf-8")
+        code_own, out_own = cli_run(member, "trajectories", "apply", "--ops", str(base / "own-state.json"), "--note", "A request")
+        after_text = Path(gets_mod.lpets_path(Path(nell))).read_text(encoding="utf-8")
+        (base / "arlo-state.json").write_text(json.dumps({"operations": [state_op("Arlo", "Not Bo's")]}), encoding="utf-8")
+        code_arlo, out_arlo = cli_run(member, "trajectories", "apply", "--ops", str(base / "arlo-state.json"), "--note", "A request")
+        arlo_route = refused(lambda: route(member, "/api/trajectories-ops", workbook=arlo, ops=[state_op("Arlo", "Not Bo's")]))
+        board_note = refused(lambda: traj_api(member))
+        check("349: a member's state and domain edits of his own participant's LPETs go through the Trajectories route "
+              "and the command line, the board's own file left as it was, while the same on Ada's participant are "
+              "refused in Arlo's line and a change of the board's own content in the GETs line",
+              "Bo's own state" in nell_text and "Bo's state by the line" in after_text and code_own == 0
+              and "Ground" in after_text and code_arlo != 0 and said_arlo in out_arlo and arlo_route == said_arlo
+              and board_note == said_gets and traj_file.read_bytes() == before[traj_file.relative_to(member["root"]).as_posix()],
+              json.dumps({"own": code_own, "arlo": [code_arlo, arlo_route], "board": board_note})[:600])
+
+        # the owner of each writes, and Ada's own LPETs of Nell's are refused her as the GETs' are refused him
+        done = {"lgets": lgets_api(lead), "lpets": lpets_api(lead, "Arlo"), "traj": traj_api(lead),
+                "lgets_save": screen_save(lead),
+                "lpets_save": screen_save(lead, workbook=workbook(lead, "Arlo"), lpets=True),
+                "bo_lpets": lpets_api(member, "Nell"),
+                "bo_lpets_save": screen_save(member, workbook=workbook(member, "Nell"), lpets=True)}
+        owner_cli = [cli_run(lead, "gets", "revision", "--name", "Guarded", "--note", "A request")[0],
+                     cli_run(lead, "gets", "revision", "--lpets", "Arlo", "--name", "Guarded", "--note", "A request")[0]]
+        owner_mcp = [mcp_call(lead, "gets_revision", name="Guarded", request="A request"),
+                     mcp_call(lead, "trajectories_apply", operations=[{"op": "note_board", "note": "A note"}],
+                              request="A request")]
+        check("349: the owner's writes through the command line and MCP go through, the LGETs, his participant's LPETs "
+              "and the Trajectories board",
+              owner_cli == [0, 0] and not any(r.get("isError") for r in owner_mcp), json.dumps([owner_cli, owner_mcp])[:600])
+        ada_nell = refused(lambda: lpets_api(lead, "Nell"))
+        ada_nell_save = refused(lambda: screen_save(lead, workbook=workbook(lead, "Nell"), lpets=True))
+        check("349: the owner's same writes to the LGETs, the Trajectories board and his participant's LPETs succeed, "
+              "a screen's save too, and the lead is refused Bo's participant's LPETs as Bo is refused Arlo's",
+              all(bool(v) for v in done.values()) and ada_nell == said_nell and ada_nell_save == said_nell
+              and (Path(lead["root"]) / gets_mod.LGETS_FILE).read_bytes() != lgets_file.read_bytes(),
+              json.dumps({k: bool(v) for k, v in done.items()} | {"ada_nell": ada_nell, "save": ada_nell_save}))
+
+        # out of team mode nothing changes: all three still write
+        before_solo = tree(solo)
+        wrote = {"lgets": lgets_api(solo), "lpets": lpets_api(solo, "Arlo"), "traj": traj_api(solo),
+                 "lgets_save": screen_save(solo), "lpets_save": screen_save(solo, workbook=workbook(solo, "Nell"), lpets=True)}
+        code, out = cli_run(solo, "gets", "revision", "--name", "Guarded", "--note", "A request")
+        check("349: out of team mode the LGETs, the Trajectories board and every participant's LPETs still write, "
+              "through the routes and the command line",
+              all(bool(v) for v in wrote.values()) and code == 0 and tree(solo) != before_solo, json.dumps({"cli": code}))
+    finally:
+        (server_mod.DEMO_DIR, server_mod.SHIPPED_DEMO, server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE,
+         team.DEVICE_PATH, transport.OVERRIDE, team_sync.WAIT, was_place, agent_changes.ALL_OPS) = kept
+        if was_place is None:
+            os.environ.pop(agent_log.PLACE, None)
+        else:
+            os.environ[agent_log.PLACE] = was_place
 
 
 def totals_part(scratch):

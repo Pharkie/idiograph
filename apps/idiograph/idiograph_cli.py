@@ -352,8 +352,18 @@ def run_in_scope(command, p: Project, args) -> tuple:
         if (args.command, getattr(args, "act", None)) in (("agents", "undo-run"), ("agents", "undo-change"),
                                                           ("restore", "compact")):
             return command(q, args)
+        if args.command == "gets" and getattr(args, "act", None) in GETS_FILE_WRITES and (
+                args.act != "settings" or any(getattr(args, k, None) not in (None, [], "") for k in
+                                              ("minimum", "one_per_pet", "out", "back_in"))):
+            # Working together's one writer first, on the plain GETs, the LGETs and a participant's LPETs alike (teamguard)
+            gets_guard(q)
         return changes_mod.through(q, args, lambda given: command(q, given), writing_ops())
 
+
+# the gets acts that write the board's file, the plain GETs, the project's LGETs or a participant's LPETs, each asking
+# Working together's one writer before anything else is said, a dry run too (teamguard, 16 December 2026)
+GETS_FILE_WRITES = ("apply", "archive", "canvas", "colour", "complete", "current", "delete", "duplicate", "fresh", "import",
+                    "note", "rename", "restore", "revision", "settings", "subs", "take", "unarchive")
 
 # the ops that write, each taking --dry-run, read once from the parser (see `writing_ops`)
 WRITES: set = set()
@@ -5677,13 +5687,13 @@ def as_gets(after: dict, info: dict) -> tuple[dict, dict]:
 
 
 def gets_guard(p: Project) -> None:
-    """The GETs board's owner first: a member who does not work on it is refused before anything else is said,
-    a dry run and "Nothing to change" too, as `turn_write` has it."""
-    if gets_mod.WRITE_GUARD is not None:
-        try:
-            gets_mod.WRITE_GUARD(Path(p.root))
-        except WorkbookError as exc:
-            raise cli.Refused(str(exc)) from None
+    """The board's owner first: a member who does not work on it is refused before anything else is said,
+    a dry run and "Nothing to change" too, as `turn_write` has it. On the LGETs the GETs' owner, on a participant's
+    LPETs that participant's (`gets.check_write`, teamguard)."""
+    try:
+        gets_mod.check_write(Path(p.root))
+    except WorkbookError as exc:
+        raise cli.Refused(str(exc)) from None
 
 
 # A statement brought onto a GETs, LPETs or LGETs board from the Participants panel, as a row dragged onto the canvas

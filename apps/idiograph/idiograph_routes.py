@@ -9290,9 +9290,10 @@ def shift_planned(path: Path, sheet: str, moved: dict, times: dict, dry: bool = 
                     done, data = gets_mod.times_followed(root, path, sheet, moved, times, books, dry=True), None
                 else:
                     done, data = gets_mod.times_followed(root, path, sheet, moved, times, books, plan=True)
-                if done and kind == "gets" and gets_mod.WRITE_GUARD is not None:
-                    # the GETs board another member writes is refused before the workbook is touched, a dry run too
-                    gets_mod.WRITE_GUARD(Path(root))
+                if done:
+                    # the board another member writes, the GETs, the LGETs or the participant's LPETs, is refused before
+                    # the workbook is touched, a dry run too (the scope picks the writer, teamguard)
+                    gets_mod.check_write(Path(root))
         except Exception as exc:  # noqa: BLE001  any copy that cannot be followed
             if turn:
                 # one passage's timecode is corrected as a statement's save is: the workbook is saved, the copies that
@@ -11497,7 +11498,9 @@ def traj_apply(root: Path, body: dict, watch=None) -> dict:
             return gets_mod.row_op(at["data"], board, at["inside"], at["labels"], op, traj_mod.who(case),
                                    turns=traj_turns(by_case[case]))
 
-    def commit() -> None:
+    def pending() -> list:
+        """The participants' LPETs files this change writes, with their data, each changed board stamped."""
+        writes: list = []
         for case, at in held.items():
             changed = [b for b in themes_mod.boards_of(at["data"])
                        if json.dumps(b, sort_keys=True) != at["was"].get(str(b.get("id")))]
@@ -11505,6 +11508,18 @@ def traj_apply(root: Path, body: dict, watch=None) -> dict:
                 continue
             for b in changed:
                 b["updated"] = when
+            writes.append((case, at))
+        return writes
+
+    def check() -> None:
+        """Each participant's own writer asked before the first file is written, a dry run too (teamguard), so a
+        change that reaches one the member does not work on is refused whole, with every file as it was."""
+        for case, _at in pending():
+            with lpets_scope(by_case[case]):
+                gets_mod.check_write(by_case[case])
+
+    def commit() -> None:
+        for case, at in pending():
             with lpets_scope(by_case[case]):
                 if watch is not None:
                     watch.add(gets_mod.gets_path(by_case[case]))
@@ -11540,7 +11555,7 @@ def traj_apply(root: Path, body: dict, watch=None) -> dict:
 
     done = traj_mod.change(root, cases, ops, when, dry_run=dry,
                            note=str(body.get("note") or ""), tool=str(body.get("tool") or ""),
-                           lpets=lpets, lpet_op=lpet_op, commit=commit_all, set_person=held_set.apply)
+                           lpets=lpets, lpet_op=lpet_op, commit=commit_all, set_person=held_set.apply, check=check)
     # a dry run of their label, picture or tags answers the participants as they would be
     return traj_reply(root, body, done["data"], {"changes": done["changes"], "dry_run": done["dry_run"]},
                       held_set.view() if dry and wants_set else None)

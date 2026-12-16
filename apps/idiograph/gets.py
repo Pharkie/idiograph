@@ -246,7 +246,7 @@ def load(root: Path, move: bool = True, cited: bool = True) -> dict | None:
         # the move asks Working together's one writer as a write does: the project's GETs owner at the root, and
         # for a participant's LPETs in their Working folder that participant's writer (review 6)
         guard = None
-        if FILE_AT.get() is None:
+        if on_project_board():
             guard = (lambda: WRITE_GUARD(Path(root))) if WRITE_GUARD is not None else None
         elif path.parent.name == "Working":
             guard = lambda: themes.guard_of(path)  # noqa: E731
@@ -317,12 +317,30 @@ def retimed(line, form: str, cite: str = "") -> None:
 WRITE_GUARD = None
 
 
+def on_project_board() -> bool:
+    """Whether the file in scope is the project's own, the GETs or the LGETs, whose writer is the GETs owner: by the
+    scope, or by the file's name where a write sets `FILE_AT` alone (Rename's carry, teamguard review)."""
+    at = FILE_AT.get()
+    return at is None or in_lgets() or Path(at).name == LGETS_FILE
+
+
+def check_write(root: Path) -> None:
+    """Working together's one writer asked for the file this scope writes (teamguard, 16 December 2026): the plain
+    GETs board and the project's LGETs are the GETs owner's, a participant's LPETs the participant's own writer's
+    (`themes.guard_of`). Refuses in one plain line, before anything is written; nothing in team mode, nothing for
+    the owner."""
+    if on_project_board():
+        if WRITE_GUARD is not None:
+            WRITE_GUARD(Path(root))
+    else:
+        themes.guard_of(gets_path(root))
+
+
 def write(root: Path, data: dict) -> Path:
     """Written to a temporary file beside it and moved over the old one, as the themes file is, every
     time kept as the file keeps them (see `KEPT_AS`) and the data given left as it was."""
     path = gets_path(root)
-    if WRITE_GUARD is not None and FILE_AT.get() is None:
-        WRITE_GUARD(Path(root))
+    check_write(root)
     return write_at(path, data)
 
 
@@ -2114,6 +2132,8 @@ def board_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool =
             codes_mod().gather(board, data)
         extra = {"revision": themes.revision_summary(made), "restored": themes.revision_summary(revision)}
     if dry_run:
+        # a dry run that would be refused says so (teamguard)
+        check_write(root)
         return dict(op=op, dry_run=True, board=bid, name=str(board.get("name") or FIRST_NAME), **extra)
     write(root, _file(data, when))
     return dict(answer(data, cases, data, board=bid), op=op, **extra)
