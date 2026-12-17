@@ -1,16 +1,54 @@
 #!/usr/bin/env python3
-"""Land one trusted, reviewed git patch on main using the shared verification gate."""
+"""Land one trusted, reviewed git patch on main using the shared verification gate.
+
+A land stops, reverses the patch and lets go of its lock when its caller goes (its parent changes) or on TERM
+or HUP, but once `./commit` is green it always finishes the push. A land started already under init (nohup,
+`( ... & )`) has no caller to lose: its starter chose to run it unwatched, and it is never stopped for that."""
 import argparse
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import signal
 import tempfile
+import threading
 import time
 
 ROOT = Path.cwd().resolve()
 LOCK = ROOT / ".verify" / "landing.lock"
+PARENT = os.getppid()  # whoever started this land; it is reparented when that one goes
+POLL = float(os.environ.get("IDIOGRAPH_LAND_POLL") or 2)
+
+
+def caller_gone():
+    """Whether the process that started this land has gone (idg-uls7): then nobody reads its output,
+    so it commits and pushes nothing. A shell that stays alive for the whole run, as the orchestrator's
+    background shell does, is no loss. HEAVY_DETACHED=1 says the run is meant to outlive its caller;
+    a land started with init as its parent has no caller to lose."""
+    return PARENT != 1 and os.getppid() != PARENT and os.environ.get("HEAVY_DETACHED") != "1"
+
+
+STOPS = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
+CRITICAL = []  # non-empty while ./commit and the push run: a TERM or HUP waits for them
+DEFERRED = []
+
+
+def stopped(signum, _frame):
+    """TERM and HUP: stop, reverse the patch and let go of the lock, as an interrupt does. While
+    ./commit and the push run they are put off until those end (a gated commit that main did not
+    follow to origin leaves main ahead), and once one is acted on the rest are ignored, so
+    nothing interrupts the cleanup."""
+    if CRITICAL:
+        DEFERRED.append(signum)
+        return
+    ignore_signals()
+    raise KeyboardInterrupt  # main() answers it, so the patch is reversed and the lock let go
+
+
+def ignore_signals():
+    for number in STOPS:
+        signal.signal(number, signal.SIG_IGN)
 
 
 def git(*args, index=None, data=None):
@@ -41,14 +79,29 @@ def on_main(base):
     return git("symbolic-ref", "-q", "HEAD").strip() == b"refs/heads/main" and sha() == base
 
 
-def gate(*cmd, **expected):
+def gate(*cmd, watch=True, **expected):
     # The last stdout line is authoritative. Keep the full output in the caller's log.
     last = ""
+    done = threading.Event()
     with subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True,
                           env=dict(os.environ, IDIOGRAPH_LAND_PID=str(os.getpid()), **expected)) as process:
-        for line in process.stdout:
-            print(line, end="", flush=True)
-            last = line.rstrip()
+        def watch_caller():  # a caller that has gone takes the gate out of the queue, or stops it
+            while not done.wait(POLL):
+                if caller_gone():
+                    process.terminate()
+                    return
+        if watch:  # never ./commit, which finishes what it began
+            threading.Thread(target=watch_caller, daemon=True).start()
+        try:
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                last = line.rstrip()
+        except BaseException:
+            if watch:
+                process.terminate()
+            raise
+        finally:
+            done.set()
     return last
 
 
@@ -71,19 +124,24 @@ def run(patch, message, index):
     git("apply", "-", data=patch)
     try:
         verdict = gate("./verify")
+        require(not caller_gone(), "the caller has gone")
         require(re.fullmatch(r"VERIFY: GREEN merge=yes mode=full sha=[a-f0-9]+ tree=\S+ snap=" + tree, verdict),
                 "full gate did not approve the patch tree")
         require(on_main(base) and remote() == base, "main moved during verification")
         require(not git("diff", "--cached", "--name-only"), "index changed during verification")
+        require(not caller_gone(), "the caller has gone")
+        CRITICAL.append(1)  # from the commit to the push, a stop waits (the check above is the last say)
         git("add", "-A", "--", ".", index=index)
         require(git("write-tree", index=index).decode().strip() == tree, "checkout changed during verification")
-        verdict = gate("./commit", "-m", message, "--", *files,
+        verdict = gate("./commit", "-m", message, "--", *files, watch=False,
                        IDIOGRAPH_LAND_BASE=base, IDIOGRAPH_LAND_TREE=tree)
         head = sha()
         require(verdict == "COMMIT: GREEN sha=" + git("rev-parse", "--short", head).decode().strip()
                 and sha(head + "^") == base and sha(head + "^{tree}") == tree,
                 "commit or tree verification failed")
     except (Exception, KeyboardInterrupt):
+        CRITICAL.clear()
+        ignore_signals()
         if on_main(base) and not git("diff", "--cached", "--name-only"):
             # Never reverse a changed path or disturb unrelated work. Git applies atomically.
             git("read-tree", base, index=index)
@@ -97,6 +155,10 @@ def run(patch, message, index):
     print(f"Local commit {head}. If push fails, inspect origin/main and retry the push, not the patch.", flush=True)
     git("push", "origin", head + ":refs/heads/main")
     require(remote() == head, "could not confirm the pushed commit")
+    ignore_signals()  # the work is done: a stop now must not turn it into a RED
+    CRITICAL.clear()
+    if DEFERRED:
+        print(f"Signal {DEFERRED[0]} came during the commit and push, which finished first.", flush=True)
     return head
 
 
@@ -105,6 +167,9 @@ def main():
     parser.add_argument("patch", type=Path)
     parser.add_argument("-m", "--message", required=True)
     args = parser.parse_args()
+    for number in STOPS:
+        if signal.getsignal(number) != signal.SIG_IGN:  # a nohup's HUP stays ignored
+            signal.signal(number, stopped)
     owner = LOCK / "owner"
     try:
         require(not any(os.getenv(k) for k in ("GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE")), "use the checkout directly")
@@ -123,6 +188,8 @@ def main():
             with tempfile.TemporaryDirectory(dir=LOCK.parent) as folder:
                 head = run(patch, args.message, Path(folder) / "index")
         finally:
+            CRITICAL.clear()
+            ignore_signals()  # nothing may break into letting go of the lock
             if owner.exists() and owner.read_text() == stamp:
                 owner.unlink()
                 LOCK.rmdir()

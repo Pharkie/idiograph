@@ -897,7 +897,7 @@ class ESHelperChecks(unittest.TestCase):
         with support.run_scratch() as tmp:
             with contextlib.redirect_stdout(transcript):
                 passed, failed, skipped = run_all(Path(tmp))
-        print(f"{len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped")
+        print_totals(passed, failed, skipped)
         if failed:
             print(transcript.getvalue())
             self.fail(f"{len(failed)} of {len(passed) + len(failed)} checks failed:\n  "
@@ -933,6 +933,13 @@ def ci_part(spec):
     if not names:
         raise ValueError(spec)
     return names
+
+
+def print_totals(passed, failed, skipped):
+    """The totals line the gate counts (verify's SUITE_COUNT_RX wants it alone on its line). It starts on
+    a line of its own and is flushed at once: the dots of unittest's runner go to stderr, which the gate
+    reads on the same pipe, and a totals line left in stdout's buffer came out behind them."""
+    print(f"\n{len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped", flush=True)
 
 
 def main():

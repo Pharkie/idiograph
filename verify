@@ -50,9 +50,30 @@ with reason=locked. The commit lock, idiograph-verify.lock, is held by a run onl
 while it takes its snapshot, and by ./commit while it checks and commits, so a
 commit waits seconds for a run, never minutes.
 
-THE SHARED MAC. A full run shares Adam's Mac by the rule in
+THE SHARED MAC. A full run goes through the machine queue, ~/.claude/bin/queue (heavy is a link
+to it), whoever starts it (idg-uls7, 17 December 2026). The queue counts points, not places
+(light 1, medium 2, heavy 4, a budget of 8 or 4 while memory is short, a hold for a waiter of 10
+minutes, 2 points kept for light runs only), and this gate's own count of places knew none of it.
+So a full `./verify` or `./land` re-runs itself, before any lock or snapshot, as
+`RUN_SIZE=heavy ~/.claude/bin/queue idiograph verify-full <its own command and arguments>`, as a
+child of its own on the same stdout, so the last line and the exit code are as ever, and the run
+inside takes the locks and the snapshot once the queue starts it. A TERM, HUP or INT to the gate is
+passed to the queue's whole group, so the run inside stops and lets go of its locks at once. A queue
+that leaves without running it (a cancel) leaves the gate's last line RED, reason=queue-left-<exit
+code>, and so does a TERM, HUP or INT while it waits (exit 143, the queue's own, with that line, where
+the gate once ended with none). A gate reparented to init while it waits leaves the queue, RED,
+reason=queue-left-caller-gone, exit 75, unless HEAVY_DETACHED=1 (./land watches its own caller and
+stops its gate). The run inside holds the read end of a pipe whose write end the outer gate keeps, and
+stops its whole group at EOF, however the outer gate went, so it never holds the run lock unwatched. The queue sets HEAVY_RUN for what it starts, and a run that finds
+HEAVY_RUN already set (a caller that wrapped it in the queue, or a run it started itself) is inside a
+place and does not queue again. It then keeps no count and announces nothing of its own.
+HEAVY_NO_WAIT=1 is the queue's: it runs at once. IDIOGRAPH_QUEUE_COMMAND names another queue command,
+for the gate's own tests; with IDIOGRAPH_VERIFY_TMP, IDIOGRAPH_MACHINE_LOAD, IDIOGRAPH_MACHINE_QUEUES
+or IDIOGRAPH_MACHINE_CAP set (a test's scratch folders, which must never reach the real queue), and on
+Windows, a run does not queue. Only where there is no queue command does
+the older rule below hold, and it holds in full there. It is the rule the gate kept until then, by
 ~/.claude/orchestrator-principles.md, "Sharing one Mac between fleets", as
-~/.claude/bin/heavy does. Before it takes any lock, it waits as
+~/.claude/bin/heavy did. Before it takes any lock, it waits as
 ~/.claude/machine-load/waiting/academy-<pid>.json. While a Harbour gate heads
 Harbour's queue, it waits with no time limit. Harbour marks its head
 "queueHead": true in waiting/, and once any live Harbour waiter carries the field,
@@ -70,7 +91,7 @@ file's own time, so a reused pid counts for nothing. It then takes the run lock
 ends. A run started inside another announced run, as when heavy runs ./verify,
 has its place already, so it neither waits nor is announced again. --fast, --docs
 and ./commit take no place, never wait, and run or commit while a full run waits.
-A full run queues itself, whoever starts it, and sets HEAVY_RUN for what it starts, so the suite's
+A full run on this older rule sets HEAVY_RUN for what it starts, so the suite's
 own entry point, which also queues itself, takes no second place (idg-86y). HEAVY_NO_WAIT=1 skips
 the wait, and HEAVY_QUEUES names the queue folders as it does for heavy. IDIOGRAPH_MACHINE_LOAD names another machine-load folder,
 IDIOGRAPH_MACHINE_QUEUES its queue folders, IDIOGRAPH_MACHINE_CAP another cap in
@@ -122,12 +143,14 @@ import io
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from array import array
@@ -530,6 +553,8 @@ MACHINE_KIND = "verify-full"
 # of the same fleet never holds the gate as another project's queue does.
 MACHINE_OWN = {"academy", "idiograph"}
 HEAVY = Path.home() / ".claude" / "bin" / "heavy"
+QUEUE = Path.home() / ".claude" / "bin" / "queue"  # the machine queue, which counts points (idg-uls7)
+QUEUE_SIZE = "heavy"  # what a full gate is, said to the queue as RUN_SIZE
 MACHINE_HOME = Path.home() / ".claude" / "machine-load"
 OLD_WAITER = 20 * 60.0  # seconds a waiter that queued first waits before a full run yields to it
 PID_GRACE_MS = 60 * 1000  # a file's process may start this long after the file's own time
@@ -542,6 +567,165 @@ MACHINE_CAP = 3600.0
 GATE_PROJECT = "harbour"  # whose gate goes first, and whose queue folder entries carry no project
 GATE_KIND = "gate"
 GATE_HEADS = "a Harbour gate heads Harbour's queue"
+
+
+# What a test sets to point the gate at scratch folders: none of it may reach the real queue, which
+# would write a waiter into the real ~/.claude/machine-load and ignore the rest (idg-uls7, review).
+TEST_ENV = ("IDIOGRAPH_VERIFY_TMP", "IDIOGRAPH_MACHINE_LOAD", "IDIOGRAPH_MACHINE_QUEUES",
+            "IDIOGRAPH_MACHINE_CAP")
+RAN_MARK = "IDIOGRAPH_VERIFY_RAN"  # a pipe's write end: the run inside the queue writes to it when it starts
+ALIVE = "IDIOGRAPH_VERIFY_ALIVE"  # a pipe's read end: it reaches EOF when the outer gate is gone
+POLL = "IDIOGRAPH_VERIFY_POLL"  # seconds between looks at the caller (default 2)
+
+
+def test_env_set() -> str | None:
+    """The first of TEST_ENV that is set, which keeps a run out of the real queue."""
+    return next((name for name in TEST_ENV if os.environ.get(name, "").strip()), None)
+
+
+def caller_gone() -> bool:
+    """Whether whoever started this gate has gone: it was reparented to init. (A ./land whose own
+    caller has gone watches for that itself and stops the gate.) A run meant to outlive its caller
+    sets HEAVY_DETACHED=1, as the queue's own rule has it."""
+    return os.environ.get("HEAVY_DETACHED") != "1" and os.getppid() == 1
+
+
+def is_pipe(fd: int) -> bool:
+    try:
+        return stat.S_ISFIFO(os.fstat(fd).st_mode)
+    except OSError:
+        return False
+
+
+def watch_alive(fd: int) -> None:
+    """For the run the queue started, which is in a session of its own, so neither a SIGKILL of the
+    outer gate nor a kill of its group reaches it and it would go on holding the run lock for the
+    whole suite. The outer gate keeps the write end of a pipe, and this holds the read end: the
+    kernel closes the write end however the outer went (exit, SIGKILL, a zombie still unreaped by
+    a ./land that reads its pipe), and the read ends at EOF. Then the whole group is stopped at
+    once, as a TERM does (so the suite stops too, and the run lock and the snapshot are let go)."""
+    os.set_inheritable(fd, False)
+
+    def look():
+        try:
+            while os.read(fd, 1):
+                pass
+        except OSError:
+            pass
+        if os.getpgrp() == os.getsid(0):  # the queue's group, made by the outer gate
+            os.killpg(os.getpgrp(), signal.SIGTERM)
+        else:
+            os.kill(os.getpid(), signal.SIGTERM)
+    threading.Thread(target=look, daemon=True).start()
+
+
+def queue_command() -> Path | None:
+    """The machine queue's command, when this run goes through it (idg-uls7, 17 December 2026).
+    The queue counts points (light 1, medium 2, heavy 4, against a budget it reads itself, with
+    a hold for an older waiter and a light allowance), which this gate's own count of places
+    knew nothing of, so a full run started while other projects' runs had waited a quarter of an
+    hour. IDIOGRAPH_QUEUE_COMMAND names another command, for tests. Otherwise ~/.claude/bin/queue,
+    never when a test's environment is set (TEST_ENV) and never on Windows: a test's scratch
+    folders must not reach the real queue.
+    None where there is no queue command: the gate then keeps its own wait (MachinePlace)."""
+    named = os.environ.get("IDIOGRAPH_QUEUE_COMMAND", "").strip()
+    if named:
+        path = Path(named)
+    elif os.name == "nt" or any(os.environ.get(name, "").strip() for name in TEST_ENV):
+        return None
+    else:
+        path = QUEUE
+    return path if path.is_file() and os.access(path, os.X_OK) else None
+
+
+def requeue(queue: Path, argv: list[str]) -> int | None:
+    """Run this full gate as the queue's run, `RUN_SIZE=heavy queue idiograph verify-full <this
+    command>`, so it waits its turn with every other run, as the lines of the queue say, and holds
+    the gate's own locks only once it runs. The queue sets HEAVY_RUN=<project>-<pid> for what it
+    starts, which is how the run inside knows it is queued. HEAVY_NO_WAIT=1 stays the queue's own:
+    it runs at once. The queue is a child in a session of its own, on this stdout, so the verdict
+    is the last line of the same output and the exit code the gate's. A TERM, HUP or INT to this
+    process is passed on to that whole group, so the gate inside stops and releases its locks at
+    once (the queue's own trap runs only after its command ends). The run inside writes a byte to the
+    pipe RAN_MARK names when it starts; a queue that leaves without running it (its caller gone, a
+    cancel, a stop) leaves none, and the verdict is then RED with the reason, as every run's last
+    line is. Returns the exit code, or None where the queue cannot be started, and the gate then
+    waits by its own rule."""
+    ran_r, ran_w = os.pipe()  # the run inside writes a byte to say it started
+    alive_r, alive_w = os.pipe()  # this process keeps the write end; the run inside reads the other
+    env = dict(os.environ, RUN_SIZE=QUEUE_SIZE, **{RAN_MARK: str(ran_w), ALIVE: str(alive_r)})
+    print(f"[machine] queuing through {queue} as {MACHINE_PROJECT} {MACHINE_KIND} ({QUEUE_SIZE})",
+          flush=True)
+    kept = {}
+    children: list[subprocess.Popen] = []
+    pending: list[int] = []
+
+    def pass_on(signum, _frame):
+        if not children:
+            pending.append(signum)  # between the handlers and the child: sent once it exists
+            return
+        try:
+            os.killpg(children[0].pid, signum)
+        except OSError:
+            pass
+
+    started: list[bool] = []
+
+    def ran() -> bool:
+        if not started and select.select([ran_r], [], [], 0)[0] and os.read(ran_r, 1):  # EOF is no byte
+            started.append(True)
+        return bool(started)
+
+    gone = False
+    try:
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            kept[number] = signal.signal(number, pass_on)
+        try:
+            children.append(subprocess.Popen(
+                [str(queue), MACHINE_PROJECT, MACHINE_KIND, sys.executable,
+                 os.path.abspath(__file__), *argv], env=env, start_new_session=True,
+                pass_fds=(ran_w, alive_r)))
+        except OSError as exc:
+            if pending:
+                emit(verdict(False, "full", head_sha(), tree_state(), f"queue-left-{128 + pending[0]}"))
+                raise SystemExit(128 + pending[0])
+            print(f"[machine] could not start {queue} ({exc}), so this run waits by its own rule",
+                  flush=True)
+            return None
+        finally:
+            os.close(ran_w)
+            os.close(alive_r)
+        for number in pending:
+            pass_on(number, None)
+        child = children[0]
+        poll = env_seconds(POLL, 2.0) or 2.0
+        while True:
+            try:
+                code = child.wait(timeout=poll)
+                break
+            except subprocess.TimeoutExpired:
+                if not gone and not ran() and caller_gone():
+                    # Not admitted yet and nobody is reading: leave the queue, as the queue's own
+                    # rule has it, so a gate started and abandoned does not run unwatched.
+                    gone = True
+                    pass_on(signal.SIGTERM, None)
+        code = 128 - code if code < 0 else code
+        if gone and (code == 143 or not ran()):
+            print("[machine] the caller has gone; " + ("the run was stopped" if ran() else
+                  "leaving the queue without running"), flush=True)
+            emit(verdict(False, "full", head_sha(), tree_state(), "queue-left-caller-gone"))
+            return 75
+        if not ran():
+            print(f"[machine] the queue left without running the gate (exit {code}); "
+                  "see its line above", flush=True)
+            emit(verdict(False, "full", head_sha(), tree_state(), f"queue-left-{code}"))
+            return code or 1
+        return code
+    finally:
+        for number, handler in kept.items():
+            signal.signal(number, handler)
+        for fd in (ran_r, alive_w):
+            os.close(fd)
 
 
 def span(seconds: float) -> str:
@@ -1653,10 +1837,12 @@ def emit(line: str) -> None:
     print(line, flush=True)
 
 
-def gate(mode: str) -> int:
+def gate(mode: str, queued: bool = False) -> int:
     """A full run waits its turn on the shared Mac before any lock, so a waiting run blocks no
-    other run or commit. The waiter or announcement goes however the run ends."""
-    place = MachinePlace() if mode == "full" else None
+    other run or commit. Where the machine queue exists main() has already put the run through it
+    (idg-uls7), so the run here is the queue's own (queued) and keeps no count of places; only
+    without a queue command does MachinePlace wait. The waiter or announcement goes however the run ends."""
+    place = MachinePlace() if mode == "full" and not queued else None
     try:
         if place:
             place.wait()
@@ -1983,7 +2169,27 @@ def main() -> int:
         print(__doc__)
         return 0
     mode = "fast" if "--fast" in args else "docs" if "--docs" in args else "full"
-    return gate(mode)
+    ran = os.environ.pop(RAN_MARK, "")  # set by requeue() for the run the queue starts, and for it alone
+    alive = os.environ.pop(ALIVE, "")
+    if (ran.isdigit() and alive.isdigit() and mode == "full" and os.environ.get("HEAVY_RUN")
+            and is_pipe(int(ran)) and is_pipe(int(alive))):
+        try:
+            os.write(int(ran), b"x")  # the queue did start this run
+            os.close(int(ran))
+        except OSError:
+            pass
+        watch_alive(int(alive))
+        return gate(mode, queued=True)
+    queue = queue_command() if mode == "full" else None
+    if queue is None and mode == "full" and test_env_set() and not os.environ.get("HEAVY_RUN") \
+            and not os.environ.get("IDIOGRAPH_QUEUE_COMMAND", "").strip() and QUEUE.is_file():
+        print(f"[machine] not queuing: {test_env_set()} is set, which a test sets", flush=True)
+    if queue is not None and not os.environ.get("HEAVY_RUN"):
+        code = requeue(queue, argv)
+        if code is not None:
+            return code
+        queue = None
+    return gate(mode, queued=queue is not None)
 
 
 if __name__ == "__main__":

@@ -7834,9 +7834,33 @@ Claude's builders do. `tests/test_idiograph.py` re-runs itself through `~/.claud
 `main`, once it is sure something will run (a refused run, `--help` and a wrong argument take no place), only when
 `HEAVY_RUN` is unset, which heavy sets in every run it starts, so a caller that still wraps heavy around it takes no second
 place; it runs where it stands on Windows, on GitHub's runners and on a machine with no heavy. `./verify` in full mode
-already waited and announced itself in `machine-load/` before it takes any lock (the gate's own code, not heavy's), whoever
-starts it, counts the Mac's places from `~/.claude/machine-load/places` as heavy does (2 when absent) and, as heavy does, yields to an older waiter of another project for only 30 seconds of a free place, and now sets `HEAVY_RUN` for what it starts, so the suite inside it takes no second place; `./land` holds
-`.verify/landing.lock` while its `./verify` waits for a place, as it always did, and reads the same last line. `./verify
+goes through the machine queue too (idg-uls7, 17 December 2026), whoever starts it, and no longer counts the Mac's places
+itself: the queue counts points (light 1, medium 2, heavy 4, a budget of 8 or 4 while memory is short, a hold for a waiter
+of 10 minutes, 2 points kept for light runs), which that own count knew nothing of, so a full gate had started while other
+projects' runs waited a quarter of an hour. Before any lock or snapshot, `main` runs the gate as a child, in a session of its own on the same stdout, as
+`RUN_SIZE=heavy ~/.claude/bin/queue idiograph verify-full <its own command and arguments>` (so the last line and the exit
+code are those of the gate), and the run the queue starts takes the run lock and the snapshot as before. A TERM, HUP or INT
+to the outer gate is passed to the child's whole group, so the gate inside stops and releases its locks at once rather than
+after the queue's shell. The run inside writes a byte to the pipe `IDIOGRAPH_VERIFY_RAN` names when it starts; a queue that leaves
+without running it (exit 75 when its caller has gone, 143 on `queue cancel`) leaves none, and the gate then ends with
+`VERIFY: RED ... reason=queue-left-<exit code>`, so every run still ends in a verdict. A gate reparented to init while it waits leaves the queue the same way,
+`reason=queue-left-caller-gone`, exit 75 (looked at every 2 seconds, `IDIOGRAPH_VERIFY_POLL`; not with `HEAVY_DETACHED=1`). `./land`
+watches its own caller: it records its parent at the start, and when that parent changes (the session died, `land` is left to
+init) it stops its gate, and it refuses `./commit` and the push, so it reverses the patch, lets go of `landing.lock` and pushes
+nothing (a background shell that stays alive for the whole run, as the orchestrator's does, is no loss; `IDIOGRAPH_LAND_POLL`).
+A `./land` started already under init (`nohup`, `( ... & )`) has no caller to lose: its starter chose to run it unwatched, and it is never stopped for that. A TERM or HUP to `./land` does the same as a gone caller, but waits for `./commit` and the push to end first, and once the commit is `COMMIT: GREEN` land always finishes the push, whatever becomes of its caller, since stopping would leave main ahead of origin. The run the queue started is in a session of its own, which a SIGKILL of the
+outer gate does not reach, so it holds the read end of a pipe whose write end the outer gate keeps (`IDIOGRAPH_VERIFY_ALIVE`):
+the kernel closes it however the outer went, even as a zombie a `./land` has not reaped, and at EOF the run stops its whole
+group at once, so the suite stops and the run lock is let go. It tells the outer gate it started by a byte on a second pipe
+(`IDIOGRAPH_VERIFY_RAN`), not a file. A Ctrl-C or TERM while the queue waits ends with the same RED line, not with none. A run that finds
+`HEAVY_RUN` set, which the queue sets for what it starts, is inside a place and takes no second one, so `./land`, which
+holds `.verify/landing.lock` while its `./verify` waits, and a caller that wrapped the queue itself (the orchestrator's
+`RUN_SIZE=heavy queue idiograph verify-full ./land ...`) cost one place, not two. `HEAVY_NO_WAIT=1` is the queue's own.
+`IDIOGRAPH_QUEUE_COMMAND` names another queue command, for `tests/test_land.py`'s `QueuedGate`; with `IDIOGRAPH_VERIFY_TMP`,
+`IDIOGRAPH_MACHINE_LOAD`, `IDIOGRAPH_MACHINE_QUEUES` or `IDIOGRAPH_MACHINE_CAP` set, which a test sets to scratch folders
+that must never reach the real queue, and on Windows, a run does not queue. Only on a machine with no
+`~/.claude/bin/queue` does the gate keep its older own wait (`MachinePlace`: a waiter file, places read from
+`machine-load/places`, the 30-second yield to an older waiter) and set `HEAVY_RUN` itself, as before. `./verify
 --fast`, `--docs` and `./commit` run in seconds without the suite and stay out of the queue. The scripts under `packaging/`
 (builds, shots, renders, films) are the release path's and queue as that path sets them.
 
