@@ -107,7 +107,7 @@ def dumps(value, app: str | None = None) -> str:
 UNTRUSTED = "untrusted_text"
 PLAIN = frozenset((
     # ids, keys and versions the app makes
-    "id", "ids", "key", "keys", "items", "order", "group", "board", "boards", "revision", "version", "more",
+    "id", "ids", "key", "keys", "items", "order", "group", "board", "boards", "revision", "version", "more", "colour",
     "export_label", "row",
     # the names an agent hands back as an input: a participant's pseudonym, a sheet, a timepoint
     "case", "sheet", "sheets", "timepoint",

@@ -2109,6 +2109,84 @@ def notes_of(version: dict, groups: set[str], cards=frozenset()) -> list[dict]:
     return out
 
 
+def sticky_words(text) -> str:
+    """A sticky note's words as the file keeps them (see `notes_of`): runs of spaces one space, the lines kept, the
+    ends stripped."""
+    return spaces.lines(str(text or "").replace("\r\n", "\n").replace("\r", "\n"))
+
+
+def pn_words(text) -> str:
+    """A participant note's words as the screen keeps them (`gtPnDone`): line breaks made `\\n`, the ends trimmed, nothing
+    inside touched."""
+    return str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def next_note_id(version: dict) -> str:
+    """The id the page gives the next sticky note, `n` and one more than the highest `n<number>` there (`thStickyMake`)."""
+    top = 0
+    for note in version.get("notes") or []:
+        m = re.match(r"^n(\d+)$", str(note.get("id") or "")) if isinstance(note, dict) else None
+        if m:
+            top = max(top, int(m.group(1)))
+    return f"n{top + 1}"
+
+
+def sticky_spot(version: dict, text, home=None, at=None, near=None, note_id=None, height=None) -> tuple[int, int]:
+    """Where a sticky note of these words stands: where it is told, `at` as (x, y), else beside `near`, an item of the
+    board, on its right, else under what the label `home` holds, else in the middle of the canvas, and then moved the
+    shortest way that leaves it the margin clear of everything else in the same place, `home` a label or None for the
+    canvas, as the page settles a note it has made (`thSettle`), so a note an agent places never overlaps a card, a
+    label or another note. `note_id` is a note that is moving, which does not count as in the way of itself."""
+    version = dict(version, notes=[n for n in version.get("notes") or [] if not (isinstance(n, dict) and n.get("id") == note_id)])
+    boxes, homes = canvas_boxes(version, height)
+    drawn = layout_boxes(version, height)
+    box = (0, 0, NOTE_W, note_height(text))
+    if at is not None:
+        x, y = at
+    elif near in boxes:
+        b = boxes[near]
+        x, y = b[0] + b[2] + MARGIN, b[1]
+    elif home in drawn["labels"] and drawn["bodies"].get(home):
+        body = drawn["bodies"][home]
+        x, y = body[0], body[1] + body[3] + MARGIN
+    elif home in drawn["labels"]:
+        label = drawn["labels"][home]
+        x, y = label[0], label[1] + label[3] + MARGIN
+    elif boxes:
+        whole = union(boxes.values())
+        x, y = whole[0] + whole[2] / 2 - NOTE_W / 2, whole[1] + whole[3] / 2 - box[3] / 2
+    else:
+        x, y = 0, 0
+    here = [b for i, b in boxes.items() if homes.get(i) == (home if home in drawn["labels"] else None)]
+    block = (math.floor(x + 0.5), math.floor(y + 0.5), box[2], box[3])
+    dx, dy = free_offset([block], here, MARGIN)
+    return block[0] + dx, block[1] + dy
+
+
+def sticky_make(version: dict, text, colour: str = "", home=None, at=None, near=None, height=None) -> str:
+    """A new sticky note on the board, in place: its words, its colour (yellow when none is given), inside the label
+    `home` or on the canvas, placed by `sticky_spot`. Answers its id."""
+    note_id = next_note_id(version)
+    words = sticky_words(text)
+    x, y = sticky_spot(version, words, home, at, near, None, height)
+    note = {"id": note_id, "text": words, "colour": colour if colour in NOTE_COLOURS else NOTE_COLOURS[0], "x": x, "y": y}
+    if home:
+        note["in"] = home
+    version.setdefault("notes", []).append(note)
+    return note_id
+
+
+def sticky_move(version: dict, note_id: str, home, at=None, near=None, height=None) -> None:
+    """A sticky note put in another place, in place: into the label `home` or out onto the canvas with `home` None,
+    at `at` or beside `near` or, with neither, where `sticky_spot` finds room. Its words and colour stay."""
+    note = next(n for n in version["notes"] if n.get("id") == note_id)
+    x, y = sticky_spot(version, note.get("text"), home, at, near, note_id, height)
+    note.update(x=x, y=y)
+    note.pop("in", None)
+    if home:
+        note["in"] = home
+
+
 def cut_of(version: dict) -> list[dict]:
     """The cards a trim cut from a board, one record a trim: the trim's id, each card's place and
     words, the groups they sat in, the ones discarded, the picks on their rows with those picks'

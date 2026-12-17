@@ -2977,6 +2977,28 @@ def shown_board(read: dict, board: dict, sids: dict, labels: str = themes.LETTER
     for key in themes.AGENT_KEYS:
         if v.get(key):
             out[key] = v[key]
+    # each sticky note, with the label it sits in (idg-g5f)
+    out["stickies"] = sticky_list(v, {g["id"]: g["label"] for g in v["groups"]}, numbers)
+    return out
+
+
+def sticky_list(v: dict, titles: dict, numbers: dict | None = None) -> list[dict]:
+    """A board's sticky notes as `board show` and `gets show` give them: each note's id, words, colour and place, and the
+    label it sits in, `group` its id and `label` its title, `export_label` its number, none when it stands on the canvas."""
+    return [{"id": x["id"], "text": x.get("text") or "", "colour": x.get("colour"), "x": x.get("x"), "y": x.get("y"),
+             "group": x.get("in"), "label": titles.get(x.get("in"), "") if x.get("in") else "",
+             "export_label": (numbers or {}).get(x.get("in"), "") if x.get("in") else ""}
+            for x in v.get("notes") or [] if isinstance(x, dict)]
+
+
+def sticky_lines(stickies: list[dict]) -> list[str]:
+    """The sticky notes in a few plain lines, under the board's own."""
+    if not stickies:
+        return []
+    out = ["", i18n.t("cli.sticky.head", n=len(stickies))]
+    for x in stickies:
+        out.append("   " + (i18n.t("cli.sticky.line_in", id=x["id"], colour=x["colour"], label=x["label"], text=x["text"]) if x["group"]
+                            else i18n.t("cli.sticky.line_free", id=x["id"], colour=x["colour"], text=x["text"])))
     return out
 
 
@@ -3069,6 +3091,7 @@ def board_text(case: str, shown: dict) -> list[str]:
         lines += statement_line(s, "   ")
     for t in shown.get("aside_groups", []):
         lines += ["", BIN] + tree_lines(t)
+    lines += sticky_lines(shown.get("stickies") or [])
     close = shown.get("close")
     if close is not None:
         both = sum(item.get("reason") == "both_kept" for item in close["not_same"])
@@ -5410,6 +5433,181 @@ def laid_places(landed: dict, layouts: list, refs: dict, resolve) -> list:
     return list(dict.fromkeys(out))
 
 
+# Sticky notes (idg-g5f, 16 December 2026): what the canvas does with a sticky note, made, reworded, recoloured, moved
+# and taken off, `board apply` and `gets apply` alike, on any board (PETs, LPETs, GETs, LGETs, a thematic analysis
+# project's themes). `{"op": "sticky_make", "text": "check with supervisor", "near": "g1"}` makes one, yellow unless `colour`
+# says pink, green or blue, in the label `in` names, or beside the item `near` names, or at `x` and `y`, and with none of
+# them in the middle of the canvas, always moved clear of every card, label and note (`themes.sticky_spot`), so a
+# note never overlaps a card. A `ref` names it for the operations after it. `sticky_text` (`id`, `text`),
+# `sticky_colour` (`id`, `colour`), `sticky_move` (`id`, `to` a label or null for the canvas, `x` and `y` or `near`)
+# and `sticky_remove` (`id` or `items`). They run after the change's other operations and its stacks, before an order
+STICKY_KINDS = {"sticky": "make", "sticky_make": "make", "sticky_text": "text", "sticky_edit": "text",
+                "sticky_colour": "colour", "sticky_color": "colour", "sticky_move": "move",
+                "sticky_remove": "remove", "sticky_delete": "remove"}
+
+
+def is_sticky(op) -> bool:
+    """An operation on a sticky note, which runs after the applier's and the stacks', on the board they left."""
+    return isinstance(op, dict) and themes_ai.one_line(op.get("op") or op.get("type")).lower() in STICKY_KINDS
+
+
+def label_by_name(value, landed: dict, refs: dict) -> str | None:
+    """A label an operation names by its id, by the ref a make of the change gave it, or by its title when one label
+    has it, as its id, or None."""
+    given = themes_ai.one_line(value)
+    given = refs.get(given, given)
+    groups = landed.get("groups") or []
+    if given in {g["id"] for g in groups}:
+        return given
+    named = [g["id"] for g in groups if given and " ".join(str(g["label"]).split()).lower() == given.lower()]
+    return named[0] if len(named) == 1 else None
+
+
+def no_note_said(n: int, given: str, by_id: dict) -> str:
+    """The line for an operation that names a sticky note the board has not got, with the ones it has."""
+    if not by_id:
+        return i18n.t("cli.sticky.no_note_any", n=n, given=given or i18n.t("cli.sticky.nothing"))
+    return i18n.t("cli.sticky.no_note", n=n, given=given or i18n.t("cli.sticky.nothing"), listed=listed(list(by_id)))
+
+
+def run_stickies(landed: dict, ops: list, refs: dict, resolve, problems: list, height=None) -> tuple[dict, list[str], list[dict]]:
+    """Each sticky operation of a change, `ops` by its number in the change, done in turn on the board the rest left
+    (see `STICKY_KINDS`): the board afterwards, what each did said plainly, and each as a record for the answer, its
+    note's id, words, colour, label and place, a line in `problems` for each that cannot stand. `resolve` gives a
+    card's key from the name an agent gave it."""
+    notes = landed.setdefault("notes", [])
+    titles = {g["id"]: g["label"] for g in landed.get("groups") or []}
+    parents = themes.parents_of(landed.get("groups") or [])
+    said, out, made = [], [], {}
+    for n, op in ops:
+        kind = STICKY_KINDS[themes_ai.one_line(op.get("op") or op.get("type")).lower()]
+        notes = landed["notes"]
+        by_id = {x["id"]: x for x in notes}
+
+        def note_named(field_names=("id", "item")):
+            given = next((themes_ai.one_line(op.get(f)) for f in field_names if op.get(f) not in (None, "")), "")
+            given = made.get(given, given)
+            if given not in by_id:
+                problems.append(no_note_said(n, given, by_id))
+                return None
+            return given
+
+        colour = themes_ai.one_line(op.get("colour") or op.get("color")).lower()
+        if colour and colour not in themes.NOTE_COLOURS:
+            problems.append(i18n.t("cli.sticky.bad_colour", n=n, colour=colour, listed=listed(list(themes.NOTE_COLOURS))))
+            continue
+        at = None
+        if "x" in op or "y" in op:
+            xy = (op.get("x"), op.get("y"))
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in xy):
+                problems.append(i18n.t("cli.sticky.bad_place", n=n))
+                continue
+            at = xy
+        near = None
+        if op.get("near") not in (None, ""):
+            if at is not None:
+                problems.append(i18n.t("cli.sticky.place_twice", n=n))
+                continue
+            given = themes_ai.one_line(op.get("near"))
+            gid = label_by_name(given, landed, refs)
+            key = None if gid else resolve(refs.get(given, given))
+            if gid is None and (key is None or key not in landed["cards"]):
+                key = next((x["id"] for x in notes if x["id"] == made.get(given, given)), None)
+            near = gid or key
+            if near is None:
+                problems.append(i18n.t("cli.sticky.no_near", n=n, given=given))
+                continue
+            if near not in themes.canvas_boxes(landed, height)[0]:
+                problems.append(i18n.t("cli.sticky.near_off_canvas", n=n, given=given))
+                continue
+        home_said = "in" in op or "to" in op
+        home_given = op.get("in") if "in" in op else op.get("to")
+        home = None
+        if home_said and themes_ai.one_line(home_given).lower() not in ("", "null", "none"):
+            home = label_by_name(home_given, landed, refs)
+            if home is None:
+                problems.append(i18n.t("cli.sticky.no_label", n=n, given=themes_ai.one_line(home_given)))
+                continue
+        elif not home_said and near is not None:
+            # beside a label it stands where that label stands, beside a card or a note in the label that holds it
+            note_near = next((x for x in notes if x["id"] == near), None)
+            home = (parents.get(near) if near in titles else note_near.get("in") if note_near else parents.get(near))
+            home = home if home in titles else None
+        if kind == "make":
+            words = themes.sticky_words(op.get("text"))
+            if not words:
+                problems.append(i18n.t("cli.sticky.no_words", n=n))
+                continue
+            note_id = themes.sticky_make(landed, words, colour or themes.NOTE_COLOURS[0], home, at, near, height)
+            ref = themes_ai.one_line(op.get("ref"))
+            if ref:
+                made[ref] = note_id
+            note = next(x for x in landed["notes"] if x["id"] == note_id)
+            where = (i18n.t("cli.sticky.made_in", id=note_id, colour=note["colour"], label=titles[home], text=words) if home else
+                     i18n.t("cli.sticky.made_free", id=note_id, colour=note["colour"], text=words))
+            said.append(where)
+            out.append({"op": "sticky_make", "id": note_id, "text": words, "colour": note["colour"], "group": home,
+                        "x": note["x"], "y": note["y"]})
+            continue
+        if kind == "remove":
+            asked = [themes_ai.one_line(x) for x in named_list(op.get("items")) + named_list(op.get("id")) + named_list(op.get("item"))]
+            asked = [made.get(x, x) for x in asked if x]
+            if not asked:
+                problems.append(no_note_said(n, "", by_id))
+                continue
+            gone = [g for i, g in enumerate(asked) if g in by_id and g not in asked[:i]]
+            for g in dict.fromkeys(asked):
+                if g not in by_id:
+                    problems.append(no_note_said(n, g, by_id))
+            for gid in gone:
+                taken = by_id[gid]
+                landed["notes"] = [x for x in landed["notes"] if x["id"] != gid]
+                said.append(i18n.t("cli.sticky.removed", id=gid, text=taken.get("text") or ""))
+                out.append({"op": "sticky_remove", "id": gid, "text": taken.get("text") or "", "colour": taken.get("colour"),
+                            "group": taken.get("in"), "x": taken["x"], "y": taken["y"]})
+            continue
+        note_id = note_named()
+        if note_id is None:
+            continue
+        note = by_id[note_id]
+        if kind == "text":
+            words = themes.sticky_words(op.get("text"))
+            if not words:
+                problems.append(i18n.t("cli.sticky.no_words", n=n))
+                continue
+            if words == note.get("text"):
+                said.append(i18n.t("cli.sticky.text_same", id=note_id))
+            else:
+                note["text"] = words
+                said.append(i18n.t("cli.sticky.text", id=note_id, text=words))
+            out.append({"op": "sticky_text", "id": note_id, "text": words, "colour": note["colour"], "group": note.get("in"),
+                        "x": note["x"], "y": note["y"]})
+        elif kind == "colour":
+            if not colour:
+                problems.append(i18n.t("cli.sticky.no_colour", n=n, listed=listed(list(themes.NOTE_COLOURS))))
+                continue
+            if note["colour"] == colour:
+                said.append(i18n.t("cli.sticky.colour_same", id=note_id, colour=colour))
+            else:
+                note["colour"] = colour
+                said.append(i18n.t("cli.sticky.colour", id=note_id, colour=colour))
+            out.append({"op": "sticky_colour", "id": note_id, "text": note["text"], "colour": colour, "group": note.get("in"),
+                        "x": note["x"], "y": note["y"]})
+        elif kind == "move":
+            if not home_said and at is None and near is None:
+                problems.append(i18n.t("cli.sticky.move_nowhere", n=n))
+                continue
+            was = (note.get("in"), note["x"], note["y"])
+            themes.sticky_move(landed, note_id, home if home_said or near is not None else note.get("in"), at, near, height)
+            note = next(x for x in landed["notes"] if x["id"] == note_id)
+            said.append(i18n.t("cli.sticky.moved_in", id=note_id, label=titles[note["in"]]) if note.get("in") and note.get("in") != was[0]
+                        else i18n.t("cli.sticky.moved_free", id=note_id) if home_said and not note.get("in") and was[0]
+                        else i18n.t("cli.sticky.moved", id=note_id))
+            out.append({"op": "sticky_move", "id": note_id, "text": note["text"], "colour": note["colour"],
+                        "group": note.get("in"), "x": note["x"], "y": note["y"]})
+    return landed, said, out
+
+
 def cmd_board_apply(p: Project, args) -> tuple:
     b = p.case(args.case)
     book = Path(b["workbook"])
@@ -5438,11 +5636,13 @@ def cmd_board_apply(p: Project, args) -> tuple:
         # an order runs after the rest, on the board they leave, since it moves where things stand, and
         # an operation on a stack runs after the applier's and before an order
         plain = [(n, op) for n, op in enumerate(ops, start=1)
-                 if not is_order(op) and not is_stack(op) and not is_remove(op) and not is_layout(op)]
+                 if not is_order(op) and not is_stack(op) and not is_remove(op) and not is_layout(op) and not is_sticky(op)]
         orders = [(n, op) for n, op in enumerate(ops, start=1) if is_order(op)]
         # Auto-arrange's ways, Align and Spread (21 October) after the orders, on the board they leave
         layouts = [(n, op) for n, op in enumerate(ops, start=1) if is_layout(op)]
         stacking = [(n, op) for n, op in enumerate(ops, start=1) if is_stack(op)]
+        # sticky notes made, reworded, recoloured, moved and taken off (idg-g5f), after the stacks and before an order
+        stickying = [(n, op) for n, op in enumerate(ops, start=1) if is_sticky(op)]
         if plain:
             after, applied, info = apply_ops(start, [op for _, op in plain], [n for n, _ in plain])
         else:
@@ -5475,6 +5675,7 @@ def cmd_board_apply(p: Project, args) -> tuple:
         landed, stacked_said = run_stacks(landed, stacking, read, keys, sids, problems)
         stacked_said += take_emptied(landed, held)
         refs = made_refs(start, [op for _, op in plain])
+        landed, sticky_said, sticky_out = run_stickies(landed, stickying, refs, lambda name: statement_key(name, read, keys), problems)
         landed, ordered = run_orders(landed, orders, refs, lambda name: statement_key(name, read, keys), sids, problems)
         titles = lambda k: (f"'{next(g['label'] for g in landed['groups'] if g['id'] == k)}'"
                             if any(g["id"] == k for g in landed["groups"]) else pair(k, sids))
@@ -5493,8 +5694,9 @@ def cmd_board_apply(p: Project, args) -> tuple:
         # and every place on the board reads as it did, but where an order or a tool set it, what came in from
         # elsewhere reading last, in the order the change named it (agentorder, 10 November 2026)
         landed, _kept = themes.keep_order(followed, landed, wanted, named_in(plain))
+        stuck = json.dumps(landed.get("notes") or [], sort_keys=True) != json.dumps(followed.get("notes") or [], sort_keys=True)
         if (not structural and not unloosed and not any(o["moved"] for o in ordered) and not stacked_said
-                and not removed and not laid):
+                and not removed and not laid and not stuck):
             text = i18n.t("cli.said.nothing_to_change_already_reads_that", name=followed['name'])
             return {"case": b["case"], "board": followed["id"], "changed": False, "said": text}, [text]
         parts = list(removed_said)
@@ -5502,6 +5704,7 @@ def cmd_board_apply(p: Project, args) -> tuple:
         if waited:
             parts.append(i18n.t("cli.board_apply.left_waiting_in_as_already", listed=listed([sids.get(k, k) for k in waited]), not_placed=NOT_PLACED, v_=i18n.t("cli.board_apply.it_was") if len(waited) == 1 else i18n.t("cli.board_apply.they_were")))
         parts += stacked_said
+        parts += sticky_said
         parts += [order_said(o, landed, sids) for o in ordered]
         parts += laid_said
         said = " ".join(x[0].upper() + x[1:] + ("" if x.endswith(".") else ".") for x in parts)
@@ -5516,7 +5719,7 @@ def cmd_board_apply(p: Project, args) -> tuple:
         if args.dry_run:
             text = i18n.t("cli.board_apply.dry_run_nothing_was_written_on", name=followed['name'], v_=said[0].lower() + said[1:])
             return {"dry_run": True, "case": b["case"], "board": followed["id"], "applied": applied,
-                    "ordered": shown_orders, "removed": removed, "said": text, "revision": revision}, [text]
+                    "ordered": shown_orders, "removed": removed, "stickies": sticky_out, "said": text, "revision": revision}, [text]
         when = now_iso()
         boards = themes.boards_of(data)
         made = themes.add_revision(board, name=revision, at=when)
@@ -5531,7 +5734,7 @@ def cmd_board_apply(p: Project, args) -> tuple:
         themes.write(book, themes._file(book, case_name(book), data, boards, current, when))
     text = f"{said} {kept_line(board.get('name'), revision)}"
     return {"case": b["case"], "board": board.get("id"), "name": board.get("name"), "applied": applied,
-            "ordered": shown_orders, "removed": removed, "made": info.get("made"), "gone": info.get("gone"),
+            "ordered": shown_orders, "removed": removed, "stickies": sticky_out, "made": info.get("made"), "gone": info.get("gone"),
             "revision": themes.revision_summary(made), "said": text}, [text]
 
 
@@ -5621,7 +5824,15 @@ def gets_tree(answer: dict, board: dict, data: dict) -> dict:
 
     tops = [g["id"] for g in answer["groups"] if g["id"] not in parents and g["id"] not in aside]
     tops = themes.canvas_order([t for t in tops if t in by_kept], by_kept) + [t for t in tops if t not in by_kept]
+    # each sticky note and each participant note with the label it stands in (idg-g5f), the notes' place beside their words
+    titles = {g["id"]: g["label"] for g in kept["groups"]}
+    stickies = sticky_list(kept, titles)
+    held_pn = [{"key": k, "case": gets_mod.split_key(k)["case"], "who": gets_mod.who(gets_mod.split_key(k)["case"]),
+                "text": c.get("text") or "", "x": c.get("x"), "y": c.get("y"), "group": parents.get(k),
+                "label": titles.get(parents.get(k), "") if parents.get(k) else "", "set_aside": k in answer["discarded"]}
+               for k, c in kept["cards"].items() if gets_mod.split_key(k)["kind"] == "pn"]
     return {"id": answer["version"]["id"], "name": answer["version"]["name"], "minimum": answer["minimum"],
+            "stickies": stickies, "participant_notes": held_pn,
             "total": answer["total"], "themes": [theme(g, frozenset({g})) for g in tops],
             **({"aside_groups": [theme(g, frozenset({g})) for g in roots]} if roots else {}),
             "unplaced": [card(k) for k in cards if k not in parents and k not in answer["discarded"]],
@@ -5702,6 +5913,7 @@ def cmd_gets_show(p: Project, args) -> tuple:
     lines += ["", f"{BIN} ({len(tree['discarded'])})"] + [gets_card_line(c, "   ") for c in tree["discarded"]]
     for t in tree.get("aside_groups", []):
         lines += ["", BIN] + gets_theme_lines(t, tree["total"])
+    lines += sticky_lines(tree["stickies"])
     # a statement's card the board shows a second time, inside its PET's card (lpetsaside, 17 November 2026), by key
     tree["shown_twice"] = gets_mod.shown_twice(board, data)
     tree["n_shown_twice"] = len(tree["shown_twice"])
@@ -6054,6 +6266,122 @@ def bring_in_said(brought: list[dict], landed: dict) -> list[str]:
     return out
 
 
+# A participant note on a GETs, LPETs or LGETs board (idg-g5f, 16 December 2026), their own words on what they know of a participant
+# beyond the transcript, as Add participant note and its Inspector box make and edit one: `{"op": "participant_note_add",
+# "participant": "Juno", "text": "...", "to": "G1"}` (on LPETs the timepoint, `"timepoint": "T2"`), the note's card key
+# `<case>/pn/<number>` with the first number free, under the label `to` names or, with none, in the nearest free place to the
+# middle; `{"op": "participant_note_text", "item": "Juno/pn/1", "text": "..."}` rewords it; `{"op": "participant_note_remove",
+# "item": "Juno/pn/1"}` takes it off the board as X does, to Set aside, where `put_back` brings it back, the screen having no
+# other way to remove one. A note never counts toward a GET's participants
+PN_KINDS = {"participant_note_add": "add", "participant_note_text": "text", "participant_note_edit": "text",
+            "participant_note_remove": "remove"}
+
+
+def is_pn(op) -> bool:
+    return isinstance(op, dict) and themes_ai.one_line(op.get("op") or op.get("type")).lower() in PN_KINDS
+
+
+def pn_case(given, cases: list[str]) -> str | None:
+    """A case of the board named by its name, its short name (`P4`) or what `gets show` calls it, or None."""
+    want = themes_ai.one_line(given).lower()
+    if not want:
+        return None
+    for c in cases:
+        if want in (c.lower(), gets_mod.who(c).lower(), c.lower().split(" - ")[0]):
+            return c
+    return None
+
+
+def pn_ops(ops: list, kept: dict, data: dict) -> tuple[list[dict], dict, list[dict]]:
+    """Each participant-note operation of a change read against the board as the file holds it, `kept`, which a note
+    made or reworded changes in place: a record for each, the replacements the other operations take their place
+    (`into`, a move for a note made under a label, a set aside for one removed), and the problems, each a line with
+    the operation's number. Refused whole, nothing written, for a participant the board has not got, a note with no
+    words, a card that is not a participant note, a label not there, or a note set aside already."""
+    out, into, problems = [], {}, []
+    cases = list((data.get("cases") or {}))
+    titles = {g["id"]: g["label"] for g in kept.get("groups") or []}
+    aside = set(kept.get("discarded") or [])
+    refs = {themes_ai.one_line(op.get("ref")) for op in ops
+            if isinstance(op, dict) and themes_ai.one_line(op.get("op") or op.get("type")).lower() == "make" and themes_ai.one_line(op.get("ref"))}
+    for n, op in enumerate(ops, start=1):
+        if not is_pn(op):
+            continue
+        kind = PN_KINDS[themes_ai.one_line(op.get("op") or op.get("type")).lower()]
+        if kind == "add":
+            given = op.get("participant") or op.get("case") or op.get("timepoint")
+            case = pn_case(given, cases)
+            if case is None:
+                problems.append(i18n.t("cli.pn.no_participant", n=n, given=themes_ai.one_line(given) or i18n.t("cli.sticky.nothing"),
+                                       listed=listed([gets_mod.who(c) for c in cases])))
+                continue
+            words = themes.pn_words(op.get("text"))
+            if not words:
+                problems.append(i18n.t("cli.pn.no_words", n=n))
+                continue
+            to = themes_ai.one_line(op.get("to") or op.get("into"))
+            if to.lower() in ("", "null", "none"):
+                to = None
+            elif to not in titles and to not in refs:
+                named = [g for g, t in titles.items() if " ".join(str(t).split()).lower() == to.lower()]
+                if len(named) != 1:
+                    problems.append(i18n.t("cli.pn.no_label", n=n, to=to, unit=bring_in_unit()))
+                    continue
+                to = named[0]
+            number = 1
+            while f"{case}/pn/{number}" in kept["cards"]:
+                number += 1
+            key = f"{case}/pn/{number}"
+            gets_mod.lay_in(kept, [(key, words)], data)
+            kept["cards"][key]["text"] = words
+            if to is not None:
+                into[n] = {"op": "move", "items": [key], "to": to}
+            out.append({"op": "participant_note_add", "n": n, "key": key, "case": case, "who": gets_mod.who(case), "text": words,
+                        "group": to, "changed": True})
+            continue
+        key = themes_ai.one_line(op.get("item") or op.get("card") or op.get("key"))
+        if key not in kept["cards"] or gets_mod.split_key(key)["kind"] != "pn":
+            notes = sorted(k for k in kept["cards"] if gets_mod.split_key(k)["kind"] == "pn")
+            problems.append(i18n.t("cli.pn.not_a_note", n=n, given=key or i18n.t("cli.sticky.nothing"), listed=listed(notes))
+                            if notes else i18n.t("cli.pn.not_a_note_any", n=n, given=key or i18n.t("cli.sticky.nothing")))
+            continue
+        case = gets_mod.split_key(key)["case"]
+        if kind == "remove":
+            if key in aside:
+                problems.append(i18n.t("cli.pn.removed_already", n=n, card=key))
+                continue
+            into[n] = {"op": "set_aside", "items": [key]}
+            out.append({"op": "participant_note_remove", "n": n, "key": key, "case": case, "who": gets_mod.who(case),
+                        "text": kept["cards"][key].get("text") or "", "group": None, "changed": True})
+            continue
+        words = themes.pn_words(op.get("text"))
+        if not words:
+            problems.append(i18n.t("cli.pn.no_words", n=n))
+            continue
+        same = words == (kept["cards"][key].get("text") or "")
+        kept["cards"][key]["text"] = words
+        out.append({"op": "participant_note_text", "n": n, "key": key, "case": case, "who": gets_mod.who(case), "text": words,
+                    "group": None, "changed": not same})
+    return out, into, problems
+
+
+def pn_said(records: list[dict], landed: dict) -> list[str]:
+    """What each participant-note operation did, said plainly, the label a note stands under read on the board left. A
+    removal is said by the set aside it is."""
+    parents = themes.parents_of(landed.get("groups") or [])
+    titles = {g["id"]: g["label"] for g in landed.get("groups") or []}
+    out = []
+    for r in records:
+        at = parents.get(r["key"])
+        r["group"] = at
+        if r["op"] == "participant_note_add":
+            out.append(i18n.t("cli.pn.added_in", who=r["who"], card=r["key"], label=titles.get(at, at), text=r["text"]) if at
+                       else i18n.t("cli.pn.added", who=r["who"], card=r["key"], text=r["text"]))
+        elif r["op"] == "participant_note_text":
+            out.append(i18n.t("cli.pn.text", card=r["key"], text=r["text"]) if r["changed"] else i18n.t("cli.pn.text_same", card=r["key"]))
+    return out
+
+
 def cmd_gets_apply(p: Project, args) -> tuple:
     gets_guard(p)
     spec = cli.read_spec(args.ops)
@@ -6080,6 +6408,12 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         gets_mod.bring_in(kept, data, [b["key"] for b in brought])
         # a second card of a PET, a sub-theme or a statement (drawsbuild) comes onto the board the same way, a copy of
         # its first beside it, which a move then takes under its label
+        # a participant note made, reworded or removed (idg-g5f) the same way, a removal as a set aside, a make under a label
+        # as a move where its operation stands
+        pn_out, pn_into, pn_problems = pn_ops(ops, kept, data)
+        if pn_problems:
+            raise cli.Refused(*pn_problems, i18n.t("cli.said.nothing_was_written"))
+        ops = [pn_into[n] if pn_into.get(n, {}).get("op") == "set_aside" else op for n, op in enumerate(ops, start=1)]
         alsos = also_ins(ops, kept, data)
         for a in alsos:
             src = kept["cards"][a["from"]]
@@ -6096,7 +6430,8 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         # an order runs after the rest, on the board they leave, as on a PETs board
         # and Arrange by participant after that, on the board the change and its orders leave (19 October)
         listed = [(n, op) for n, op in enumerate(ops, start=1)
-                  if not is_order(op) and not is_arrange(op) and not is_layout(op) and not is_gets_aside(op)]
+                  if not is_order(op) and not is_arrange(op) and not is_layout(op) and not is_gets_aside(op) and not is_sticky(op)]
+        stickying = [(n, op) for n, op in enumerate(ops, start=1) if is_sticky(op)]
         orders = [(n, op) for n, op in enumerate(ops, start=1) if is_order(op)]
         # set aside and put back after the rest and before an order, as on a PETs board (lpetsaside)
         asides = [(n, op) for n, op in enumerate(ops, start=1) if is_gets_aside(op)]
@@ -6112,7 +6447,8 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         into = {b["n"]: {"op": "move", "items": [b["key"]], "to": b["to"]} for b in brought if b["to"] is not None}
         # each second card goes under its label by a move where its operation stands (drawsbuild)
         into.update({a["n"]: {"op": "move", "items": [a["key"]], "to": a["to"]} for a in alsos})
-        listed = [(n, into.get(n, op)) for n, op in listed if (not is_bring_in(op) and not is_also(op)) or n in into]
+        into.update({n: op for n, op in pn_into.items() if op["op"] == "move"})
+        listed = [(n, into.get(n, op)) for n, op in listed if (not is_bring_in(op) and not is_also(op) and not is_pn(op)) or n in into]
         if listed:
             after, applied, info = apply_ops(start, [op for _, op in listed], [n for n, _ in listed])
         else:
@@ -6139,6 +6475,15 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         aside_said += take_emptied(landed, held)
         if problems:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
+        # sticky notes (idg-g5f), then made clear of what stands beside them as the canvas settles a drop
+        before_notes = json.loads(json.dumps(landed))
+        landed, sticky_said, sticky_out = run_stickies(landed, stickying, refs, lambda name: name if name in landed["cards"] else None,
+                                                       problems, gets_mod.card_height)
+        stuck = json.dumps(landed.get("notes") or [], sort_keys=True) != json.dumps(before_notes.get("notes") or [], sort_keys=True)
+        if stuck and not problems:
+            themes.settle_change(before_notes, landed, gets_mod.card_height)
+        if problems:
+            raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
         landed, ordered = run_orders(landed, orders, refs, lambda name: name if name in landed["cards"] else None, {},
                                      problems, gets_mod.card_height, i18n.t("cli.gets_apply.a_get"))
         if problems:
@@ -6156,16 +6501,19 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         laid = json.dumps([landed.get("cards"), landed.get("groups"), landed.get("notes")], sort_keys=True) != laid_from
         if problems:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
+        pn_changed = any(r["changed"] for r in pn_out)
         if (not structural and not brought and not alsos and not aside_said and not any(o["moved"] for o in ordered) and not arranged
-                and not laid):
+                and not laid and not stuck and not pn_changed):
             text = (i18n.t("cli.gets_apply.nothing_to_change_every_pet_and", name=kept['name'])
                     if arranges and not loose else
                     i18n.t("cli.said.nothing_to_change_already_reads_that", name=kept['name']))
             return {"board": kept["id"], "changed": False, "said": text}, [text]
         parts = bring_in_said(brought, landed)
         parts += also_said(alsos, landed)
+        parts += pn_said(pn_out, landed)
         parts += [themes_ai.change_line(applied, start)] if applied else []
         parts += aside_said
+        parts += sticky_said
         parts += [order_said(o, landed, {}, i18n.t("cli.gets_apply.the_units", unit=bring_in_unit())) for o in ordered]
         if arranged:
             rows = list(dict.fromkeys(gets_mod.who(gets_mod.split_key(k)["case"]) for k in arranged))
@@ -6211,6 +6559,7 @@ def cmd_gets_apply(p: Project, args) -> tuple:
             return {"dry_run": True, "board": kept["id"], "applied": applied, "ordered": shown_orders, "arranged": arranged,
                     "brought": brought_out, "set_aside": set_aside, "put_back": put_back,
                     "n_set_aside": len(set_aside), "n_put_back": len(put_back), "also": also_out, "n_also": len(also_out),
+                    "stickies": sticky_out, "participant_notes": pn_out,
                     "said": text, "revision": revision, "made_file": made_file}, [text]
         made = gets_mod.table_kept(themes.add_revision(board, name=revision, at=when), data)
         made["made"] = mark(args, when)
@@ -6224,6 +6573,7 @@ def cmd_gets_apply(p: Project, args) -> tuple:
     return {"board": board.get("id"), "name": board.get("name"), "applied": applied, "ordered": shown_orders,
             "arranged": arranged, "brought": brought_out, "set_aside": set_aside, "put_back": put_back,
             "n_set_aside": len(set_aside), "n_put_back": len(put_back), "also": also_out, "n_also": len(also_out),
+            "stickies": sticky_out, "participant_notes": pn_out,
             "made": info.get("made"), "gone": info.get("gone"),
             "revision": themes.revision_summary(made), "said": text, "made_file": made_file}, [text]
 

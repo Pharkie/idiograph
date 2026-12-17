@@ -516,6 +516,7 @@ AREAS = {
     "a490_save_follow": "idiograph",
     "a491_icloud_follow": "idiograph",
     "a492_team_crossarchive": "idiograph",
+    "a493_sticky_agent": "idiograph",
 }
 
 

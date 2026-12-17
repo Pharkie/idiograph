@@ -586,6 +586,23 @@ def test_passage_replace(scratch):
     check("261: every agent-only op and every uncalled route carries its one line",
           all(w.strip() for _, _, w in AGENT_ONLY.values()) and all(w.strip() for _, w in UNCALLED.values()))
 
+    # 7c. what the page does with a sticky note and a participant note is an op of `board apply` and `gets apply` (stickyagent,
+    # idg-g5f, 16 December 2026): make, reword, recolour, move and delete a sticky note, add, reword and remove a participant
+    # note, and `board show` and `gets show` list them; the guide, the skill and both MCP tools say each
+    sticky_ops = {"make": "sticky_make", "text": "sticky_text", "colour": "sticky_colour", "move": "sticky_move",
+                  "remove": "sticky_remove"}
+    note_ops = {"add": "participant_note_add", "text": "participant_note_text", "remove": "participant_note_remove"}
+    described = {t["name"]: json.dumps(t) for t in mcp_server.tools_for("idiograph")}
+    skill_text = support.source("skills/idiograph/SKILL.md").read_text(encoding="utf-8")
+    check("261: every sticky-note act of the page, make, reword, recolour, move and delete, and every participant-note act, add, "
+          "reword and remove, is an op `board apply` and `gets apply` take, said in the guide, the skill and MCP",
+          {STICKY_KIND for STICKY_KIND in idiograph_cli.STICKY_KINDS.values()} == set(sticky_ops)
+          and set(idiograph_cli.PN_KINDS.values()) == set(note_ops)
+          and all(op in guide_text and op in skill_text and op in described["board_apply"] for op in sticky_ops.values())
+          and all(op in guide_text and op in skill_text and op in described["gets_apply"] for op in note_ops.values())
+          and "stickies" in described["board_show"] and "participant_notes" in described["gets_show"],
+          json.dumps([sorted(idiograph_cli.STICKY_KINDS.values()), sorted(idiograph_cli.PN_KINDS.values())]))
+
     # 8. each route the page's own names its risk, and an agent's words as the app quotes them are cleaned
     # (agentholds, Adam, 2 November 2026, by dialog, the holds gone on 13 November, noholds, the risks staying)
     import agent_changes
