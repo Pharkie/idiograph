@@ -75,13 +75,27 @@ try {
   const pos = () => p.evaluate(() => JSON.stringify(Object.values(TH.els.cards).map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.key, Math.round(r.left), Math.round(r.top)]; })));
   const mouse = (type, x, y) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
   async function drag(from, to, name) {
-    const start = JSON.parse(await pos());
+    const start = new Map(JSON.parse(await pos()).map(([key, x, y]) => [key, [x, y]]));
     await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from[0], y: from[1] });
     await mouse('mousePressed', from[0], from[1]);
     for (let i = 1; i <= 12; i++) { await mouse('mouseMoved', from[0] + (to[0] - from[0]) * i / 12, from[1] + (to[1] - from[1]) * i / 12); await p.wait(30); }
-    await p.wait(400);
+    // A loaded browser can still be processing the final pointer sample or
+    // sliding a neighbour back after 400 ms. Observe the resting preview
+    // before release. A neighbour left displaced still fails the comparison.
+    await p.evaluate(async () => {
+      const until = performance.now() + 5000;
+      for (;;) {
+        await new Promise(requestAnimationFrame);
+        const d = TH.drag;
+        if (!d) throw new Error('Drag ended before the position check');
+        if (!d.next && !d.step && !d.raf && !d.seen) return;
+        if (performance.now() >= until) throw new Error('Drag preview did not settle');
+      }
+    });
     const mid = JSON.parse(await pos());
-    out[`${name}, cards moved during the drag`] = mid.filter((m, i) => m[0] === start[i][0] && (m[1] !== start[i][1] || m[2] !== start[i][2])).length;
+    if (mid.length !== start.size || mid.some(([key]) => !start.has(key))) throw new Error('Cards changed during drag');
+    const moved = mid.filter(([key, x, y]) => x !== start.get(key)[0] || y !== start.get(key)[1]);
+    out[`${name}, cards moved during the drag`] = moved.length;
     await mouse('mouseReleased', to[0], to[1]);
     await rep(name, 1200);
   }

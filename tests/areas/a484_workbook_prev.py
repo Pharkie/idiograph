@@ -42,16 +42,18 @@ def private_copy(folder: Path, copy: Path) -> tuple[bool, str]:
         $ErrorActionPreference = 'Stop'
         [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
         $sidType = [System.Security.Principal.SecurityIdentifier]
-        $folder = Get-Acl -LiteralPath $env:IDIOGRAPH_RECOVERY_FOLDER
-        $copy = Get-Acl -LiteralPath $env:IDIOGRAPH_RECOVERY_COPY
+        $folder = [System.IO.Directory]::GetAccessControl($env:IDIOGRAPH_RECOVERY_FOLDER)
+        $copy = [System.IO.File]::GetAccessControl($env:IDIOGRAPH_RECOVERY_COPY)
         if (!$folder.AreAccessRulesProtected) { throw 'Recovery folder inherits its parent ACL' }
         foreach ($acl in @($folder, $copy)) {
             $privateSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-3-4', $acl.GetOwner($sidType).Value)
-            $allows = @($acl.GetAccessRules($true, $true, $sidType) | Where-Object AccessControlType -eq Allow)
-            if (!$allows.Count) { throw 'Recovery ACL has no allow rules' }
-            foreach ($rule in $allows) {
+            $allowed = $false
+            foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
+                if ($rule.AccessControlType -ne 'Allow') { continue }
+                $allowed = $true
                 if ($rule.IdentityReference.Value -notin $privateSids) { throw 'Recovery ACL grants other access' }
             }
+            if (!$allowed) { throw 'Recovery ACL has no allow rules' }
         }
     """
     result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", acl_check],
