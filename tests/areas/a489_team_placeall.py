@@ -124,7 +124,9 @@ def test_team_placeall(scratch: Path):
         fault["writes"].append(Path(target).name)
         if str(target).endswith(".xlsx") and k.get("before_write") is not None:
             fault["protected"] += 1
-        here = str(ada["root"]) in str(target) and fault["folder"] in str(target)
+        # Windows can spell the same temp directory RUNNER~1 or runneradmin.
+        # Match the resolved case on the intended computer, never a substring.
+        here = Path(target).resolve().is_relative_to((ada["root"] / fault["folder"]).resolve())
         if fault["on"] and here and Path(target).name.endswith(fault["suffix"]):
             fault["tried"] += 1
             raise OSError(28, "No space left on device")
@@ -134,7 +136,7 @@ def test_team_placeall(scratch: Path):
         return kept[4](target, data, *a, **k)
 
     def faulty_replace(source, target, *a, **k):
-        if fault["replace"] and str(di["root"]) in str(target) and Path(target).name.endswith(".themes.json"):
+        if fault["replace"] and Path(target).resolve().is_relative_to(di["root"].resolve()) and Path(target).name.endswith(".themes.json"):
             fault["tried"] += 1
             raise OSError(13, "Permission denied")
         return kept[6](source, target, *a, **k)

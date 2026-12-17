@@ -18,7 +18,9 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import os
 import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -29,6 +31,33 @@ from .support import check
 
 def ck(name: str, condition, detail="") -> None:
     check(name, bool(condition), "" if condition else str(detail)[:600])
+
+
+def private_copy(folder: Path, copy: Path) -> tuple[bool, str]:
+    if os.name != "nt":
+        return (folder.stat().st_mode & 0o077) == 0 and (copy.stat().st_mode & 0o077) == 0, ""
+
+    # Windows stat synthesizes mode bits. Inspect the folder's protected ACL and the copy's inherited ACL.
+    acl_check = r"""
+        $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+        $sidType = [System.Security.Principal.SecurityIdentifier]
+        $folder = Get-Acl -LiteralPath $env:IDIOGRAPH_RECOVERY_FOLDER
+        $copy = Get-Acl -LiteralPath $env:IDIOGRAPH_RECOVERY_COPY
+        if (!$folder.AreAccessRulesProtected) { throw 'Recovery folder inherits its parent ACL' }
+        foreach ($acl in @($folder, $copy)) {
+            $privateSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-3-4', $acl.GetOwner($sidType).Value)
+            $allows = @($acl.GetAccessRules($true, $true, $sidType) | Where-Object AccessControlType -eq Allow)
+            if (!$allows.Count) { throw 'Recovery ACL has no allow rules' }
+            foreach ($rule in $allows) {
+                if ($rule.IdentityReference.Value -notin $privateSids) { throw 'Recovery ACL grants other access' }
+            }
+        }
+    """
+    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", acl_check],
+                            env={**os.environ, "IDIOGRAPH_RECOVERY_FOLDER": str(folder),
+                                 "IDIOGRAPH_RECOVERY_COPY": str(copy)}, capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+    return result.returncode == 0, result.stderr
 
 
 def test_workbook_prev(scratch: Path):
@@ -122,8 +151,8 @@ def test_workbook_prev(scratch: Path):
     ck("484: a save cut off part way leaves a torn file and a copy that opens as the old workbook",
        not whole_zip(book) and copy is not None and copy.read_bytes() == old and opens(copy.read_bytes())
        and copy.name == f"{book.stem}.previous-{hashlib.sha256(old).hexdigest()}.bak")
-    ck("484: the copy's folder is private to the user", (folder.stat().st_mode & 0o077) == 0
-       and (copy.stat().st_mode & 0o077) == 0)
+    private, detail = private_copy(folder, copy)
+    ck("484: the recovery folder and copy are private to the user", private, detail)
     torn = book.read_bytes()
 
     usage_now = shutil.disk_usage(case)
@@ -217,6 +246,10 @@ def test_workbook_prev(scratch: Path):
     old = book.read_bytes()
 
     # ── a full disk part way, the write-back failing the same way
+    if os.name == "nt":
+        # An existing recovery folder from a Python version that ignored mkdir's mode.
+        folder.mkdir()
+
     def full(path, data, wait=2.0, guard=None, *, before_write=None):
         before_write(Path(path).read_bytes())
         Path(path).write_bytes(data[:len(data) // 2])
@@ -232,6 +265,9 @@ def test_workbook_prev(scratch: Path):
     ck("484: a full disk part way, its write-back failing too, leaves a copy that opens as the old workbook",
        ended == errno.ENOSPC and not whole_zip(book) and copy is not None and copy.read_bytes() == old
        and opens(copy.read_bytes()))
+    if os.name == "nt":
+        private, detail = private_copy(folder, copy)
+        ck("484: an existing Windows recovery folder receives a private ACL", private, detail)
     shutil.copyfile(copy, book)
     wb_mod.clear_recovery(book)
 

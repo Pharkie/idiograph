@@ -292,18 +292,26 @@ def test_export_guard(scratch: Path):
         # answer and the Trash's place all name it by its pseudonym alone (exportguard2). The second name is made up and
         # put together here, so no case folder's name is written in the suite
         second = "Zebrafinch"
-        folder = "P2 - Sofia" + "-" + second
+        label = "P2 - Sofia"
+        folder = f"{label}-{second}"
+        nested = agent_changes.noting_replaced(
+            {"what_changed": "", "files": 0, "run": "r9"},
+            [{"path": str(root / "Study copy" / folder / "export.docx"), "where": "Bin"}], root)
+        check("485: a case inside a study copy nested in the project also loses its second name",
+              second not in json.dumps(nested)
+              and nested["replaced"][0]["path"] == f"Study copy/{label}/export.docx", json.dumps(nested)[:400])
         copy = outside / "Study copy" / folder
         copy.mkdir(parents=True)
-        far = copy / "P2 - Sofia - transcript.docx"
+        far = copy / f"{label} - transcript.docx"
         far.write_bytes(b"AN OLDER COPY")
         code, out, err = export(far, "--replace")
         line = record()[-1] if record() else {}
+        shown_suffix = f"{os.sep}{label}{os.sep}{far.name}"
         check("485: --replace through a case folder outside the project: the record's line names it by its pseudonym, "
               "never its second name",
               code == 0 and far.read_bytes()[:2] == b"PK" and line.get("replaced")
-              and second not in json.dumps(line) and "/P2 - Sofia/P2 - Sofia - transcript.docx" in line["replaced"][0]["path"]
-              and "/P2 - Sofia/" in line.get("what_changed", ""), (err + json.dumps(line))[:500])
+              and second not in json.dumps(line) and line["replaced"][0]["path"].endswith(shown_suffix)
+              and shown_suffix in line.get("what_changed", ""), (err + json.dumps(line))[:500])
         check("485: and the answer's place in the Trash keeps no second name either",
               second not in json.dumps(out.get("trashed") or {}) and out.get("trashed", {}).get("where") == trash.where(),
               json.dumps(out)[:400])
@@ -311,10 +319,21 @@ def test_export_guard(scratch: Path):
             {"what_changed": "", "files": 0, "run": "r9"},
             [{"path": str(far), "where": "Bin", "kept_at": str(bin_dir / folder / far.name)}], root, {}, [])
         check("485: a Trash place inside a case folder with a second name is named by its pseudonym on the line",
-              second not in json.dumps(got) and got["replaced"][0]["kept_at"].endswith("/P2 - Sofia/" + far.name),
+              second not in json.dumps(got) and got["replaced"][0]["kept_at"].endswith(shown_suffix),
               json.dumps(got)[:400])
         check("485: the plain line when the new file cannot be put back names a case folder by its pseudonym",
-              second not in trash.shown(str(copy / "x.docx")) and trash.shown(folder) == "P2 - Sofia", trash.shown(folder))
+              second not in trash.shown(str(copy / "x.docx")) and trash.shown(folder) == label, trash.shown(folder))
+
+        # A Windows export can report the long form of an ancestor while the Trash still uses its short form.
+        long_parent, short_parent = r"C:\Users\Example User\Study copy", r"C:\Users\EXAMPL~1\.Trash"
+        got = agent_changes.noting_replaced(
+            {"what_changed": "", "files": 0, "run": "r9"},
+            [{"path": f"{long_parent}/{folder}\\{far.name}", "where": "Bin",
+              "kept_at": f"{short_parent}\\{folder}/{far.name}"}])
+        check("485: Windows export and Trash paths keep their separators and conceal the second name on the record",
+              got["replaced"] == [{"path": f"{long_parent}/{label}\\{far.name}", "where": "Bin",
+                                   "kept_at": f"{short_parent}\\{label}/{far.name}"}]
+              and second not in got["what_changed"], json.dumps(got)[:400])
 
         # a path naming the project's folder in other letter case is inside it, as a Mac's disk takes it
         other_case = root.parent / root.name.swapcase()

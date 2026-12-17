@@ -67,6 +67,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -200,12 +201,71 @@ def private_folder(path: Path) -> Path:
     return private_dir(recovery_dir(path))
 
 
+def _private_windows_dir(folder: Path) -> None:
+    """Create a protected recovery directory, including on Python 3.11.9."""
+    import ctypes
+    from ctypes import wintypes as win
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("length", win.DWORD), ("descriptor", win.LPVOID), ("inherit_handle", win.BOOL)]
+
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = (win.LPCWSTR, win.DWORD, ctypes.POINTER(win.LPVOID), ctypes.POINTER(win.DWORD))
+    convert.restype = win.BOOL
+    create = kernel.CreateDirectoryW
+    create.argtypes = (win.LPCWSTR, ctypes.POINTER(SecurityAttributes))
+    create.restype = win.BOOL
+    free = kernel.LocalFree
+    free.argtypes = (win.LPVOID,)
+    free.restype = win.LPVOID
+
+    # The protected DACL gives inheritable full access to SYSTEM, Administrators and owner rights,
+    # the same permissions as mkdir(mode=0o700) in newer Windows Python versions.
+    descriptor = win.LPVOID()
+    if not convert("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)", 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
+        if create(os.fspath(folder), ctypes.byref(attrs)):
+            return
+        error = ctypes.get_last_error()
+        if error != 183:  # ERROR_ALREADY_EXISTS
+            raise ctypes.WinError(error)
+        existing = folder.lstat()
+        if not stat.S_ISDIR(existing.st_mode) or existing.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT:
+            raise ctypes.WinError(error)
+
+        # A previous Windows build could have left this directory with the parent's ACL.
+        # SetNamedSecurityInfo also propagates the new inheritable entries to its existing copies.
+        get_dacl = advapi.GetSecurityDescriptorDacl
+        get_dacl.argtypes = (win.LPVOID, ctypes.POINTER(win.BOOL), ctypes.POINTER(win.LPVOID), ctypes.POINTER(win.BOOL))
+        get_dacl.restype = win.BOOL
+        present, acl, defaulted = win.BOOL(), win.LPVOID(), win.BOOL()
+        if not get_dacl(descriptor, ctypes.byref(present), ctypes.byref(acl), ctypes.byref(defaulted)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        set_security = advapi.SetNamedSecurityInfoW
+        set_security.argtypes = (win.LPWSTR, win.DWORD, win.DWORD, win.LPVOID, win.LPVOID, win.LPVOID, win.LPVOID)
+        set_security.restype = win.DWORD
+        file_object, protected_dacl = 1, 0x80000004  # SE_FILE_OBJECT, PROTECTED_DACL_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+        error = set_security(os.fspath(folder), file_object, protected_dacl, None, None, acl, None)
+        if error:
+            raise ctypes.WinError(error)
+    finally:
+        free(descriptor)
+
+
 def private_dir(folder: Path) -> Path:
-    """A recovery folder made private (mode 700), never through a symbolic link."""
+    """A private recovery folder, never through a symbolic link."""
     folder = Path(folder)
     if folder.is_symlink() or folder.parent.is_symlink():
         raise OSError("Cannot store a recovery copy through a symbolic link")
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "nt":
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        _private_windows_dir(folder)
+    else:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     return folder
 
 

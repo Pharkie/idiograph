@@ -1611,7 +1611,9 @@ def shown_path(root, path: str, names: dict, words) -> str:
     if len(parts) > 1:
         import gets as gets_mod
         parts[0] = names.get(parts[0]) or gets_mod.who(srv.display_case(parts[0]))
-    return agent_log.hidden_words("/".join(parts), words)
+    # A copy of a study can be nested below the project. Treat its case
+    # folders just like a copy outside the project, after the root mapping.
+    return agent_log.hidden_words(srv.display_path("/".join(parts)), words)
 
 
 def noting_replaced(entry: dict, replaced: list, root=None, names: dict | None = None, words=()) -> dict:

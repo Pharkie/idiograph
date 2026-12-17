@@ -916,9 +916,9 @@ def queue_through_heavy(argv: list[str] | None = None) -> None:
                           *(sys.argv[1:] if argv is None else argv)])
 
 
-# Contiguous cuts based on Windows and Linux 0.9.40 job timings. Later areas
+# Contiguous cuts based on Windows and Linux rehearsal 49927004157. Later areas
 # include more browser drives. New areas always join a part automatically.
-CI_CUTS = {4: (180, 360, 415), 2: (400,)}
+CI_CUTS = {4: (260, 399, 434), 2: (400,)}
 
 
 def ci_part(spec):

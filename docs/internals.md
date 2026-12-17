@@ -2203,7 +2203,7 @@ nothing written, when the volume holds less than twice the new size free (`free_
 through `locks.write_over`'s `before_write`, before the first byte changes, it keeps the old bytes in
 `<case>/Working/idiograph-recovery/<stem>.previous-<sha256>.bak` (`protect`, written by `board_history.keep_bytes`,
 the boards' own helper: a temporary file, fsynced, with `F_FULLFSYNC` on macOS for a workbook's copy alone, put over
-its name, the folder mode 700), only when they are a whole
+its name, in a mode 700 folder on Unix or a protected ACL inherited by the copy on Windows), only when they are a whole
 workbook (`is_whole`: a zip whose `testzip()` finds no bad CRC), never a torn file, and a torn file with a copy beside
 it already refuses the save; once the new bytes are flushed and closed every copy of that workbook is taken away
 (`clear_recovery`), and so is the copy when the write failed but the file reads as the old bytes again. The write stays
