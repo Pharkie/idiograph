@@ -280,6 +280,102 @@ def test_trajectories_undo(scratch: Path):
             traj_mod._STEPS.pop(str(root.resolve()), None)
             (root / "undo-410-held.bin").unlink(missing_ok=True)
 
+        # ── H. Working together's one writer: a step kept before the list moved the board or the participant to
+        # another member is not put back by this one (idg-gjuk). The refusing writers are those the team's guards
+        # install, each refusing in the app's own line; the steps stay kept, and when the writer is this member's again
+        # Undo and Redo work
+        import workbook as wb_mod
+        guards = (gets_mod.WRITE_GUARD, wb_mod.WRITE_GUARD)
+        line = "Another member works on this; nothing was written. (410)"
+
+        def refuses(*_a, **_k):
+            raise WorkbookError(line, code="not_yours")
+
+        try:
+            traj_mod._STEPS.pop(str(root.resolve()), None)
+            before_h = tree()
+            lp_h, tj_h = lpfile.read_bytes(), tjfile.read_bytes()
+            was_h = cell(call("/api/trajectories", {"workbook": str(book)}), "G1", "T1")
+            other_h = next(c["key"] for c in was_h["choices"] if not c.get("chosen") and c["key"] != (was_h.get("quote") or {}).get("key"))
+            ops({"op": "quote", "participant": WHO, "lpet": "G1", "timepoint": "T1", "quote": other_h})
+            after_h = tree()
+            for label, which in (("the GETs owner's", "gets"), ("the participant's", "book")):
+                gets_mod.WRITE_GUARD = refuses if which == "gets" else guards[0]
+                wb_mod.WRITE_GUARD = refuses if which == "book" else guards[1]
+                said = refused("/api/trajectories-undo", {"workbook": str(book)})
+                check(f"410: Undo of a step kept before {label} writer moved is refused in the app's own line, nothing "
+                      "written, the step kept", said == line and tree() == after_h
+                      and traj_mod.steps_state(root) == {"undo": True, "redo": False}, [said, differs(tree(), after_h)])
+            gets_mod.WRITE_GUARD, wb_mod.WRITE_GUARD = guards
+            call("/api/trajectories-undo", {"workbook": str(book)})
+            check("410: and once the writer is this member's again the same step is undone byte for byte",
+                  tree() == before_h and lpfile.read_bytes() == lp_h and tjfile.read_bytes() == tj_h,
+                  differs(tree(), before_h))
+            gets_mod.WRITE_GUARD = refuses
+            said = refused("/api/trajectories-undo", {"workbook": str(book), "redo": True})
+            check("410: Redo is refused the same way, nothing written", said == line and tree() == before_h
+                  and traj_mod.steps_state(root) == {"undo": False, "redo": True}, [said, differs(tree(), before_h)])
+        finally:
+            gets_mod.WRITE_GUARD, wb_mod.WRITE_GUARD = guards
+            traj_mod._STEPS.pop(str(root.resolve()), None)
+
+        # ── H2. a member's own title step, which asks neither writer, is theirs to undo whoever the writers are now
+        # (idg-gjuk, the review): the guard asks each file of the step what its forward write asked
+        try:
+            traj_mod._STEPS.pop(str(root.resolve()), None)
+            before_t = tree()
+            # made by a member who is not the GETs owner: the title is allowed, the board is not written
+            gets_mod.WRITE_GUARD = refuses
+            ops({"op": "title", "participant": WHO, "title": "A title for undo (410)"})
+            after_t = tree()
+            wb_mod.WRITE_GUARD = refuses
+            said = refused("/api/trajectories-undo", {"workbook": str(book)})
+            check("410: Undo of a participant's title step goes through while the writers are others, the project file "
+                  "put back and the Trajectories file untouched", said == "answered" and after_t != before_t
+                  and tree() == before_t, [said, differs(tree(), before_t)])
+            said = refused("/api/trajectories-undo", {"workbook": str(book), "redo": True})
+            check("410: and so does Redo of it", said == "answered" and tree() == after_t, [said, differs(tree(), after_t)])
+            # a file the guard does not know is refused with the GETs owner's writer refusing, not let through, and the
+            # project file and a picture are not asked, whatever the spelling of the root
+            odd = {"files": [{"path": str(root / "somewhere-else.json")}]}
+            try:
+                traj_mod.guard_step(root, odd)
+                odd_said = "answered"
+            except WorkbookError as exc:
+                odd_said = str(exc)
+            known = {"files": [{"path": str(root / ".." / root.name / server_mod.PROJECT_FILE)},
+                               {"path": str(traj_mod.pictures_of(root) / "x.png")}]}
+            traj_mod.guard_step(root, known)
+            # a project folder that is itself named Working does not make the Trajectories file a participant's
+            wb_mod.WRITE_GUARD = guards[1]
+            named = scratch / "undo-410-named" / "Working"
+            named.mkdir(parents=True, exist_ok=True)
+            try:
+                traj_mod.guard_step(named, {"files": [{"path": str(named / traj_mod.FILE)}]})
+                named_said = "answered"
+            except WorkbookError as exc:
+                named_said = str(exc)
+            check("410: the Trajectories file of a project folder named Working is the GETs owner's, not a "
+                  "participant's", named_said == line, named_said)
+            # a participant's LPETs file asks that participant's writer at any depth, a top-level case folder and one
+            # inside a group folder alike, never the GETs owner's
+            asked = []
+            gets_mod.WRITE_GUARD = lambda r: asked.append(("gets", ""))
+            wb_mod.WRITE_GUARD = lambda p: asked.append(("book", Path(p).parent.name))
+            nest = scratch / "undo-410-nest"
+            for rel in ("P1", "Group A/P2"):
+                (nest / rel / "Working").mkdir(parents=True, exist_ok=True)
+                traj_mod.guard_step(nest, {"files": [{"path": str(nest / rel / "Working" / "lp.json")}]})
+            check("410: a participant's LPETs file asks the participant's writer, in a top-level case folder and in one "
+                  "inside a group folder, never the GETs owner's", asked == [("book", "P1"), ("book", "P2")], asked)
+            wb_mod.WRITE_GUARD = guards[1]
+            gets_mod.WRITE_GUARD = refuses
+            check("410: a file of a step that the guard does not know is refused, not let through, while the project "
+                  "file and the pictures are asked nothing", odd_said == line, odd_said)
+        finally:
+            gets_mod.WRITE_GUARD, wb_mod.WRITE_GUARD = guards
+            traj_mod._STEPS.pop(str(root.resolve()), None)
+
         # ── G. the page
         html = (support.source("apps") / "idiograph" / "static" / "idiograph.html").read_text(encoding="utf-8")
         js = (support.source("apps") / "idiograph" / "static" / "trajectories.js").read_text(encoding="utf-8")

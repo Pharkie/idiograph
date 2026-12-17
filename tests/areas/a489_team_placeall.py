@@ -63,6 +63,7 @@ def test_team_placeall(scratch: Path):
     di = install(scratch, "di", "Pond walkers, Di's desk")
     kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, team.DEVICE_PATH, transport.OVERRIDE, locks.write_over,
             team_sync.LATER_DAYS, locks.replace, transport.Loopback.get_blob)
+    real_aside, real_kept = team_sync.keep_aside, team_sync.write_kept
     hub = transport.Hub()
     transport.OVERRIDE = lambda dev, data: transport.Loopback(dev.get("id") or "", hub=hub)
     names = {n: f"P{n} - {who}" for n, who in enumerate(PEOPLE, 1)}
@@ -340,6 +341,150 @@ def test_team_placeall(scratch: Path):
         check("489: and the next look puts the version in place whole, and the line is gone",
               files_of(ada, 1) == files_of(bo, 1) and says(ada) == "",
               json.dumps({"said": says(ada)}))
+
+        # 9. a version that meets the participant's lock busy (the app or an agent writing) is kept and tried again,
+        # never dropped as busy and read (idg-xv5a)
+        fault.update(on=False, replace=False, putback=None)
+        round_((bo, ada, bo, ada))
+        log_was = (ada["root"] / ".idiograph-team" / "log.jsonl").read_text(encoding="utf-8").count('"busy"')
+        edit(bo, 2, "busy change")
+        wait_was, locks.WAIT = locks.WAIT, 0.2
+        round_((bo,))
+        held_then = dict(state(ada)["held"])
+        try:
+            with locks.held(case_of(ada, 2) / "Working" / locks.NAME):
+                round_((ada,))
+                round_((ada,))
+                kept_busy = dict(state(ada)["unplaced"])
+                log_busy = (ada["root"] / ".idiograph-team" / "log.jsonl").read_text(encoding="utf-8").count('"busy"')
+        finally:
+            locks.WAIT = wait_was
+        check("489: a version met while the participant's lock is busy is kept to try again, not dropped as busy: the "
+              "files and the held count are as they were, one is waiting, and nothing is noted as busy in the log",
+              len(kept_busy) == 1 and files_of(ada, 2) != files_of(bo, 2) and state(ada)["held"] == held_then
+              and log_busy == log_was and "could not be put in place" in says(ada),
+              json.dumps({"unplaced": kept_busy, "log_busy": log_busy, "was": log_was, "said": says(ada)}))
+        round_((ada,))
+        check("489: and once the lock is free the next look puts it in place whole, with its kept copy and its line gone",
+              files_of(ada, 2) == files_of(bo, 2) and not state(ada)["unplaced"] and says(ada) == "" and not stray(ada),
+              json.dumps({"unplaced": state(ada)["unplaced"], "said": says(ada)}))
+
+        # 10. the _Archive cannot take the copy of what is in place (a full disk): the version is kept to try again, not
+        # dropped as unread (idg-56uh)
+        def full_archive(*_a, **_k):
+            raise OSError(28, "No space left on device")
+
+        team_sync.keep_aside = full_archive
+        try:
+            edit(bo, 2, "archive full")
+            round_((bo, ada))
+            log = (ada["root"] / ".idiograph-team" / "log.jsonl").read_text(encoding="utf-8")
+            check("489: a copy the _Archive cannot take is kept to try again like a version that could not be put in "
+                  "place: the files are as they were, one is waiting, and nothing is logged as unread",
+                  len(state(ada)["unplaced"]) == 1 and files_of(ada, 2) != files_of(bo, 2) and log.count("could_not_read") == 0,
+                  json.dumps({"unplaced": state(ada)["unplaced"], "log": log[-200:]}))
+        finally:
+            team_sync.keep_aside = real_aside
+        round_((ada,))
+        check("489: and once the _Archive can take it the next look puts the version in place whole",
+              files_of(ada, 2) == files_of(bo, 2) and not state(ada)["unplaced"], json.dumps(state(ada)["unplaced"]))
+
+        # 11. a version given up at once because its copy could not be kept says that, and one given up with the files
+        # left mixed says that; a failing version's kept copy is not written again at each look, and a kept copy that
+        # no line names is taken away (idg-56uh)
+        def no_room(*_a, **_k):
+            raise OSError(28, "No space left on device")
+
+        fault.update(on=True, tried=0, suffix=".themes.json", folder=names[1], putback=None)
+        team_sync.write_kept = no_room
+        try:
+            edit(bo, 1, "no room to keep")
+            round_((bo, ada))
+        finally:
+            team_sync.write_kept = real_kept
+        once_said = says(ada)
+        check("489: a version given up at once because its copy could not be kept says so, not that it was tried for "
+              "days",
+              not state(ada)["unplaced"] and "no room to keep" in once_said and "given up" in once_said
+              and "days" not in once_said, json.dumps({"said": once_said}))
+        fault.update(on=False)
+        edit(bo, 1, "clears the line")
+        round_((bo, ada, bo, ada))
+        check("489: and the next version of it comes whole, the line gone",
+              files_of(ada, 1) == files_of(bo, 1) and says(ada) == "", json.dumps({"said": says(ada)}))
+        fault.update(on=True, tried=0, putback=(case_of(ada, 1) / "Working" / f"P1 {PEOPLE[0]} - EN & ES.progress.json").read_bytes())
+        edit(bo, 1, "left mixed")
+        round_((bo, ada))
+        pending = ada["root"] / ".idiograph-team" / "pending"
+        stamps = {p.name: p.stat().st_mtime_ns for p in pending.iterdir()}
+        stray_env = pending / "stray-no-line.env"
+        stray_env.write_bytes(b"x")
+        (pending / "stray-no-line.bin").write_bytes(b"x")
+        time.sleep(0.05)
+        round_((ada,))
+        again = {p.name: p.stat().st_mtime_ns for p in pending.iterdir()}
+        check("489: a kept copy that fails again at the next look is not written out again, and one no line names is "
+              "taken away while the one that has a line stays",
+              stamps and again == stamps and not stray_env.exists() and len(state(ada)["unplaced"]) == 1,
+              json.dumps({"was": stamps, "now": again}))
+        team_sync.LATER_DAYS = 0
+        round_((ada,))
+        team_sync.LATER_DAYS = kept[5]
+        mixed_said = says(ada)
+        check("489: a version given up while the files were left partly the old version's and partly the new one's says "
+              "so, not that the files are as they were",
+              "partly the old version's" in mixed_said and "given up" in mixed_said and "as they were" not in mixed_said,
+              json.dumps({"said": mixed_said}))
+        # a lower number that fails after a higher one was kept is let go as older, the higher one's copy kept; and a
+        # give-up that left files mixed is said before a plain one that comes first
+        fresh = {"unplaced": {}, "gave_up": {}}
+        top = team_sync.Unplaced("full", names[1], "m1", "d1", 5, b"high bytes", "v:" + names[1])
+        low = team_sync.Unplaced("full", names[1], "m1", "d1", 3, b"low bytes", "v:" + names[1])
+        team_sync.keep_unplaced(ada["root"], fresh, b"env5", top)
+        team_sync.keep_unplaced(ada["root"], fresh, b"env3", low)
+        kept_env, kept_blob = team_sync.pending_paths(ada["root"], "v:" + names[1])
+        check("489: a lower number that fails after a higher one was kept is let go as older, the higher one's copy and "
+              "line kept",
+              fresh["unplaced"]["v:" + names[1]]["n"] == 5 and kept_blob.read_bytes() == b"high bytes"
+              and kept_env.read_bytes() == b"env5", json.dumps(fresh))
+        mixed_low = team_sync.Unplaced("full", names[1], "m1", "d1", 3, b"low mixed", "v:" + names[1], mixed=True)
+        team_sync.keep_unplaced(ada["root"], fresh, b"env3", mixed_low)
+        check("489: a lower number that left the files mixed marks the kept higher one mixed, so the page says so",
+              fresh["unplaced"]["v:" + names[1]]["mixed"] is True and kept_blob.read_bytes() == b"high bytes",
+              json.dumps(fresh))
+        # the same version's copy that cannot be written again leaves the kept one as it was, whole and named by its
+        # line; a newer version's that cannot be kept is given up at once and said, never lost behind the older one
+        again5 = team_sync.Unplaced("full", names[1], "m1", "d1", 5, b"other bytes", "v:" + names[1])
+        newer = team_sync.Unplaced("full", names[1], "m1", "d1", 6, b"newer bytes", "v:" + names[1])
+        team_sync.write_kept = no_room
+        try:
+            team_sync.keep_unplaced(ada["root"], fresh, b"env5b", again5)
+            same_ok = (fresh["unplaced"]["v:" + names[1]]["n"] == 5 and kept_blob.read_bytes() == b"high bytes"
+                       and kept_env.read_bytes() == b"env5" and not fresh["gave_up"])
+            team_sync.keep_unplaced(ada["root"], fresh, b"env6", newer)
+        finally:
+            team_sync.write_kept = real_kept
+        check("489: a copy of the same version that cannot be written leaves the kept one as it was", same_ok,
+              json.dumps(fresh))
+        check("489: a newer version whose copy cannot be kept is given up at once and said, not lost behind the older one",
+              "v:" + names[1] not in fresh["unplaced"] and fresh["gave_up"].get(names[1], {}).get("once") is True,
+              json.dumps(fresh))
+        team_sync.drop_pending(ada["root"], "v:" + names[1])
+        team_sync.gave_up(fresh, names[2], "m1")
+        team_sync.gave_up(fresh, names[1], "m1", mixed=True)
+        fresh["unplaced"].clear()
+        line = team_sync.unplaced_line(ada["root"], {}, fresh)
+        check("489: a give-up that left files mixed is said before a plain one that comes first",
+              "partly the old version's" in line, line)
+        fresh["unplaced"]["v:" + names[2]] = {"what": names[2], "member": "m1", "device": "d1", "n": 1,
+                                              "kind": "version", "first": False, "mixed": False}
+        line = team_sync.unplaced_line(ada["root"], {"members": [{"id": "m1", "name": "Mo"}]}, fresh)
+        check("489: and is said while another participant's version is kept to try again",
+              "partly the old version's" in line, line)
+        fault.update(on=False, putback=None)
+        edit(bo, 1, "last")
+        round_((bo, ada, bo, ada))
     finally:
         (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, team.DEVICE_PATH, transport.OVERRIDE, locks.write_over,
          team_sync.LATER_DAYS, locks.replace, transport.Loopback.get_blob) = kept
+        team_sync.keep_aside, team_sync.write_kept = real_aside, real_kept

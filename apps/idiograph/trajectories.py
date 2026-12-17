@@ -1212,6 +1212,30 @@ def _put(path: Path, data: bytes | None, when: str) -> None:
     note_written(path)
 
 
+def guard_step(root, step: dict) -> None:
+    """Working together's one writer asked for every file of a step before it is put back, as the change that made it
+    was asked (idg-gjuk): a file in a participant's `Working/` (their LPETs) is that participant's writer's, the project
+    file and the pictures nobody's, as `person_change.write` and the pictures are written with no guard, so a member's
+    own title, picture or tag step is theirs to undo, and any other file, the Trajectories file first, the GETs owner's
+    (a file this does not know is refused, not let through). Paths are compared resolved. Refuses in the app's own
+    line, nothing written; nothing out of team mode or for the one who works on them."""
+    import server as srv
+    base = Path(root).resolve()
+    import participants as people_mod
+    nobody = [(base / srv.PROJECT_FILE).resolve(), pictures_of(root).resolve(), people_mod.pictures_of(root).resolve()]
+    for f in step["files"]:
+        path = Path(f["path"])
+        shown = path.resolve()
+        if shown.parent.name == "Working" and base in shown.parent.parent.parents:
+            # a participant's own folder strictly under the project's root, at any depth (`Group A/P2`), by its place and
+            # not by a folder's name alone: a project folder named Working is not one
+            themes.guard_of(path)
+            continue
+        if shown == nobody[0] or any(one in shown.parents for one in nobody[1:]):
+            continue
+        check_write(root)
+
+
 def step_back(root, redo: bool, when: str) -> list[str]:
     """His last change on the screen undone, or with `redo` the last he undid made again: every file of its step put
     back whole. Refused with nothing written when there is none, or when any of its files changed since, which drops
@@ -1222,6 +1246,9 @@ def step_back(root, redo: bool, when: str) -> list[str]:
         if not take:
             raise WorkbookError(i18n.t("themes.undo.nothing_redo") if redo else i18n.t("themes.undo.nothing"))
         step = take[-1]
+        # the one writer's refusal comes before any file is read or written (idg-gjuk): a step kept before the list moved
+        # the board or a participant to another member is not this member's to put back, and stays kept
+        guard_step(root, step)
         how, bad = _reads(step, "before" if redo else "after")
         if how == "unread":
             # a file there but not readable now: refused, nothing written, the steps kept

@@ -280,6 +280,37 @@ def test_team_handover(scratch: Path):
               json.dumps({"cy_sent": cy_sent, "found": anywhere(bo_text, 6),
                           "clashes": {k: team_sync.status(w["root"])["clashes"] for k, w in everyone}}))
 
+        # 7b. a last version that the route refuses as too large is not uploaded again at every look (idg-nc1s): Kit is
+        # given back to Bo, Bo changes Kit, and Kit is handed on again with the route refusing the last version
+        hand(6, "Bo")
+        settle()
+        bo_text = edit(bo, 6)
+        hand(6, "Cy")
+        tries = {"n": 0}
+
+        def too_big(*_a, **_k):
+            tries["n"] += 1
+            raise type("Refused", (Exception,), {"status": 413, "error": "too large"})()
+
+        team_sync.send_one = too_big
+        try:
+            round_((bo,))
+            first_tries = tries["n"]
+            round_((bo, bo, bo))
+        finally:
+            team_sync.send_one = kept[4]
+        log = (bo["root"] / ".idiograph-team" / "log.jsonl").read_text(encoding="utf-8")
+        check("486: a last version the route refuses as too large is tried once, not at every look, and the log says it",
+              first_tries == 1 and tries["n"] == 1 and not state(bo)["handing"] and "too_large_handed" in log,
+              json.dumps({"tries": tries["n"], "handing": state(bo)["handing"]}))
+        settle()
+        cy_text = edit(cy, 6)
+        settle()
+        check("486: and Cy's later version of Kit reaches every install, Bo's changes that could not be sent kept in "
+              "Kit's _Archive on Bo's computer",
+              all(text(w, 6) == cy_text for _k, w in everyone) and "bo:archive" in anywhere(bo_text, 6),
+              json.dumps({"found": anywhere(bo_text, 6)}))
+
         # 8. a project from before this: no `placed` or `owners` in the lead's and Bo's sync.json. Cy's ordinary change to
         # Mira, which he has worked on for a while, keeps no copy and puts no line on their pages
         for who in (ada, bo):

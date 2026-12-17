@@ -1367,7 +1367,7 @@ def keep_aside(root: Path, base: Path, gets: bool, files: dict[str, bytes], labe
             kept += 1
             continue
         tmp = archive_name(archive, parts[-1], label)
-        tmp.write_bytes(content if incoming else here)
+        write_kept(tmp, content if incoming else here)
         kept += 1
     return kept
 
@@ -1506,7 +1506,26 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict, local: b
         state["clashes"][what] = dict(tell, kept=kept_how)
         log_clash(root, how, what, sender)
 
-    with srv._lock, locks.held(lock):
+    def kept_aside(*args, **kwargs) -> int:
+        """`keep_aside` for this version's files. Where its copy in the _Archive cannot be written (a full disk) nothing
+        of the version is here yet, so it is kept to try again as one whose files could not be put in place, never dropped
+        as unread (idg-56uh)."""
+        try:
+            return keep_aside(root, base, gets, files, *args, **kwargs)
+        except OSError as exc:
+            raise Unplaced(str(exc), what, tell["member"], sender, n, vbytes, f"v:{what}", "gets" if gets else "version",
+                           first=first, mixed=False) from exc
+
+    with srv._lock, contextlib.ExitStack() as held:
+        try:
+            held.enter_context(locks.held(lock))
+        except WorkbookError as exc:
+            # the case's lock busy (the app or an agent writing): a young version is kept here, with its bytes, and
+            # tried again at each look, as one whose files could not be put in place, never dropped as busy (idg-xv5a)
+            if not young(inner):
+                raise
+            raise Unplaced(str(exc), what, tell["member"], sender, n, vbytes, f"v:{what}", "gets" if gets else "version",
+                           first=first, mixed=False) from exc
         if same_files(files, base) or on_base:
             state["held"][what] = max(held_n, n)
             state["held_by"][what] = sender
@@ -1524,7 +1543,7 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict, local: b
             # two that sent the same number the lower id keeps, the same answer on both
             keep = bool(unsent or not twin or n < sent_n or str((team_mod.device() or {}).get("id") or "") < sender)
             if keep:
-                keep_aside(root, base, gets, files, f"from {tell['computer']} n{n}", incoming=True)
+                kept_aside(f"from {tell['computer']} n{n}", incoming=True, again=again)
                 if twin:
                     state["held"][what] = max(held_n, n)
                     if unsent or n >= sent_n:
@@ -1538,13 +1557,13 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict, local: b
                     # not this member's: the other's copy is set aside and the log says so, nothing on the page
                     log_clash(root, "aside", what, sender)
                 return "clash"
-            keep_aside(root, base, gets, files, "before the other computer's n%d" % n, incoming=False, again=again)
+            kept_aside("before the other computer's n%d" % n, incoming=False, again=again)
             after.append(lambda: said("theirs", "taken"))
         elif twin and there and (body.get("crossed") is True or unseen):
             # the other computer kept its own copy over this one's: this one's is put aside, and said here. The same
             # where a version made on the other's own copy, before it saw this one's, comes in the same look as its
             # crossing version, before this one's re-send has gone (idg-0wj)
-            if keep_aside(root, base, gets, files, "before the other computer's n%d" % n, incoming=False, again=again):
+            if kept_aside("before the other computer's n%d" % n, incoming=False, again=again):
                 after.append(lambda: said("theirs", "taken"))
         elif former and there:
             # the last of his work, after the list moved the participant on: taken in when this computer has only what
@@ -1552,7 +1571,7 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict, local: b
             # so what is here is never put over
             here = prints([(base / Path(*PurePosixPath(rel).parts), rel) for rel in files], {})
             if not nothing_of_new_owner(state, what, here, files):
-                keep_aside(root, base, gets, files, f"from {tell['computer']} n{n}", incoming=True)
+                kept_aside(f"from {tell['computer']} n{n}", incoming=True, again=again)
                 state["held"][what] = max(held_n, n)
                 state["clashes"][what] = dict(tell, kept="last")
                 log_clash(root, "last", what, sender)
@@ -1561,7 +1580,7 @@ def take_version(root: Path, data: dict, way, inner: dict, state: dict, local: b
             # another member's version over what this computer has: the files in place that are not what it last sent
             # or last took in are unsent work, kept in the _Archive before they are put over (idg-yuv)
             known, _kind = last_known(state, what)
-            if keep_aside(root, base, gets, files, f"before {tell['computer']}'s n{n}", incoming=False, baseline=known,
+            if kept_aside(f"before {tell['computer']}'s n{n}", incoming=False, baseline=known,
                           again=again):
                 after.append(lambda: said("handed", "handed"))
         try:
@@ -1681,7 +1700,13 @@ def handed_over(root: Path, data: dict, way, dev: dict, state: dict) -> list[str
         n = max(int((state["sent"].get(what) or {}).get("n") or 0), int(state["held"].get(what) or 0)) + 1
         try:
             send_one(root, data, dev, way, item, n)
-        except Exception:  # noqa: BLE001 - a refusal, a busy lock, no connection: tried again at the next look
+        except Exception as exc:  # noqa: BLE001 - a refusal, a busy lock, no connection: tried again at the next look
+            if refused_word(exc) == "too_large":
+                # it cannot go however often it is tried (the route's limit is the same, and each try uploads the whole
+                # of it): said in the log and no longer tried, and the new owner's version, when it comes, keeps these
+                # changes in the _Archive (`take_version`), as for one that cannot go for any lasting reason (idg-nc1s)
+                team_mod.note_dropped(root, "too_large_handed")
+                state["handing"].pop(what, None)
             continue
         state["sent"][what] = {"n": n, "print": item["print"], "at": now_iso()}
         state["handing"].pop(what, None)
@@ -1820,6 +1845,33 @@ def write_kept(path: Path, data: bytes) -> None:
             tmp.unlink()
 
 
+def same_kept(path: Path, data: bytes) -> bool:
+    """Whether a kept copy is there with exactly these bytes."""
+    try:
+        return path.stat().st_size == len(data) and path.read_bytes() == data
+    except OSError:
+        return False
+
+
+def sweep_pending(root: Path, state: dict) -> None:
+    """The copies kept in `pending` that no line of `state["unplaced"]` names taken away (idg-56uh): one whose line was
+    never saved, or lost to a crash between its write and the state's. It relies on `sync` holding `run_lock` around
+    this and `pull`, so no copy is being kept while it runs. Not run while Working together is off, where the
+    copies kept wait for it to be turned on again."""
+    folder = Path(root) / team_mod.LOG_DIR / PENDING
+    if not folder.is_dir():
+        return
+    named = set()
+    for key in state["unplaced"]:
+        named.update(p.name for p in pending_paths(root, key))
+    for path in folder.iterdir():
+        if path.name not in named:
+            with contextlib.suppress(OSError):
+                path.unlink()
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+
+
 def drop_pending(root: Path, key: str) -> None:
     for path in pending_paths(root, key):
         with contextlib.suppress(OSError):
@@ -1832,25 +1884,53 @@ def keep_unplaced(root: Path, state: dict, raw: bytes, exc: Unplaced) -> None:
     there). A newer version of the same participant that fails too takes its place in the store and keeps that time; a
     version that cannot even be kept is given up at once, said on the page."""
     prior = state["unplaced"].get(exc.key) or {}
+    if int(prior.get("n") or 0) > exc.n:
+        # a lower number met after a higher one was kept is the older: it is let go and the higher one's copy stays
+        team_mod.note_dropped(root, "superseded_unplaced", exc.device)
+        if exc.mixed:
+            # the files were left mixed by this one: the page must still say so (the review)
+            prior["mixed"] = True
+        return
     env, blob = pending_paths(root, exc.key)
+    raw_bytes = raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8")
+    replaced = False
     try:
         env.parent.mkdir(parents=True, exist_ok=True)
-        write_kept(blob, exc.data)
-        write_kept(env, raw if isinstance(raw, (bytes, bytearray)) else str(raw).encode("utf-8"))
+        # a copy kept already, the same bytes, is left as it is: a version that fails at every look is not written out
+        # again each time (idg-56uh)
+        if not same_kept(blob, exc.data):
+            write_kept(blob, exc.data)
+            replaced = True
+        if not same_kept(env, raw_bytes):
+            write_kept(env, raw_bytes)
     except OSError:
+        if (prior and not replaced and int(prior.get("n") or 0) == exc.n
+                and str(prior.get("device") or "") == exc.device):
+            # the same version again, its new try's copy could not be written, and the copy kept, whole and still named
+            # by its line, is not touched (`write_kept` replaces a file only once the new one is written whole): it stays
+            # kept and tried. A newer version whose copy cannot be kept is given up at once below, said on the page,
+            # never kept behind an older one that would then be placed with no word of the newer (the review)
+            team_mod.note_dropped(root, "could_not_place", exc.device)
+            if exc.mixed:
+                prior["mixed"] = True
+            return
         team_mod.note_dropped(root, "could_not_place", exc.device)
         state["unplaced"].pop(exc.key, None)
-        gave_up(state, exc.what, exc.member)
+        drop_pending(root, exc.key)
+        gave_up(state, exc.what, exc.member, mixed=exc.mixed or bool(prior.get("mixed")), once=True)
         return
     if prior and int(prior.get("n") or 0) != exc.n:
         team_mod.note_dropped(root, "superseded_unplaced", exc.device)
     state["unplaced"][exc.key] = {"what": exc.what, "member": exc.member, "device": exc.device, "n": exc.n,
                                   "kind": exc.kind, "first": bool(exc.first or prior.get("first")),
-                                  "mixed": bool(exc.mixed), "at": str(prior.get("at") or now_iso()), "tried": now_iso()}
+                                  "mixed": bool(exc.mixed or prior.get("mixed")), "at": str(prior.get("at") or now_iso()), "tried": now_iso()}
 
 
-def gave_up(state: dict, what: str, member: str) -> None:
-    state["gave_up"][what] = {"member": member, "at": now_iso()}
+def gave_up(state: dict, what: str, member: str, mixed: bool = False, once: bool = False) -> None:
+    """A version given up, for the page's line: `mixed` when the participant's files were left partly the old version's
+    and partly the new one's, `once` when it was given up at once because its copy could not be kept, not after the
+    days it is tried again (idg-56uh)."""
+    state["gave_up"][what] = {"member": member, "at": now_iso(), "mixed": bool(mixed), "once": bool(once)}
 
 
 def settled(root: Path, state: dict, what: str, n: int) -> None:
@@ -1871,10 +1951,11 @@ def retry_unplaced(root: Path) -> list:
     version. One that is in place, or older than what is, is let go; one that fails again stays; one that has failed
     for LATER_DAYS since the first failure is given up and the page says so. Answers what was put in place."""
     state = load_state(root)
-    if not state["unplaced"]:
-        return []
     data = team_on(root)
     if data is None:
+        return []
+    sweep_pending(root, state)
+    if not state["unplaced"]:
         return []
     team = str(data.get("team") or "")
     applied = []
@@ -1892,7 +1973,7 @@ def retry_unplaced(root: Path) -> list:
             drop_pending(root, key)
             state["unplaced"].pop(key, None)
             team_mod.note_dropped(root, "could_not_place", str(entry.get("device") or ""))
-            gave_up(state, what, who)
+            gave_up(state, what, who, mixed=bool(entry.get("mixed")))
             continue
         env, blob = pending_paths(root, key)
         try:
@@ -2294,6 +2375,16 @@ def unplaced_line(root: Path, roster: dict, state: dict) -> str:
         if entry.get("mixed"):
             return i18n.t("team.held.not_placed_mixed", who=member_name(roster, str(entry.get("member") or "")),
                           participant=of(str(entry.get("what") or "")))
+    for what, entry in state["gave_up"].items():
+        # a give-up that left files mixed is said before the plain line of any other kept version
+        try:
+            young = datetime.now(timezone.utc) - datetime.fromisoformat(str(entry.get("at"))).astimezone(
+                timezone.utc) <= timedelta(days=CLASH_DAYS)
+        except ValueError:
+            continue
+        if entry.get("mixed") and young:
+            return i18n.t("team.held.not_placed_gave_up_mixed",
+                          who=member_name(roster, str(entry.get("member") or "")), participant=of(str(what)))
     names = []
     for entry in state["unplaced"].values():
         name = member_name(roster, str(entry.get("member") or ""))
@@ -2301,14 +2392,19 @@ def unplaced_line(root: Path, roster: dict, state: dict) -> str:
             names.append(name)
     if names:
         return i18n.t("team.held.not_placed", who=", ".join(names))
-    for entry in state["gave_up"].values():
+    # a give-up that left files mixed is said before any other, whatever their order
+    for what, entry in sorted(state["gave_up"].items(), key=lambda kv: not kv[1].get("mixed")):
         try:
             at = datetime.fromisoformat(str(entry.get("at")))
         except ValueError:
             continue
         if datetime.now(timezone.utc) - at.astimezone(timezone.utc) <= timedelta(days=CLASH_DAYS):
-            return i18n.t("team.held.not_placed_gave_up", who=member_name(roster, str(entry.get("member") or "")),
-                          days=LATER_DAYS)
+            who = member_name(roster, str(entry.get("member") or ""))
+            if entry.get("mixed"):
+                return i18n.t("team.held.not_placed_gave_up_mixed", who=who, participant=of(str(what)))
+            if entry.get("once"):
+                return i18n.t("team.held.not_placed_gave_up_once", who=who)
+            return i18n.t("team.held.not_placed_gave_up", who=who, days=LATER_DAYS)
     return ""
 
 
