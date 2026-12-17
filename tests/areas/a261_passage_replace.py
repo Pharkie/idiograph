@@ -613,6 +613,23 @@ def test_passage_replace(scratch):
           and "rows" in described["gets_show"] and "quotes" in described["gets_show"],
           json.dumps(sorted(idiograph_cli.ROW_KINDS.values())))
 
+    # 7d. what the page does with a whole PET, sub-PET or group, `X` and Put back on a label (thAsidePut and thAsideReturn), is
+    # `set_aside` and `put_back` of `board apply` and `gets apply` (asidegroups, idg-mbx, 17 December 2026), through
+    # `themes.set_groups_aside`: the one function the page's marker and the agents' share, called from `run_label_aside`, which
+    # both apply commands run, and the guide, the skill and both MCP tools say a label is taken
+    import inspect
+    import themes as themes_for_aside
+    check("261: set_aside and put_back of both apply commands take a PET, sub-PET or group through themes.set_groups_aside, "
+          "and the guide, the skill and both MCP tools say so, naming labels_aside and aside_groups",
+          "set_groups_aside" in inspect.getsource(idiograph_cli.run_label_aside)
+          and "run_label_aside" in inspect.getsource(idiograph_cli.run_stacks)
+          and "run_label_aside" in inspect.getsource(idiograph_cli.run_gets_asides)
+          and callable(themes_for_aside.set_groups_aside)
+          and all("Set aside and put back a whole label" in t and "labels_aside" in t and "aside_groups" in t
+                  for t in (guide_text, skill_text))
+          and all("PET, sub-PET or group" in described[n] and "aside_groups" in described[n] and "labels_aside" in described[n]
+                  for n in ("board_apply", "gets_apply")), "")
+
     # 8. each route the page's own names its risk, and an agent's words as the app quotes them are cleaned
     # (agentholds, Adam, 2 November 2026, by dialog, the holds gone on 13 November, noholds, the risks staying)
     import agent_changes

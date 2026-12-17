@@ -1846,9 +1846,10 @@ def label_kept(group: dict, gid: str) -> dict:
 # its description and what it holds. The rest of the label is the board's, its domain and its place among it.
 CHANGE_SAYS = ("id", "label", "note", DESCRIPTION, "members")
 # What a page's save says of every label it sends, whatever the label holds: its id, title, members and place, and
-# its note and its kept width, which the page leaves out for none (`thLabelOut`). Any other field it sends no key for
-# at all it never spoke of.
-PAGE_SAYS = ("id", "label", "note", "members", "x", "y", WIDTH)
+# its note, its kept width and its set-aside marker, which the page leaves out for none (`thLabelOut`, and `delete g.aside`
+# in `thAsideReturn`: idg-mbx, 17 December 2026, a put back of a whole label was written back as set aside by the next
+# save until the marker was one the page says). Any other field it sends no key for at all it never spoke of.
+PAGE_SAYS = ("id", "label", "note", "members", "x", "y", WIDTH, "aside")
 
 
 def label_landed(old: dict | None, said: dict, made: bool = False) -> dict:
@@ -4957,7 +4958,7 @@ def canvas_boxes(version: dict, height=None) -> tuple[dict, dict]:
     return boxes, homes
 
 
-def settle_change(before: dict, after: dict, height=None) -> list[str]:
+def settle_change(before: dict, after: dict, height=None, lead=()) -> list[str]:
     """A board a change left, made clear by the canvas's own rules for a drop (agentoverlap, 31 October 2026,
     Adam: a card an agent reworded stood over the card under it until he dragged it, and an unstack, an
     order of the PETs or a longer title could leave a frame over its neighbour). What the change touched,
@@ -4971,10 +4972,14 @@ def settle_change(before: dict, after: dict, height=None) -> list[str]:
     `thSettle` does a drag's drop. Every label is then stored where the page draws it. Sizes are the server's
     estimates, the quotes on cards never among them, since the page makes their room as a view. In place in
     `after`. Answers what a push moved, in the order it first moved, and nothing when the change left
-    everything clear."""
+    everything clear.
+
+    `lead` names labels that count as touched whether or not their box changed (idg-mbx): one an agent put back stands
+    where it was when it was set aside, a place the page did not draw while it was away, so a card may have taken
+    the spot, and the page's Put back (`thAsideReturn`, `thDone` with `settle`) makes the neighbours give way."""
     was, _ = canvas_boxes(before, height)
     boxes, homes = canvas_boxes(after, height)
-    touched = [i for i, box in boxes.items() if was.get(i) != box]
+    touched = [i for i, box in boxes.items() if was.get(i) != box or i in lead]
     if not touched:
         return []
     by_id = {g["id"]: g for g in after.get("groups") or []}

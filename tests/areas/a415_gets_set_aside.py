@@ -183,7 +183,8 @@ def test_gets_set_aside(scratch: Path):
         # ── 4. refusals, one line each, nothing written, the dry run too
         records = len(agent_changes.read(lroot))
         cases = [("a key the board has not got", [{"op": "set_aside", "items": ["T3/es/T3:999:0"]}], "T3/es/T3:999:0"),
-                 ("a label", [{"op": "set_aside", "items": ["G1"]}], "G1"),
+                 ("a label the board has not got (a label the board has is set aside whole since idg-mbx, area 495)",
+                  [{"op": "set_aside", "items": ["G99"]}], "G99"),
                  ("a card set aside already", [{"op": "set_aside", "items": [dup]}], "set aside already"),
                  ("a card put back that is not set aside", [{"op": "put_back", "items": ["T3/g3"]}], "not set aside"),
                  ("an operation naming no card", [{"op": "set_aside"}], "names no cards")]

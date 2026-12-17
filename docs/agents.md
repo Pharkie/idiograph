@@ -849,9 +849,38 @@ keeps the participants and their supporting material available.
 cards remain in `discarded`. Counts for the analysis exclude the contents of Set aside. Choose
 Set aside when exporting a table to include them separately in an appendix.
 
+**Set aside and put back a whole label** (idg-mbx, 17 December 2026). What `X` and Put back do with a PET, a sub-PET or a
+group, `board apply` and `gets apply` do with `set_aside` and `put_back` too, on every board that has labels: PETs, GETs,
+LPETs, LGETs and a thematic analysis project's themes. Name a label by its id as `board show` or `gets show` gives it
+(`g3`), or by its title when only one label has it, at any depth, alone or among cards in the same `items`. A name that is a
+statement's id or key is the statement, matched before any label title, so a label titled like one (`ES5`) is named by its id:
+
+```
+[{"op": "set_aside", "items": ["g3"]}, {"op": "put_back", "items": ["Meta comments", "ES12"]}]
+idiograph board apply Juno --ops aside.json --dry-run
+idiograph gets apply b1 --ops aside.json --note "their words" --tool "Claude Code"
+```
+
+`set_aside` marks the label set aside and nothing else, as the page does: every statement and sub-label in it stays in it, in
+its order, and it leaves every count, report and export until it is put back. `put_back` takes the mark off, so the label
+stands on the canvas where it was with all it held, never waiting in Unplaced, and what stands near it makes way as it does
+when the person puts it back, so a card that took its empty spot while it was away is moved clear and nothing overlaps. Set
+aside, a PET with its sub-PETs is one act, and a sub-PET alone is another: it stays inside its PET, set aside inside it. A label
+named together with one inside it goes with the outer one, and one named together with a label that is set aside already is
+left as it was, as the page does, said in the answer ("left ... as it was, set aside already") while the rest go aside. The answer and the dry run give `labels_aside`, one `{"op", "id", "label"}` for each label set aside
+or put back, and `board show` and `gets show` give it under `aside_groups`. They run with the change's other set asides,
+after its other operations and before an order, with a dry run that writes nothing, the board kept first in its History, the
+record of agents' changes and `agents undo-change` and `agents undo-run`, and the board shows as changed by an agent, as
+after any agent change. Refused whole, with nothing written, dry run or not: a label or card the board has not got, a title two
+labels share (the line says the title is shared and lists their ids, then name it by its id), every label named set aside
+already or inside one that is, a label put back that is not set aside,
+a label inside a set-aside label that the same operation does not put back too (put the outer one back, or both), and a card
+inside a set-aside label (set the label aside, or put it back, instead of the card).
+
 **Set aside and put back on GETs, LPETs and LGETs** (17 November 2026). What `X` and the Set aside list's Put back
 do on those boards, `gets apply` does with `set_aside` and `put_back`, each card by its key as `gets show` gives it,
-a statement's `T3/es/T3:29:0` or a PET's `T1/g4`, only when they ask:
+a statement's `T3/es/T3:29:0` or a PET's `T1/g4`, and each label, an LPET, a GET or a group, by its id or title as the
+paragraph above has it, only when they ask:
 
 ```
 [{"op": "set_aside", "items": ["T3/es/T3:29:0"]}, {"op": "put_back", "items": ["T1/g4"]}]
@@ -863,7 +892,7 @@ A card set aside leaves every label for Set aside, and one put back stands on th
 free spot to the middle, clear of everything there. They run after the change's other operations and before an
 order, and the bin's old names answer as on a PETs board. The dry run and the answer give `set_aside` and
 `put_back`, keys alone, with `n_set_aside` and `n_put_back`, and the board as it stood is kept first in its History.
-Refused whole, with nothing written, dry run or not: a key the board has not got, a label, one set aside already and
+Refused whole, with nothing written, dry run or not: a key or label the board has not got, one set aside already and
 one put back that is not. No op takes a card off these boards altogether, as the app has none: set it aside.
 `gets show` names under `shown_twice` (with `n_shown_twice`) each statement card whose statement the board shows a
 second time, inside its PET's card (an LPET's on LGETs), its sub-theme's or a PET's over it, each by its `card`,
@@ -2062,7 +2091,9 @@ sidebar does, only when they ask, with a dry run and one step in History:
 ```
 
 `set_aside` sets statements aside, as `X` does, each out of its PET, a top taking its stack with it.
-`put_back` puts statements set aside back to wait in Unplaced. `put_all_on` puts every statement
+`put_back` puts statements set aside back to wait in Unplaced. Either takes a PET, a sub-PET or a group by its id (`g3`) or title
+as well as statements, set aside whole and put back whole with what it holds and its order kept (see "Set aside and put back a
+whole label" above). `put_all_on` puts every statement
 waiting in Unplaced on the canvas in no PET yet, laid in rows within a rough oval wider than tall, by each card's own estimated height, in
 interview order, in the nearest free place to the middle, so no two cards overlap (12 December). `discard` and `bin`, the bin's old names,
 answer as `set_aside`, and `unbin`, `restore` and `undiscard` as `put_back`, so nothing that knew them

@@ -518,6 +518,7 @@ AREAS = {
     "a492_team_crossarchive": "idiograph",
     "a493_sticky_agent": "idiograph",
     "a494_row_agent": "idiograph",
+    "a495_aside_groups": "idiograph",
 }
 
 

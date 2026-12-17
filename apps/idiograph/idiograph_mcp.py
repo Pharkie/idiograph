@@ -47,7 +47,11 @@ OPERATIONS = {
         '{"op": "show_again", "items": ["ES11", "ES12"]} takes that off. The sidebar, only when the researcher asks: '
         '{"op": "set_aside", "items": ["ES5"]} sets statements aside, as X does on the canvas, a top taking its stack, '
         '{"op": "put_back", "items": ["ES5"]} puts them back to wait in Unplaced, and {"op": "put_all_on"} puts every '
-        "statement waiting in Unplaced on the canvas as one pile, in no PET yet. The bin's old names, discard and "
+        "statement waiting in Unplaced on the canvas as one pile, in no PET yet. Either also takes a PET, sub-PET or group "
+        'by its id or title, {"op": "set_aside", "items": ["g3"]}, at any depth, alone or among statements: it is set '
+        "aside whole with what it holds and its order kept, and put back whole where it stands, as X and Put back do "
+        "on the canvas, and board_show gives it under aside_groups and the answer under labels_aside. "
+        "The bin's old names, discard and "
         "bin, answer as set_aside. These run after the others and before an order. "
         "A card whose statement is no longer in the workbook, which board_show marks so: "
         '{"op": "remove", "items": ["Initial:12:3"]} takes it off by its key, and {"op": "remove_missing"} takes off '
@@ -354,7 +358,11 @@ TOOLS = [
          "operations can name its card, and one on the board already is refused, said where. "
          '{"op": "set_aside", "items": ["T3/es/T3:29:0"]} sets cards aside, as X does on the board, each out of its '
          'GET into Set aside, and {"op": "put_back", "items": [...]} puts them back on the board in no GET, each card '
-         "by its key as gets_show gives it, only when the researcher asks. They run after the others and before an order. "
+         "by its key as gets_show gives it, only when the researcher asks. Either also takes a PET, sub-PET or group, an "
+         'LPET, GET or group of cards, by its id or title, {"op": "set_aside", "items": ["G3"]}, at any depth, alone or '
+         "among cards: it is set aside whole with what it holds and its order kept, and put back whole where it stands, "
+         "as X and Put back do on the board, and gets_show gives it under aside_groups and the answer under labels_aside. "
+         "They run after the others and before an order. "
          '{"op": "also", "item": "T1/g1", "to": "G2"} makes a second card of a PET, sub-theme or statement under '
          "another LPET, as Also drawn on by… does on the LPETs board (on GETs and LGETs a PET's or sub-theme's under "
          "another label, with One per PET off), its key the first's with /2, only when the researcher asks. "

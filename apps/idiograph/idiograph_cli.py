@@ -5165,7 +5165,140 @@ def take_emptied(landed: dict, held: set) -> list[str]:
     return [i18n.t("themes_ai.change.emptied_removed", label=g.get("label") or g["id"]) for g in gone]
 
 
-def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, problems: list) -> tuple[dict, list[str]]:
+def label_title(landed: dict, gid: str) -> str:
+    """A label's title, by its id."""
+    return next((str(g["label"]) for g in landed.get("groups") or [] if g["id"] == gid), gid)
+
+
+def aside_titles(landed: dict, ids: list[str]) -> str:
+    """Labels by their titles, 'Meta comments' and 'Time', as every line of an aside names them."""
+    by_id = {g["id"]: g for g in landed.get("groups") or []}
+    return ", ".join(f"'{by_id[i]['label']}'" if i in by_id else str(i) for i in ids)
+
+
+def above_of(parents: dict, item: str) -> list[str]:
+    """The labels a label or a card stands in, the nearest first, `parents` being `themes.parents_of`'s."""
+    out, at = [], parents.get(item)
+    while at is not None and at not in out:
+        out.append(at)
+        at = parents.get(at)
+    return out
+
+
+def aside_root(landed: dict, item: str) -> str | None:
+    """The label set aside that holds a label or a card, the outermost one with the marker, as the page's
+    `thAsideMembers` has it as a root, or None for one held by no label set aside."""
+    groups = {g["id"]: g for g in landed.get("groups") or []}
+    parents = themes.parents_of(landed.get("groups") or [])
+    found, at = None, parents.get(item)
+    while at is not None:
+        if groups.get(at, {}).get("aside") is True:
+            found = at
+        at = parents.get(at)
+    return found
+
+
+def aside_split(given: list, landed: dict, refs: dict, card_of) -> tuple[list[str], list[str], list[str], list[tuple[str, list[str]]]]:
+    """What a set_aside or put_back names, each as a card (`card_of` gives its key from what an agent wrote, or None) or a
+    label (its id, the ref a make of the change gave it, or its title when one label has it): the cards, the labels,
+    what is neither and each title more than one label has with the ids that have it, in the order named. A name that
+    is a statement's id or key is the statement, so a label with such a title is named by its id."""
+    cards, labels, bad, shared = [], [], [], []
+    for x in given:
+        key = card_of(x)
+        if key is not None and key in landed["cards"]:
+            if key not in cards:
+                cards.append(key)
+            continue
+        gid = label_by_name(x, landed, refs)
+        if gid is not None:
+            if gid not in labels:
+                labels.append(gid)
+            continue
+        twins = labels_titled(x, landed, refs)
+        if len(twins) > 1:
+            if not any(t == themes_ai.one_line(x) for t, _ in shared):
+                shared.append((themes_ai.one_line(x), twins))
+        else:
+            bad.append(themes_ai.one_line(x))
+    return cards, labels, bad, shared
+
+
+def shared_said(n: int, shared: list[tuple[str, list[str]]]) -> list[str]:
+    """A line for each title two or more labels share, with their ids, as a set_aside or put_back names it."""
+    return [i18n.t("cli.aside_labels.shared_title", n=n, title=title, listed=listed(ids)) for title, ids in shared]
+
+
+def aside_cards_inside(landed: dict, kind: str, n: int, items: list[str], problems: list, name=None) -> bool:
+    """A card inside a label set aside is set aside with it: naming it alone to set aside is refused as already, and to put
+    back as inside that label, whose own put back brings it. Whether `items` stand; a line in `problems` for each that
+    cannot."""
+    _, hidden = themes.aside_members(landed)
+    inside = [k for k in items if k in hidden and k not in landed["discarded"]]
+    if not inside:
+        return True
+    name = name or (lambda k: k)
+    for k in inside:
+        root = aside_titles(landed, [aside_root(landed, k)])
+        problems.append(i18n.t("cli.aside_labels.card_inside", n=n, list=name(k), root=root) if kind == "set_aside"
+                        else i18n.t("cli.aside_labels.card_put_inside", n=n, list=name(k), root=root))
+    return False
+
+
+def run_label_aside(landed: dict, n: int, kind: str, labels: list[str], problems: list) -> tuple[dict, list[str], list[str]]:
+    """The labels a set_aside or put_back names, a PET, a sub-PET or a group at any depth, set aside whole or put back, as
+    the page's `thAsidePut` and `thAsideReturn` do it, through `themes.set_groups_aside`: what each holds and its order stay
+    as they are and only the marker moves. A label inside another named in the same operation goes with it. Set aside
+    leaves out a label that is set aside already or inside one, as the page's `thAsidePut` does, and sets the rest
+    aside, refusing only when none is left; put back refuses one that is not set aside, or one inside a label
+    set aside that the operation does not put back too. The board afterwards, the ids set aside or put back and the ids
+    left out as set aside already, a line in `problems` for each that cannot stand."""
+    groups = {g["id"]: g for g in landed["groups"]}
+    parents = themes.parents_of(landed["groups"])
+    hidden, _ = themes.aside_members(landed)
+    ids = list(dict.fromkeys(labels))
+
+    above = lambda i: above_of(parents, i)
+
+    if kind == "set_aside":
+        already = [i for i in ids if i in hidden]
+        fresh = [i for i in ids if i not in hidden]
+        if not fresh:
+            problems.append(i18n.t("cli.run_stacks.operation_sets_aside_set_aside_already", n=n, list=aside_titles(landed, already),
+                                   v_=i18n.t("cli.run_stacks.which_is") if len(already) == 1 else i18n.t("cli.run_stacks.which_are")))
+            return landed, [], []
+        top = [i for i in fresh if not any(a in fresh for a in above(i))]
+        landed, done = themes.set_groups_aside(landed, top)
+        return landed, done, already
+    out, inside = [], []
+    for i in ids:
+        flagged = [a for a in above(i) if groups[a].get("aside") is True]
+        if groups[i].get("aside") is not True and i not in hidden:
+            out.append(i)
+        elif not all(a in ids for a in flagged):
+            inside.append(i)
+    if out:
+        problems.append(i18n.t("cli.run_stacks.operation_puts_back_not_set_aside", n=n, list=aside_titles(landed, out),
+                               v_=i18n.t("cli.run_stacks.which_is") if len(out) == 1 else i18n.t("cli.run_stacks.which_are")))
+    for i in inside:
+        problems.append(i18n.t("cli.aside_labels.put_back_inside", n=n, list=aside_titles(landed, [i]),
+                               root=aside_titles(landed, [aside_root(landed, i)])))
+    if out or inside:
+        return landed, [], []
+    # an outer label first, so one set aside inside it is the root of what is left and goes next
+    left = [i for i in ids if groups[i].get("aside") is True]
+    done: list[str] = []
+    while left:
+        landed, now = themes.set_groups_aside(landed, left, aside=False)
+        if not now:
+            break
+        done += now
+        left = [i for i in left if i not in now]
+    return landed, done, []
+
+
+def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, problems: list, refs: dict | None = None,
+               moved: list | None = None) -> tuple[dict, list[str]]:
     """Each operation on a stack, `ops` by its number in the change, done in turn on the board the
     others left, through `themes.stack_onto`, `themes.take_out` and `themes.make_top`: the board
     afterwards and what each did, said plainly, a line in `problems` for each that cannot stand.
@@ -5178,6 +5311,7 @@ def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, prob
     ["ES11", "ES12"]}` marks a close pair Not the same, kept with the board, and `{"op": "show_again", "items":
     ["ES11", "ES12"]}` takes the mark off, so the board marks the pair again while it stays close."""
     said = []
+    moved = moved if moved is not None else []
     name = lambda k: sids.get(k, k)
     for n, op in ops:
         kind = themes_ai.one_line(op.get("op") or op.get("type")).lower()
@@ -5190,14 +5324,24 @@ def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, prob
             said.append(i18n.t("cli.run_stacks.put_the_waiting_in_on_the", statements=i18n.t("cli.n.statement", n=len(put)), not_placed=NOT_PLACED))
             continue
         given = named_list(op.get("items")) or named_list(op.get("item"))
-        items, ok = [], True
-        for x in given:
-            key = statement_key(x, read, keys)
-            if key is None or key not in landed["cards"]:
-                problems.append(i18n.t("cli.run_stacks.operation_names_which_is_not_a", n=n, x=x))
+        items, ok, labels = [], True, []
+        if kind in ("set_aside", "put_back") and given:
+            # a statement, or a PET, a sub-PET or a group (idg-mbx), as the page's X and Put back take either
+            items, labels, bad, shared = aside_split(given, landed, refs or {}, lambda x: statement_key(x, read, keys))
+            if bad:
+                problems.append(i18n.t("cli.aside_labels.neither_statement", n=n, list=listed(bad)))
                 ok = False
-            elif key not in items:
-                items.append(key)
+            if shared:
+                problems += shared_said(n, shared)
+                ok = False
+        else:
+            for x in given:
+                key = statement_key(x, read, keys)
+                if key is None or key not in landed["cards"]:
+                    problems.append(i18n.t("cli.run_stacks.operation_names_which_is_not_a", n=n, x=x))
+                    ok = False
+                elif key not in items:
+                    items.append(key)
         if not given:
             problems.append(i18n.t("cli.run_stacks.operation_names_no_statements", n=n))
             ok = False
@@ -5225,24 +5369,48 @@ def run_stacks(landed: dict, ops: list, read: dict, keys: dict, sids: dict, prob
                 said.append(i18n.t("cli.run_stacks.took_not_the_same_off_so", listed=listed([name(k) for k in pair_keys])))
             continue
         if kind == "set_aside":
+            held = len(problems)
             under = [k for k in items if themes.top_of(landed, k) is not None]
             if under:
                 problems.append(i18n.t("cli.run_stacks.operation_sets_aside_stacked_under_another", n=n, list=', '.join(pair(k, sids) for k in under)))
-                continue
             already = [k for k in items if k in landed["discarded"]]
             if already:
                 problems.append(i18n.t("cli.run_stacks.operation_sets_aside_set_aside_already", n=n, list=', '.join(pair(k, sids) for k in already), v_=i18n.t("cli.run_stacks.which_is") if len(already) == 1 else i18n.t("cli.run_stacks.which_are")))
+            aside_cards_inside(landed, kind, n, items, problems, lambda k: pair(k, sids))
+            if labels:
+                run_label_aside(json.loads(json.dumps(landed)), n, kind, labels, problems)
+            if len(problems) > held:
                 continue
-            landed, done = themes.set_aside(landed, items)
-            said.append(i18n.t("cli.run_stacks.set_aside", listed=listed([name(k) for k in done])))
+            # a card inside a label set aside in the same operation goes with it and keeps its place there
+            items = [k for k in items if not any(a in labels for a in above_of(themes.parents_of(landed["groups"]), k))]
+            if items:
+                landed, done = themes.set_aside(landed, items)
+                said.append(i18n.t("cli.run_stacks.set_aside", listed=listed([name(k) for k in done])))
+            if labels:
+                landed, done, skipped = run_label_aside(landed, n, kind, labels, problems)
+                said.append(i18n.t("cli.aside_labels.set_aside", listed=aside_titles(landed, done)))
+                if skipped:
+                    said.append(i18n.t("cli.aside_labels.skipped", listed=aside_titles(landed, skipped)))
+                moved += [{"op": "set_aside", "id": i, "label": label_title(landed, i)} for i in done]
             continue
         if kind == "put_back":
-            out = [k for k in items if k not in landed["discarded"]]
+            held = len(problems)
+            under_label = themes.aside_members(landed)[1]
+            out = [k for k in items if k not in landed["discarded"] and k not in under_label]
             if out:
                 problems.append(i18n.t("cli.run_stacks.operation_puts_back_not_set_aside", n=n, list=', '.join(pair(k, sids) for k in out), v_=i18n.t("cli.run_stacks.which_is") if len(out) == 1 else i18n.t("cli.run_stacks.which_are")))
+            aside_cards_inside(landed, kind, n, [k for k in items if k not in landed["discarded"]], problems, lambda k: pair(k, sids))
+            if labels:
+                run_label_aside(json.loads(json.dumps(landed)), n, kind, labels, problems)
+            if len(problems) > held:
                 continue
-            landed, done = themes.put_back(landed, items)
-            said.append(i18n.t("cli.run_stacks.put_back_waiting_in", listed=listed([name(k) for k in done]), not_placed=NOT_PLACED))
+            if items:
+                landed, done = themes.put_back(landed, items)
+                said.append(i18n.t("cli.run_stacks.put_back_waiting_in", listed=listed([name(k) for k in done]), not_placed=NOT_PLACED))
+            if labels:
+                landed, done, _ = run_label_aside(landed, n, kind, labels, problems)
+                said.append(i18n.t("cli.aside_labels.put_back", listed=aside_titles(landed, done)))
+                moved += [{"op": "put_back", "id": i, "label": label_title(landed, i)} for i in done]
             continue
         if kind == "stack":
             raw = op.get("under", op.get("onto"))
@@ -5449,6 +5617,13 @@ STICKY_KINDS = {"sticky": "make", "sticky_make": "make", "sticky_text": "text", 
 def is_sticky(op) -> bool:
     """An operation on a sticky note, which runs after the applier's and the stacks', on the board they left."""
     return isinstance(op, dict) and themes_ai.one_line(op.get("op") or op.get("type")).lower() in STICKY_KINDS
+
+
+def labels_titled(value, landed: dict, refs: dict) -> list[str]:
+    """The ids of the labels a name is the title of, none when it is an id (`label_by_name` answers that)."""
+    given = themes_ai.one_line(value)
+    given = refs.get(given, given)
+    return [g["id"] for g in landed.get("groups") or [] if given and " ".join(str(g["label"]).split()).lower() == given.lower()]
 
 
 def label_by_name(value, landed: dict, refs: dict) -> str | None:
@@ -5672,9 +5847,10 @@ def cmd_board_apply(p: Project, args) -> tuple:
             landed["cards"][k] = {x: y for x, y in landed["cards"][k].items() if x != themes.LOOSE}
         ordered, problems = [], []
         held = held_labels(landed)
-        landed, stacked_said = run_stacks(landed, stacking, read, keys, sids, problems)
-        stacked_said += take_emptied(landed, held)
         refs = made_refs(start, [op for _, op in plain])
+        label_aside = []
+        landed, stacked_said = run_stacks(landed, stacking, read, keys, sids, problems, refs, label_aside)
+        stacked_said += take_emptied(landed, held)
         landed, sticky_said, sticky_out = run_stickies(landed, stickying, refs, lambda name: statement_key(name, read, keys), problems)
         landed, ordered = run_orders(landed, orders, refs, lambda name: statement_key(name, read, keys), sids, problems)
         titles = lambda k: (f"'{next(g['label'] for g in landed['groups'] if g['id'] == k)}'"
@@ -5690,7 +5866,7 @@ def cmd_board_apply(p: Project, args) -> tuple:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
         # what the change left nearer than the margin to what it touched makes way, as a drop makes it on the
         # canvas, so a board an agent leaves has no card over another and none over a frame (31 October)
-        themes.settle_change(followed, landed)
+        themes.settle_change(followed, landed, lead=[m["id"] for m in label_aside if m["op"] == "put_back"])
         # and every place on the board reads as it did, but where an order or a tool set it, what came in from
         # elsewhere reading last, in the order the change named it (agentorder, 10 November 2026)
         landed, _kept = themes.keep_order(followed, landed, wanted, named_in(plain))
@@ -5719,7 +5895,8 @@ def cmd_board_apply(p: Project, args) -> tuple:
         if args.dry_run:
             text = i18n.t("cli.board_apply.dry_run_nothing_was_written_on", name=followed['name'], v_=said[0].lower() + said[1:])
             return {"dry_run": True, "case": b["case"], "board": followed["id"], "applied": applied,
-                    "ordered": shown_orders, "removed": removed, "stickies": sticky_out, "said": text, "revision": revision}, [text]
+                    "ordered": shown_orders, "removed": removed, "stickies": sticky_out, "labels_aside": label_aside,
+                    "said": text, "revision": revision}, [text]
         when = now_iso()
         boards = themes.boards_of(data)
         made = themes.add_revision(board, name=revision, at=when)
@@ -5734,7 +5911,8 @@ def cmd_board_apply(p: Project, args) -> tuple:
         themes.write(book, themes._file(book, case_name(book), data, boards, current, when))
     text = f"{said} {kept_line(board.get('name'), revision)}"
     return {"case": b["case"], "board": board.get("id"), "name": board.get("name"), "applied": applied,
-            "ordered": shown_orders, "removed": removed, "stickies": sticky_out, "made": info.get("made"), "gone": info.get("gone"),
+            "ordered": shown_orders, "removed": removed, "stickies": sticky_out, "labels_aside": label_aside,
+            "made": info.get("made"), "gone": info.get("gone"),
             "revision": themes.revision_summary(made), "said": text}, [text]
 
 
@@ -5982,58 +6160,80 @@ def is_gets_aside(op) -> bool:
     return isinstance(op, dict) and themes_ai.one_line(op.get("op") or op.get("type")).lower() in GETS_ASIDE
 
 
-def run_gets_asides(landed: dict, ops: list, problems: list) -> tuple[dict, list[str], list[str], list[str]]:
+def run_gets_asides(landed: dict, ops: list, problems: list, refs: dict | None = None
+                    ) -> tuple[dict, list[str], list[str], list[str], list[dict]]:
     """Each set_aside and put_back of a `gets apply` change, `ops` by its number in the change, done in turn on the
     board the rest left, through `themes.set_aside` and `themes.put_back`, as the page's `thDiscard` and
     `thRestore` do: a card set aside leaves every label for Set aside, and one put back stands in no label in the
-    nearest free spot to the middle, clear of everything there, as the page puts it in the middle of the view. The
-    board afterwards, what each did said by key, and the keys set aside and put back, a line in `problems` for each
-    that cannot stand: a card the board has not got, a label, one set aside already, or one put back that is not."""
-    said, aside, back = [], [], []
+    nearest free spot to the middle, clear of everything there, as the page puts it in the middle of the view. A label,
+    a PET, a sub-PET or a group at any depth (idg-mbx), is set aside whole and put back whole through
+    `themes.set_groups_aside`, what it holds and its order kept, as the page's `thAsidePut` and `thAsideReturn` do. The board
+    afterwards, what each did said by key, the keys set aside and put back, each label set aside or put back by its id
+    and title, a line in `problems` for each that cannot stand: a card or label the board has not got, one set aside
+    already, or one put back that is not."""
+    said, aside, back, labelled = [], [], [], []
     for n, op in ops:
         kind = GETS_ASIDE[themes_ai.one_line(op.get("op") or op.get("type")).lower()]
         given = named_list(op.get("items")) or named_list(op.get("item"))
         if not given:
             problems.append(i18n.t("cli.gets_aside.no_cards", n=n))
             continue
-        items, bad = [], []
-        for x in given:
-            key = themes_ai.one_line(x)
-            if key not in landed["cards"]:
-                bad.append(key)
-            elif key not in items:
-                items.append(key)
+        items, labels, bad, shared = aside_split(given, landed, refs or {}, lambda x: themes_ai.one_line(x))
         if bad:
             problems.append(i18n.t("cli.gets_aside.not_a_card", n=n, list=listed(bad)))
+        problems += shared_said(n, shared)
+        if bad or shared:
             continue
-        held = set(landed["discarded"])
+        held = len(problems)
+        discarded = set(landed["discarded"])
         if kind == "set_aside":
-            already = [k for k in items if k in held]
+            already = [k for k in items if k in discarded]
             if already:
                 problems.append(i18n.t("cli.run_stacks.operation_sets_aside_set_aside_already", n=n, list=", ".join(already),
                                        v_=i18n.t("cli.run_stacks.which_is") if len(already) == 1 else i18n.t("cli.run_stacks.which_are")))
-                continue
-            landed, done = themes.set_aside(landed, items)
-            aside += [k for k in done if k not in aside]
-            back = [k for k in back if k not in done]
-            # a card stacked under another is left where it is, so a hand-made stack can leave nothing done
-            if done:
-                said.append(i18n.t("cli.run_stacks.set_aside", listed=listed(done)))
+            aside_cards_inside(landed, kind, n, items, problems)
+        else:
+            _, under_label = themes.aside_members(landed)
+            out = [k for k in items if k not in discarded and k not in under_label]
+            if out:
+                problems.append(i18n.t("cli.run_stacks.operation_puts_back_not_set_aside", n=n, list=", ".join(out),
+                                       v_=i18n.t("cli.run_stacks.which_is") if len(out) == 1 else i18n.t("cli.run_stacks.which_are")))
+            aside_cards_inside(landed, kind, n, [k for k in items if k not in discarded], problems)
+        if labels:
+            run_label_aside(json.loads(json.dumps(landed)), n, kind, labels, problems)
+        if len(problems) > held:
             continue
-        out = [k for k in items if k not in held]
-        if out:
-            problems.append(i18n.t("cli.run_stacks.operation_puts_back_not_set_aside", n=n, list=", ".join(out),
-                                   v_=i18n.t("cli.run_stacks.which_is") if len(out) == 1 else i18n.t("cli.run_stacks.which_are")))
+        if kind == "set_aside":
+            # a card inside a label set aside in the same operation goes with it and keeps its place there
+            items = [k for k in items if not any(a in labels for a in above_of(themes.parents_of(landed["groups"]), k))]
+            if items:
+                landed, done = themes.set_aside(landed, items)
+                aside += [k for k in done if k not in aside]
+                back = [k for k in back if k not in done]
+                # a card stacked under another is left where it is, so a hand-made stack can leave nothing done
+                if done:
+                    said.append(i18n.t("cli.run_stacks.set_aside", listed=listed(done)))
+            if labels:
+                landed, done, skipped = run_label_aside(landed, n, kind, labels, problems)
+                said.append(i18n.t("cli.aside_labels.set_aside", listed=aside_titles(landed, done)))
+                if skipped:
+                    said.append(i18n.t("cli.aside_labels.skipped", listed=aside_titles(landed, skipped)))
+                labelled += [{"op": "set_aside", "id": i, "label": label_title(landed, i)} for i in done]
             continue
-        landed, done = themes.put_back(landed, items)
-        rest = dict(landed, cards={k: c for k, c in landed["cards"].items() if k not in done})
-        spots = themes.place_new(done, {k: landed["cards"][k].get("text") or "" for k in done}, rest, gets_mod.card_height)
-        for k in done:
-            landed["cards"][k].update(spots[k])
-        back += [k for k in done if k not in back]
-        aside = [k for k in aside if k not in done]
-        said.append(i18n.t("cli.gets_aside.put_back", listed=listed(done), unit=bring_in_unit()))
-    return landed, said, aside, back
+        if items:
+            landed, done = themes.put_back(landed, items)
+            rest = dict(landed, cards={k: c for k, c in landed["cards"].items() if k not in done})
+            spots = themes.place_new(done, {k: landed["cards"][k].get("text") or "" for k in done}, rest, gets_mod.card_height)
+            for k in done:
+                landed["cards"][k].update(spots[k])
+            back += [k for k in done if k not in back]
+            aside = [k for k in aside if k not in done]
+            said.append(i18n.t("cli.gets_aside.put_back", listed=listed(done), unit=bring_in_unit()))
+        if labels:
+            landed, done, _ = run_label_aside(landed, n, kind, labels, problems)
+            said.append(i18n.t("cli.aside_labels.put_back", listed=aside_titles(landed, done)))
+            labelled += [{"op": "put_back", "id": i, "label": label_title(landed, i)} for i in done]
+    return landed, said, aside, back, labelled
 
 
 def bring_in_unit() -> str:
@@ -6586,7 +6786,7 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         refs = {ref: renamed.get(g, g) for ref, g in made_refs(start, [op for _, op in listed]).items()}
         problems = []
         held = held_labels(landed)
-        landed, aside_said, set_aside, put_back = run_gets_asides(landed, asides, problems)
+        landed, aside_said, set_aside, put_back, label_aside = run_gets_asides(landed, asides, problems, refs)
         aside_said += take_emptied(landed, held)
         if problems:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
@@ -6595,8 +6795,9 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         landed, sticky_said, sticky_out = run_stickies(landed, stickying, refs, lambda name: name if name in landed["cards"] else None,
                                                        problems, gets_mod.card_height)
         stuck = json.dumps(landed.get("notes") or [], sort_keys=True) != json.dumps(before_notes.get("notes") or [], sort_keys=True)
-        if stuck and not problems:
-            themes.settle_change(before_notes, landed, gets_mod.card_height)
+        back_labels = [m["id"] for m in label_aside if m["op"] == "put_back"]
+        if (stuck or back_labels) and not problems:
+            themes.settle_change(before_notes, landed, gets_mod.card_height, lead=back_labels)
         if problems:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
         landed, ordered = run_orders(landed, orders, refs, lambda name: name if name in landed["cards"] else None, {},
@@ -6681,7 +6882,8 @@ def cmd_gets_apply(p: Project, args) -> tuple:
             text = " ".join(x for x in (text, first_file_said(p, first, True)) if x)
             return {"dry_run": True, "board": kept["id"], "applied": applied, "ordered": shown_orders, "arranged": arranged,
                     "brought": brought_out, "set_aside": set_aside, "put_back": put_back,
-                    "n_set_aside": len(set_aside), "n_put_back": len(put_back), "also": also_out, "n_also": len(also_out),
+                    "n_set_aside": len(set_aside), "n_put_back": len(put_back), "labels_aside": label_aside,
+                    "also": also_out, "n_also": len(also_out),
                     "stickies": sticky_out, "participant_notes": pn_out, "rows": row_out,
                     "said": text, "revision": revision, "made_file": made_file}, [text]
         made = gets_mod.table_kept(themes.add_revision(board, name=revision, at=when), data)
@@ -6697,7 +6899,8 @@ def cmd_gets_apply(p: Project, args) -> tuple:
     text = " ".join(x for x in (f"{said} {kept_line(board.get('name'), revision)}", first_file_said(p, first, False)) if x)
     return {"board": board.get("id"), "name": board.get("name"), "applied": applied, "ordered": shown_orders,
             "arranged": arranged, "brought": brought_out, "set_aside": set_aside, "put_back": put_back,
-            "n_set_aside": len(set_aside), "n_put_back": len(put_back), "also": also_out, "n_also": len(also_out),
+            "n_set_aside": len(set_aside), "n_put_back": len(put_back), "labels_aside": label_aside,
+            "also": also_out, "n_also": len(also_out),
             "stickies": sticky_out, "participant_notes": pn_out, "rows": row_out,
             "made": info.get("made"), "gone": info.get("gone"),
             "revision": themes.revision_summary(made), "said": text, "made_file": made_file}, [text]

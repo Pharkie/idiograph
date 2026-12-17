@@ -3474,6 +3474,30 @@ it. In a thematic analysis project the answer's `set_aside` and `put_back` and t
 line calls a History chunk part of the board it changed, never a file made (asidefix, 17 November 2026). The parity check needs nothing new:
 both ride `gets apply` and `gets show`. Area 415.
 
+Agents set aside and put back a whole label (asidegroups, 17 December 2026, idg-mbx, the parity audit's gap): the page's `thAsidePut` and
+`thAsideReturn` mark a PET, sub-PET or group set aside (`aside: true` on the label, nothing else moved) and take the mark off, and
+`set_aside` and `put_back` took cards alone. Both apply commands now take a label as well, named by its id, the ref a `make` of the
+change gave it or its title when one label has it (`cli.aside_split` sorts a name into card, label or neither, through `label_by_name`),
+and set it aside or put it back through `cli.run_label_aside`, which is `themes.set_groups_aside` with the refusals the page's selection
+never meets: a label set aside already or inside one (`themes.aside_members`), a put back of one not set aside or inside a label set aside
+that the operation does not put back too (the page's `roots` are the marked labels with no marked label above them), and a card inside a
+label set aside, which `themes.set_aside` would have taken out of the group and so broken its membership. A label named with one inside it
+goes with the outer one and a card inside a label named in the same set aside stays with it. `cli.run_stacks` (PETs) and
+`cli.run_gets_asides` (GETs, LPETs, LGETs and a thematic analysis project's themes, one code) check each operation, its labels on a copy,
+before applying it, and apply none of an operation with a line in `problems`, which refuses the whole change at the end; an operation does
+its cards, then its labels. The answer and the dry run carry `labels_aside`, one
+`{op, id, label}` for each label set aside or put back (`label` marked untrusted, `id` plain), beside `set_aside` and `put_back` of the
+cards. The write is the one every apply makes, so the revision first in History, the record of agents' changes and its undo come with it, and
+the marker changes no box in the server's geometry, but the page does not draw a label set aside, so a card may have taken
+its spot, and a put back makes the neighbours give way as the page's `thAsideReturn` does (`thDone` with `settle`): both apply commands
+pass each label put back to `themes.settle_change(..., lead=...)`, which counts it as touched, so it leads and the cards and labels
+near it are pushed clear (a GETs board settled only after sticky changes before). A set aside of a label already aside is left out, as
+`thAsidePut` leaves it out, and refused only when nothing is left; a title two labels share is refused naming its ids
+(`cli.aside_split` answers them apart from names that are neither). The marker is also a field `themes.PAGE_SAYS`
+names now: `themes.fields_kept` gave a label the file's fields the page sent no key for, and the page's Put back of a label deletes the key,
+so a put back of a whole label by the screen was written back as set aside by the next save (found by area 495, which makes the page's
+save route on a second copy of the project and compares state for state). Area 495, with 261's parity check and 415's refusals.
+
 **A label keeps what a change does not speak of** (domainkeep, 11 November 2026, from a data run whose
 `bring_in` into an LPET took every LPET's domain off four participants' boards, titles, notes, descriptions and
 the rows' states, key quotes and bold left as they were). `cli.cmd_gets_apply` and `cmd_board_apply` hand the
