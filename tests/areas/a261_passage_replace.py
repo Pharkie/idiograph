@@ -630,6 +630,34 @@ def test_passage_replace(scratch):
           and all("PET, sub-PET or group" in described[n] and "aside_groups" in described[n] and "labels_aside" in described[n]
                   for n in ("board_apply", "gets_apply")), "")
 
+    # 7e. the list of MCP tools in the guide and in the skill is the server's own (agentdraft, idg-m2d, 17 December 2026): a name
+    # the server no longer has, which the guide once kept for `hold` and `hold_show`, or one it has that the list leaves
+    # out, fails the check by its name
+    import idiograph_mcp
+
+    def listed(text: str) -> list:
+        span = text.split("The tools are", 1)[1].split("Each is the command of its name", 1)[0] if "The tools are" in text else ""
+        return re.findall(r"`([a-z][a-z_]*)`", span)
+
+    served = [t["name"] for t in idiograph_mcp.TOOLS]
+    for where, text in (("the guide", guide_text), ("the skill", skill_text)):
+        said = listed(text)
+        missing, extra = sorted(set(served) - set(said)), sorted(set(said) - set(served))
+        check(f"261: {where}'s list of MCP tools is the server's tools, none missing, none the server has not and none twice",
+              served and not missing and not extra and len(said) == len(set(said)),
+              json.dumps({"missing": missing, "extra": extra, "twice": sorted({n for n in said if said.count(n) > 1})}))
+    old_list = listed(guide_text.replace("`gets_settings_set`", "`hold`, `hold_show`", 1).replace("`agent_seen`", "", 1))
+    check("261: a name the server has not and a name it has that the list leaves out are each caught by name",
+          sorted(set(old_list) - set(served)) == ["hold", "hold_show"] and sorted(set(served) - set(old_list)) == ["agent_seen", "gets_settings_set"],
+          json.dumps([sorted(set(old_list) - set(served)), sorted(set(served) - set(old_list))]))
+
+    # 7f. Adam's ruling of 17 December 2026 (idg-pzy): an agent may send the relay approval request, so `request` stays out of
+    # TEAM_ONLY and the guide and the skill name it as the one team act reaching another person that is not the app's alone
+    import agent_changes as agent_changes_for_request
+    check("261: team request is not the app's alone, and the guide and the skill name it as that exception",
+          "request" not in agent_changes_for_request.TEAM_ONLY
+          and all("`team request` (MCP `team_request`)" in t and "relay's operator" in t for t in (guide_text, skill_text)), "")
+
     # 8. each route the page's own names its risk, and an agent's words as the app quotes them are cleaned
     # (agentholds, Adam, 2 November 2026, by dialog, the holds gone on 13 November, noholds, the risks staying)
     import agent_changes

@@ -519,6 +519,7 @@ AREAS = {
     "a493_sticky_agent": "idiograph",
     "a494_row_agent": "idiograph",
     "a495_aside_groups": "idiograph",
+    "a496_agent_draft": "idiograph",
 }
 
 

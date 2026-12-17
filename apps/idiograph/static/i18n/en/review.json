@@ -119,6 +119,8 @@
   "review.page.suggest_title": "Suggest a title",
   "review.page.your_wording": "Your wording",
   "review.page.your_title": "Your title",
+  "review.page.agent_wording": "{agent}'s wording",
+  "review.page.agent_title": "{agent}'s title",
   "review.page.now_is": "Now: {words}",
   "review.page.why": "Why (optional)",
   "review.page.head.wording": "New wording for a statement, {time}",

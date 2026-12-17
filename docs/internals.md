@@ -7531,7 +7531,7 @@ no command-line or MCP op: an agent undoes a removal from Project history. `draf
 editor's (an agent's words are marked, his own are not) and, for a suggestion, rewrites `on.key`, `board` and `seen` from
 the target as found now. The draft being edited stands in the list and under the passage at once, so its boxes are
 `wt-edit-l` and `wt-edit-e` and Save reads the boxes of its own note. Area 475 (its page checks run `review.js`'s own
-functions in node, `a475_draft_withdraw.mjs`).
+functions in node, `a475_draft_withdraw.mjs`). `review.view` gives each draft row and each of their own suggestions `tool`, the agent's name or "", and `rvwDraftHtml` says it in bold in place of You (a comment) or as `review.page.agent_wording` and `review.page.agent_title` (a suggestion), the way Project history's By an agent names an agent (agentdraft, 17 December 2026, area 496, which runs the real rows in headless Chrome).
 
 ## The API
 

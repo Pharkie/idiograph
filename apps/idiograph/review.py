@@ -939,9 +939,10 @@ def draft_edit(root: Path, did: str, text: str | None = None, reason: str | None
     with _lock(root):
         st = load(root)
         kind, d = _draft(t, st, did)
+        changed_words = new_text != d["text"]
         d["text"] = new_text
-        if text is not None:
-            # the words are now whoever wrote them: an agent's marked, his own on screen not
+        if text is not None and changed_words:
+            # the words are now whoever wrote them: an agent's marked, their own on screen not
             d["tool"] = _tool(who)
         if kind == "suggestion":
             d.update(reason=new_reason, op=op, on=on_now, seen=seen_now)
@@ -1115,6 +1116,10 @@ def _suggestion_out(root: Path, t: dict, named: dict, s: dict, fresh: bool) -> d
            "reason": s.get("reason") or "", "status": s.get("answer") or s.get("status") or "",
            "answer_reason": s.get("answer_reason") or "", "review": s.get("review") or "",
            "owner": name_of(t, owner_of(t, s["participant"]))}
+    if s["by"] == t["me"]:
+        # their own suggestion's agent, "" for their own words, for the screen's rows; a teammate's tool came over the
+        # relay and reaches an agent only inside `by`, which is marked untrusted
+        out["tool"] = s.get("tool") or ""
     if fresh:
         found = _target(root, s["participant"], s["on"], s["seen"])
         out.update(now=found.get("now") or "", stale=bool(found.get("stale")), gone=bool(found["gone"]))
@@ -1206,7 +1211,9 @@ def view(root: Path, participant: str | None = None) -> dict:
         r.pop("participant", None)
     drafts = [{"id": d["id"], "case": what_of(named, d["participant"]) if d["participant"] != GETS else "",
                "on": d["on"]["kind"], "key": d["on"]["key"], "quote": d["on"]["words"], "time": d["on"]["time"],
-               "label": d["on"]["label"], "text": d["text"], "owner": name_of(t, owner_of(t, d["participant"]))}
+               "label": d["on"]["label"], "text": d["text"], "owner": name_of(t, owner_of(t, d["participant"])),
+               # the agent that wrote it, "" for their own: the screen's row says so in place of You (agentdraft)
+               "tool": d.get("tool") or ""}
               for d in drafts_of(st, participant)]
     asks = [{"id": a["id"], "case": what_of(named, a["participant"]), "from": name_of(t, a["by"]),
              "to": [name_of(t, x) for x in a["to"]], "line": a["line"], "at": a["at"]}

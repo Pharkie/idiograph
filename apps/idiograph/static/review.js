@@ -224,8 +224,12 @@ function rvwDraftHtml(d, sug, head) {
       + `<div class="wt-d-acts"><button type="button" class="ghost small" data-wt="edit-cancel">${esc(t('review.page.cancel'))}</button>`
       + `<button type="button" class="ghost small" data-wt="edit-save" data-draft="${id}">${esc(t('review.page.save'))}</button></div></div></div>`;
   }
-  const said = sug ? `<p class="wt-said"><b>${esc(t(k))}:</b> ${esc(words)}</p>${d.reason ? `<p class="wt-said">${esc(d.reason)}</p>` : ''}`
-    : `<p class="wt-said"><b>${esc(t('review.page.you'))}:</b> ${esc(words)}</p>`;
+  // a draft an agent wrote says so in place of You or Your: the agent in bold, as Project history's By an agent names it
+  // (agentdraft, 17 December 2026); a person's own draft and one written before the mark read as they did
+  const agent = d.tool ? String(d.tool) : '';
+  const author = !agent ? t(k) : sug ? (d.on === 'statement' ? t('review.page.agent_wording', { agent }) : t('review.page.agent_title', { agent })) : agent;
+  const said = sug ? `<p class="wt-said"><b>${esc(author)}:</b> ${esc(words)}</p>${d.reason ? `<p class="wt-said">${esc(d.reason)}</p>` : ''}`
+    : `<p class="wt-said"><b>${esc(agent ? author : t('review.page.you'))}:</b> ${esc(words)}</p>`;
   return `<div class="wt-note" data-draft="${id}">${label}${quoted}${said}<div class="wt-i-acts">`
     + `<button type="button" class="ghost small" data-wt="edit" data-draft="${id}">${esc(t('review.page.edit'))}</button>`
     + `<button type="button" class="ghost small" data-wt="remove" data-draft="${id}" data-sug="${sug ? '1' : ''}">${esc(t('review.page.remove'))}</button></div></div>`;
@@ -532,7 +536,7 @@ function rvwEsDraw() {
     .filter((s) => s.case === RVW.st.case && s.on === 'statement' && here(s.key));
   html += mine.map((s) => (s.status === 'draft' ? rvwDraftHtml(s, true, false)
     : `<div class="wt-note"><span class="wt-on">${esc(s.seen)}</span>`
-    + `<p class="wt-said"><b>${esc(t('review.page.your_wording'))}:</b> ${esc(s.suggested)}</p>`
+    + `<p class="wt-said"><b>${esc(s.tool ? t('review.page.agent_wording', { agent: String(s.tool) }) : t('review.page.your_wording'))}:</b> ${esc(s.suggested)}</p>`
     + `<p class="wt-said wt-answer">${esc(rvwMineSaid(s))}</p></div>`)).join('');
   // the box keeps what is typed in it while the screen asks again
   const typing = box.contains(document.activeElement) && /TEXTAREA/.test(document.activeElement.tagName);
