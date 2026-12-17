@@ -5038,30 +5038,77 @@ def ai_outline(data: dict, board: dict, inside: list[str], minimum: int) -> dict
                        for g in themes.canvas_order([g["id"] for g in kept["groups"] if g["id"] not in parents], by_id)]}
 
 
+def row_quotes(data: dict, row: dict) -> list[dict]:
+    """The quotes a row of the GET table could take as its key quote, each by its key, `<sheet>:<row>:<place>`, and its
+    words, once each, in the order the Inspector offers them: those of the case's items under the GET, a statement's own,
+    a PET's or a sub-theme's picks and then its statements' quotes. Nothing for a row with nothing that counts."""
+    if not row["counted"]:
+        return []
+    lines = ((data.get("cases") or {}).get(row["case"]) or {}).get("lines") or {}
+    quotes: list[dict] = []
+    for it in row["items"]:
+        found = it.get("quotes") or [] if it["kind"] == "es" else list(it.get("picks") or []) + [
+            q for lk in it.get("lines") or [] for q in line_quotes(lines.get(lk) or {}, lk)]
+        for q in found:
+            if q["key"] not in {x["key"] for x in quotes} and str(q.get("text") or "").strip():
+                quotes.append({"key": q["key"], "text": " ".join(str(q["text"]).split())})
+    return quotes
+
+
 def row_targets(data: dict, board: dict, inside: list[str]) -> list[dict]:
     """The rows of a board's GET table with the quotes each could take, a GET and a case each, in table
     order, which the demo's key quotes are picked from: its id, `G1/<case>`, the GET's id and title,
-    the case's pseudonym, and the quotes of that case's items under the GET, each by its key,
-    `<sheet>:<row>:<place>`, and its words, once each. A row with nothing that counts, or with no
-    quotes, is left out."""
-    held = data.get("cases") or {}
+    the case's pseudonym, and the quotes of that case's items under the GET (`row_quotes`). A row with nothing that
+    counts, or with no quotes, is left out."""
     out = []
     for g in table(data, board, inside):
         for row in g["rows"]:
-            if not row["counted"]:
-                continue
-            lines = (held.get(row["case"]) or {}).get("lines") or {}
-            quotes: list[dict] = []
-            for it in row["items"]:
-                found = it.get("quotes") or [] if it["kind"] == "es" else list(it.get("picks") or []) + [
-                    q for lk in it.get("lines") or [] for q in line_quotes(lines.get(lk) or {}, lk)]
-                for q in found:
-                    if q["key"] not in {x["key"] for x in quotes} and str(q.get("text") or "").strip():
-                        quotes.append({"key": q["key"], "text": " ".join(str(q["text"]).split())})
+            quotes = row_quotes(data, row)
             if quotes:
                 out.append({"id": f"{g['id']}/{row['case']}", "get": g["id"], "label": g["label"], "case": row["case"],
                             "who": row["who"], "quotes": quotes})
     return out
+
+
+def agent_table(data: dict, board: dict, inside: list[str]) -> list[dict]:
+    """The GET table as `gets show` gives it to an agent (idg-ctz), each GET in the table's order with a row for each
+    participant in the study: `case`, `who`, `counted` (whether anything of theirs counts under the GET), the key quote
+    the table shows, `quote` (`{"key", "text", "time", "sheet"}` or None) with `ticked` saying whether the person ticked
+    it or the table starts with it, `note`, their `bold` spans against the quote's words as shown (the marks the
+    workbook keeps round it left off), and `quotes`, the quotes the row could take, each by key and words. Reads alone."""
+    out = []
+    for g in table(data, board, inside):
+        rows = []
+        for row in g["rows"]:
+            q = row.get("quote")
+            text, cut = quote_cut(q["text"]) if q else ("", 0)
+            bold = [[max(0, a - cut), min(len(text), b - cut)] for a, b in row.get("bold") or []] if q and row.get("chosen") else []
+            rows.append({"case": row["case"], "who": row["who"], "counted": bool(row["counted"]),
+                         "ticked": bool(row.get("chosen")),
+                         "quote": {"key": q["key"], "text": text, "time": q.get("time") or "", "sheet": q.get("sheet") or ""} if q else None,
+                         "note": row.get("note") or "", "bold": [s for s in bold if s[0] < s[1]],
+                         "quotes": [dict(x, text=themes.bare(x["text"])) for x in row_quotes(data, row)]})
+        out.append({"id": g["id"], "label": g["label"], "rows": rows})
+    return out
+
+
+def row_put(held: dict, gid: str, case: str, change: dict) -> None:
+    """One row of the GET table changed in `held`, the board's rows by GET and case, as the page's `gtRowSet` does: a
+    new key quote leaves the bold of the one before it and any passage of the transcript, and a row left with no quote,
+    no note and no passage is taken out, its GET with it when that was its last."""
+    was = (held.get(gid) or {}).get(case) or {}
+    row = {"quote": "", "note": ""}
+    row.update(was)
+    row.update(change)
+    if row["quote"] != (was.get("quote") or ""):
+        row.pop("bold", None)
+        row.pop("passage", None)
+    if row.get("quote") or row.get("note") or row.get("passage"):
+        held.setdefault(gid, {})[case] = row
+    else:
+        (held.get(gid) or {}).pop(case, None)
+        if gid in held and not held[gid]:
+            held.pop(gid)
 
 
 # ---------------------------------------------------------------- the LPET table's rows on Trajectories

@@ -333,7 +333,10 @@ TOOLS = [
     mcp.tool("gets_show", "The GETs", ("gets", "show"),
          "A GETs board as a tree: each GET with how many participants it holds, its cards and its sub-GETs, "
          "then the cards in no GET and those set aside, and under stickies and participant_notes each sticky note and "
-         "each participant note with its words, place and the label it stands in. shown_twice names each statement card whose PET's card is "
+         "each participant note with its words, place and the label it stands in. Each GET also gives rows, its table: "
+         "for each participant the key quote the table shows (quote, with ticked saying whether the researcher ticked it "
+         "or the table starts with it), their note on the row, their bold spans, and quotes, the ones the row could take "
+         "by key and words. shown_twice names each statement card whose PET's card is "
          "on the board too, by key: card, case, also (the cards holding it) and label. With no board named, the "
          "primary board.",
          {"board": dict(mcp.TEXT, description="The GETs board by its id or its name.")}),
@@ -360,6 +363,12 @@ TOOLS = [
          'none, on the canvas. {"op": "participant_note_text", "item": "Juno/pn/1", "text": "..."} rewords one, and '
          '{"op": "participant_note_remove", "item": "Juno/pn/1"} takes one off the board to Set aside as X does, where '
          "put_back brings it back. Sticky notes are made, reworded, recoloured, moved and removed as on a PETs board. "
+         '{"op": "row_quote", "get": "G1", "participant": "Juno", "quote": "Sheet1:12:0"} ticks a key quote for a GET and '
+         'a participant as the tick in the Inspector does, naming one of the quotes gets_show lists in that row, and "quote": "" '
+         'takes the tick off. {"op": "row_note", "get": "G1", "participant": "Juno", "note": "..."} writes the note on that '
+         'row, and "note": "" clears it. They set what the GET table, its print, PDF and Word show, and run after the other '
+         "operations, so a card moved under the GET in the same change can be ticked. A quote that is not one of that "
+         "participant's under that GET refuses the whole change. On a participant's LPETs set rows with trajectories_apply. "
          "The board as it stood is kept first in its History.",
          {"board": dict(mcp.TEXT, description="The GETs board by its id or its name."), "operations": OPERATIONS,
           "version": BOARD_VERSION},

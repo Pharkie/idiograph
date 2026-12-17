@@ -5797,6 +5797,9 @@ def gets_tree(answer: dict, board: dict, data: dict) -> dict:
     parents = themes.parents_of(answer["groups"])
     inside = {c for c, s in answer["study"].items() if s["in"]}
     kept = gets_mod.normal(board, data)
+    # each GET's table rows, the key quote and note the person set and the quotes a row could take (idg-ctz); a participant's
+    # LPETs has its rows by timepoint, which `trajectories show` gives
+    rows = {} if gets_mod.in_lpets() else {g["id"]: g["rows"] for g in gets_mod.agent_table(data, board, sorted(inside))}
     aside, _ = themes.aside_members(kept)
     roots = [g["id"] for g in themes.aside_groups(kept) if g["id"] in groups and parents.get(g["id"]) not in aside]
     # the order the canvas reads, top to bottom and left to right, as `board show` gives a PETs board's
@@ -5820,7 +5823,8 @@ def gets_tree(answer: dict, board: dict, data: dict) -> dict:
                 "participants": gets_mod.count(kept, gid, inside),
                 "cards": [card(m) for m in members if m in cards],
                 "themes": [theme(m, seen | {m}) for m in members if m in groups and m not in seen],
-                "order": [m for m in members if m in cards or (m in groups and m not in seen)]}
+                "order": [m for m in members if m in cards or (m in groups and m not in seen)],
+                **({"rows": rows[gid]} if gid in rows else {})}
 
     tops = [g["id"] for g in answer["groups"] if g["id"] not in parents and g["id"] not in aside]
     tops = themes.canvas_order([t for t in tops if t in by_kept], by_kept) + [t for t in tops if t not in by_kept]
@@ -5871,6 +5875,12 @@ def gets_theme_lines(t: dict, total: int, depth: int = 1) -> list[str]:
         lines.append(i18n.t("cli.gets_theme_lines.description", pad=pad, description=t['description']))
     if t["note"]:
         lines.append(i18n.t("cli.said.note", pad=pad, note=t['note']))
+    # a row's key quote the person ticked and its note, one line each, the rows with neither left to `rows` in the JSON
+    for r in t.get("rows") or []:
+        if r["ticked"] and r["quote"]:
+            lines.append(pad + i18n.t("cli.row.line_quote", who=r["who"], text=r["quote"]["text"], quote=r["quote"]["key"]))
+        if r["note"]:
+            lines.append(pad + i18n.t("cli.row.line_note", who=r["who"], note=r["note"]))
     lines += [gets_card_line(c, pad) for c in t["cards"]]
     for sub in t["themes"]:
         lines += gets_theme_lines(sub, total, depth + 1)
@@ -6382,6 +6392,108 @@ def pn_said(records: list[dict], landed: dict) -> list[str]:
     return out
 
 
+# A row of the GET table (idg-ctz, 17 December 2026), the key quote the person ticks for a GET and a participant and the
+# note they write on the row, as the Inspector's tick and the row's Note do: `{"op": "row_quote", "get": "G1",
+# "participant": "Juno", "quote": "Sheet1:12:0"}` ticks one of that participant's quotes under that GET (the keys are
+# `gets show`'s `rows`, each row's `quotes`), `"quote": ""` takes the tick off, and `{"op": "row_note", "get": "G1",
+# "participant": "Juno", "note": "..."}` writes the row's note, "" clearing it. They run after the change's other
+# operations, on the board they leave, so a card moved under a GET in the same change can be ticked. A participant's LPETs
+# has its rows by timepoint, which `trajectories apply` sets, and `gets show` gives it no `rows`
+ROW_KINDS = {"row_quote": "quote", "row_note": "note"}
+ROW_NOTE_MOST = 4000
+ROW_QUOTES_SAID = 8
+
+
+def is_row(op) -> bool:
+    return isinstance(op, dict) and themes_ai.one_line(op.get("op") or op.get("type")).lower() in ROW_KINDS
+
+
+def row_ops(ops: list, landed: dict, data: dict, rows: dict, inside: list[str], refs: dict, problems: list) -> list[dict]:
+    """Each row operation of a change, `ops` by its number in the change, done in turn on `rows`, the board's rows by GET
+    and then case, against the table of the board `landed` as the other operations left it: a record for each (its GET and
+    participant, the quote ticked or None, the note, whether it changed anything), a line in `problems` for each that
+    cannot stand: a GET that is not one of the table's, a participant with no row there, a quote that is not one of
+    theirs under that GET, no quote or no note given, or a note too long. Reads the table once, and changes nothing but
+    `rows`."""
+    out: list[dict] = []
+    if not ops:
+        return out
+    if gets_mod.in_lpets():
+        problems += [i18n.t("cli.row.in_lpets", n=n) for n, _ in ops]
+        return out
+    table = {g["id"]: g for g in gets_mod.agent_table(data, dict(landed, rows=rows), inside)}
+    titles = {gid: g["label"] for gid, g in table.items()}
+    for n, op in ops:
+        kind = ROW_KINDS[themes_ai.one_line(op.get("op") or op.get("type")).lower()]
+        given = op.get("get") or op.get("label") or op.get("group")
+        gid = label_by_name(given, landed, refs) if themes_ai.one_line(given) else None
+        if gid not in table:
+            problems.append(i18n.t("cli.row.no_get", n=n, given=themes_ai.one_line(given) or i18n.t("cli.sticky.nothing"),
+                                   listed=listed([f"{g} ({t})" for g, t in titles.items()])) if titles
+                            else i18n.t("cli.row.no_get_any", n=n, given=themes_ai.one_line(given) or i18n.t("cli.sticky.nothing")))
+            continue
+        who = op.get("participant") or op.get("case") or op.get("timepoint")
+        case = pn_case(who, [r["case"] for r in table[gid]["rows"]])
+        if case is None:
+            problems.append(i18n.t("cli.row.no_participant", n=n, given=themes_ai.one_line(who) or i18n.t("cli.sticky.nothing"),
+                                   get=titles[gid], listed=listed([r["who"] for r in table[gid]["rows"]])))
+            continue
+        row = next(r for r in table[gid]["rows"] if r["case"] == case)
+        stored = (rows.get(gid) or {}).get(case) or {}
+        base = {"n": n, "group": gid, "title": titles[gid], "case": case, "who": row["who"]}
+        if kind == "note":
+            if "note" not in op:
+                problems.append(i18n.t("cli.row.no_note", n=n))
+                continue
+            note = themes.pn_words(op.get("note"))
+            if len(note) > ROW_NOTE_MOST:
+                problems.append(i18n.t("cli.row.note_long", n=n, length=len(note), most=ROW_NOTE_MOST))
+                continue
+            same = note == str(stored.get("note") or "")
+            if not same:
+                gets_mod.row_put(rows, gid, case, {"note": note})
+            out.append(dict(base, op="row_note", note=note, quote=None, changed=not same))
+            continue
+        if "quote" not in op:
+            problems.append(i18n.t("cli.row.no_quote_given", n=n))
+            continue
+        key = " ".join(str(op.get("quote") or "").split())
+        offered = {q["key"]: q for q in row["quotes"]}
+        if key and key not in offered:
+            some = [f"{q['key']} ('{q['text'][:60]}')" for q in row["quotes"][:ROW_QUOTES_SAID]]
+            more = len(row["quotes"]) - len(some)
+            problems.append(i18n.t("cli.row.no_quote", n=n, quote=key, who=row["who"], get=titles[gid],
+                                   listed=listed(some) + (i18n.t("cli.row.and_more", more=more) if more > 0 else ""))
+                            if some else i18n.t("cli.row.no_quote_any", n=n, quote=key, who=row["who"], get=titles[gid]))
+            continue
+        same = key == " ".join(str(stored.get("quote") or "").split())
+        if not same:
+            gets_mod.row_put(rows, gid, case, {"quote": key})
+        out.append(dict(base, op="row_quote", quote={"key": key, "text": offered[key]["text"]} if key else None,
+                        changed=not same))
+    return out
+
+
+def row_said(records: list[dict]) -> list[str]:
+    """What each row operation did, said plainly."""
+    out = []
+    for r in records:
+        if r["op"] == "row_note":
+            if not r["changed"]:
+                out.append(i18n.t("cli.row.note_same", who=r["who"], get=r["title"]))
+            elif r["note"]:
+                out.append(i18n.t("cli.row.note_set", who=r["who"], get=r["title"]))
+            else:
+                out.append(i18n.t("cli.row.note_cleared", who=r["who"], get=r["title"]))
+        elif not r["changed"]:
+            out.append(i18n.t("cli.row.quote_same", who=r["who"], get=r["title"]))
+        elif r["quote"]:
+            out.append(i18n.t("cli.row.ticked", quote=r["quote"]["key"], who=r["who"], get=r["title"], text=r["quote"]["text"][:80]))
+        else:
+            out.append(i18n.t("cli.row.unticked", who=r["who"], get=r["title"]))
+    return out
+
+
 def cmd_gets_apply(p: Project, args) -> tuple:
     gets_guard(p)
     spec = cli.read_spec(args.ops)
@@ -6430,8 +6542,11 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         # an order runs after the rest, on the board they leave, as on a PETs board
         # and Arrange by participant after that, on the board the change and its orders leave (19 October)
         listed = [(n, op) for n, op in enumerate(ops, start=1)
-                  if not is_order(op) and not is_arrange(op) and not is_layout(op) and not is_gets_aside(op) and not is_sticky(op)]
+                  if not is_order(op) and not is_arrange(op) and not is_layout(op) and not is_gets_aside(op) and not is_sticky(op)
+                  and not is_row(op)]
         stickying = [(n, op) for n, op in enumerate(ops, start=1) if is_sticky(op)]
+        # a row's tick or note (idg-ctz) after the rest, on the board they leave
+        rowing = [(n, op) for n, op in enumerate(ops, start=1) if is_row(op)]
         orders = [(n, op) for n, op in enumerate(ops, start=1) if is_order(op)]
         # set aside and put back after the rest and before an order, as on a PETs board (lpetsaside)
         asides = [(n, op) for n, op in enumerate(ops, start=1) if is_gets_aside(op)]
@@ -6488,6 +6603,13 @@ def cmd_gets_apply(p: Project, args) -> tuple:
                                      problems, gets_mod.card_height, i18n.t("cli.gets_apply.a_get"))
         if problems:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
+        rows_now = json.loads(json.dumps(board.get("rows") if isinstance(board.get("rows"), dict) else {}))
+        study = gets_mod.study_of(data, [e["case"] for e in cases] + list((data.get("cases") or {}).keys()))
+        row_out = row_ops(rowing, landed, data, rows_now, sorted(c for c, x in study.items() if x["in"] and c in {e["case"] for e in cases}),
+                          refs, problems)
+        if problems:
+            raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
+        rows_changed = any(r["changed"] for r in row_out)
         arranged, loose = [], []
         if arranges:
             before_rows = json.dumps(landed.get("cards"), sort_keys=True)
@@ -6503,7 +6625,7 @@ def cmd_gets_apply(p: Project, args) -> tuple:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
         pn_changed = any(r["changed"] for r in pn_out)
         if (not structural and not brought and not alsos and not aside_said and not any(o["moved"] for o in ordered) and not arranged
-                and not laid and not stuck and not pn_changed):
+                and not laid and not stuck and not pn_changed and not rows_changed):
             text = (i18n.t("cli.gets_apply.nothing_to_change_every_pet_and", name=kept['name'])
                     if arranges and not loose else
                     i18n.t("cli.said.nothing_to_change_already_reads_that", name=kept['name']))
@@ -6514,13 +6636,14 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         parts += [themes_ai.change_line(applied, start)] if applied else []
         parts += aside_said
         parts += sticky_said
+        parts += row_said(row_out)
         parts += [order_said(o, landed, {}, i18n.t("cli.gets_apply.the_units", unit=bring_in_unit())) for o in ordered]
         if arranged:
             rows = list(dict.fromkeys(gets_mod.who(gets_mod.split_key(k)["case"]) for k in arranged))
             parts.append(i18n.t("cli.gets_apply.arranged_in_no_get_by_participant", cards=i18n.t("cli.n.pet_and_sub_theme_card", n=len(arranged)), listed=listed_words(rows)))
         parts += laid_said
         said = " ".join(x[0].upper() + x[1:] + ("" if x.endswith(".") else ".") for x in parts)
-        landed = gets_mod.normal(dict(landed, rows=board.get("rows") or {}), data, hide=False)
+        landed = gets_mod.normal(dict(landed, rows=rows_now), data, hide=False)
         # a move that puts a second card of one item into the label already holding the first is refused, as the page's
         # save refuses it, the card named by its key (Adam, 21 November 2026)
         twin = gets_mod.new_twins(kept, landed)
@@ -6559,7 +6682,7 @@ def cmd_gets_apply(p: Project, args) -> tuple:
             return {"dry_run": True, "board": kept["id"], "applied": applied, "ordered": shown_orders, "arranged": arranged,
                     "brought": brought_out, "set_aside": set_aside, "put_back": put_back,
                     "n_set_aside": len(set_aside), "n_put_back": len(put_back), "also": also_out, "n_also": len(also_out),
-                    "stickies": sticky_out, "participant_notes": pn_out,
+                    "stickies": sticky_out, "participant_notes": pn_out, "rows": row_out,
                     "said": text, "revision": revision, "made_file": made_file}, [text]
         made = gets_mod.table_kept(themes.add_revision(board, name=revision, at=when), data)
         made["made"] = mark(args, when)
@@ -6567,13 +6690,15 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         for key in ("notes", "ai", "quoted", "cut"):
             board.pop(key, None)
         board.update({k: state[k] for k in themes.STATE_KEYS if k in state}, updated=when, changed=mark(args, when))
+        if rows_changed:
+            board["rows"] = rows_now
         board["changed"]["hash"] = themes.state_hash(themes.made_state(gets_mod.normal(board, data, hide=False)))
         gets_mod.write(p.root, gets_mod._file(data, when))
     text = " ".join(x for x in (f"{said} {kept_line(board.get('name'), revision)}", first_file_said(p, first, False)) if x)
     return {"board": board.get("id"), "name": board.get("name"), "applied": applied, "ordered": shown_orders,
             "arranged": arranged, "brought": brought_out, "set_aside": set_aside, "put_back": put_back,
             "n_set_aside": len(set_aside), "n_put_back": len(put_back), "also": also_out, "n_also": len(also_out),
-            "stickies": sticky_out, "participant_notes": pn_out,
+            "stickies": sticky_out, "participant_notes": pn_out, "rows": row_out,
             "made": info.get("made"), "gone": info.get("gone"),
             "revision": themes.revision_summary(made), "said": text, "made_file": made_file}, [text]
 

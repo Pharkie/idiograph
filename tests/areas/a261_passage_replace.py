@@ -603,6 +603,16 @@ def test_passage_replace(scratch):
           and "stickies" in described["board_show"] and "participant_notes" in described["gets_show"],
           json.dumps([sorted(idiograph_cli.STICKY_KINDS.values()), sorted(idiograph_cli.PN_KINDS.values())]))
 
+    # 7d. what the page does with a GET table's row, ticks a key quote and writes the row's note, is an op of `gets apply`
+    # (rowagent, idg-ctz, 17 December 2026), and `gets show` lists each GET's rows; the guide, the skill and both MCP tools say each
+    row_ops = {"quote": "row_quote", "note": "row_note"}
+    check("261: every act of the GET table's row, ticking a key quote or taking the tick off and writing the row's note, is an op "
+          "`gets apply` takes, said in the guide, the skill and MCP, and `gets show` says its rows",
+          set(idiograph_cli.ROW_KINDS.values()) == set(row_ops)
+          and all(op in guide_text and op in skill_text and op in described["gets_apply"] for op in row_ops.values())
+          and "rows" in described["gets_show"] and "quotes" in described["gets_show"],
+          json.dumps(sorted(idiograph_cli.ROW_KINDS.values())))
+
     # 8. each route the page's own names its risk, and an agent's words as the app quotes them are cleaned
     # (agentholds, Adam, 2 November 2026, by dialog, the holds gone on 13 November, noholds, the risks staying)
     import agent_changes

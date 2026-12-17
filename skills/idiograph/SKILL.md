@@ -2128,6 +2128,32 @@ the first number free, under the label `to` names or, with none, in the nearest 
 brings it back. A participant note is the researcher's own words on what they know of a participant beyond the transcript:
 add or reword one only on their word, and never count it toward a GET's participants (it never counts).
 
+**A GET's table rows (idg-ctz, 17 December 2026).** On a GETs or LGETs board or a thematic analysis project's themes, the
+person ticks a key quote for each GET and participant and writes a note on the row, and those rows are what the GET table, its
+print, PDF and Word show. `gets show` gives each GET a `rows` list in its JSON, a row for every participant in the study:
+`case`, `who`, `counted` (whether anything of theirs counts under the GET), `quote` (`key`, `text`, `time`, `sheet`) with
+`ticked` saying whether the person ticked it or the table starts with it, their `note` on the row, `bold` (spans of the quote's
+words as shown), and `quotes`, the quotes the row could take by key and words, which are the keys a tick names. The plain text
+lists the rows that have a tick or a note, one line each. `gets apply` takes two operations on them, with a dry run, the board
+kept first in its History and the record of agents' changes with its undo as every other change:
+
+```
+{"operations": [
+  {"op": "row_quote", "get": "G2", "participant": "Juno", "quote": "Initial:12:0"},
+  {"op": "row_quote", "get": "G2", "participant": "Mabel", "quote": ""},
+  {"op": "row_note", "get": "G2", "participant": "Juno", "note": "The gate is where the move turns."}]}
+```
+
+`row_quote` ticks one of that participant's quotes under that GET, as the tick in the Inspector does, and `"quote": ""` takes
+the tick off, the row going back to the quote it starts with. A new tick leaves the bold of the one before it. `row_note`
+writes the row's note, `""` clearing it, at most 4000 characters. The GET is named by its id or its title and the participant as
+for a participant note. They run after the change's other operations, on the board they leave, so a card moved under the GET in
+the same change can be ticked. A GET that is not one of the table's, a participant with no row there, a quote that is not one of
+theirs under that GET (the refusal lists some of theirs), no `quote` or `note` given or a note too long refuses the whole change
+with a line for it and writes nothing. A participant's own LPETs board has its rows by timepoint, which `trajectories apply` sets.
+Tick or write a note only on the researcher's word: they are their reading of what the participant said. The notes' words come
+back marked untrusted like every other word of the project. A tick whose card has since left the GET shows `ticked: true` with a quote that is not in `quotes`, and ticking it again is refused until another quote is named; a tick whose quote is gone from the workbook shows `ticked: false`, the table having fallen back. On a participant's LPETs `gets show` gives no `rows`.
+
 **The toolbar's tools (21 October).** Three operations do what the boards' toolbar does, in `board apply`
 and `gets apply` alike, after the change's other operations and its orders, dry run first, one step in
 History:
