@@ -396,6 +396,8 @@
         <span class="player-note" id="player-note"></span>
         <button class="player-offset" id="player-offset" type="button" tabindex="-1" hidden
                 title="{{page_idiograph.work.seconds_playback_adds_every}}"></button>
+        <!-- Add a recording where the sheet has none, Replace recording after its name and Offset (recattach, 17 December 2026) -->
+        <button class="ghost small player-rec" id="player-rec" type="button" hidden></button>
       </div>
     </main>
 
@@ -1152,7 +1154,10 @@
           <button class="primary" id="th-p-get-go" type="button"></button>
           <button class="ghost" id="th-p-get-no" type="button"></button>
         </div>
-        <span class="player-note th-pnote" id="th-pnote"></span>
+        <div class="th-pline">
+          <span class="player-note th-pnote" id="th-pnote"></span>
+          <button class="ghost small th-prec" id="th-prec" type="button" hidden></button>
+        </div>
       </div>
     </div>
     <!-- The tabs about the board as a whole: its name, its note under it when it has one, then the
@@ -2349,6 +2354,25 @@
     <div class="card-actions">
       <button class="ghost" id="offset-cancel">{{page_idiograph.cards_more.cancel}}</button>
       <button class="primary" id="offset-go">{{page_idiograph.cards_more.save_2}}</button>
+    </div>
+  </div>
+</div>
+<!-- a recording put on an interview already in, or in place of the one there (recattach, 17 December 2026): the import
+     card's Recording and Offset, through the route agents use -->
+<div class="overlay" id="recattach" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="recattach-title">
+    <h2 id="recattach-title"></h2>
+    <p class="fineprint" id="recattach-of"></p>
+    <div class="setting"><label for="recattach-file">{{page_idiograph.cards_more.recording}}</label><select id="recattach-file"></select>
+      <button class="ghost small" id="recattach-pick" type="button" hidden>{{page_idiograph.cards_more.choose}}</button></div>
+    <div class="setting"><label for="recattach-offset">{{page_idiograph.cards_more.offset_seconds}}</label>
+      <input id="recattach-offset" type="number" step="0.1" value="0" inputmode="decimal"></div>
+    <p class="fineprint" id="recattach-copy" hidden></p>
+    <p class="fineprint" id="recattach-keep" hidden></p>
+    <p class="warn" id="recattach-said" role="status" hidden></p>
+    <div class="card-actions">
+      <button class="ghost" id="recattach-cancel" type="button">{{page_idiograph.cards_more.cancel}}</button>
+      <button class="primary" id="recattach-go" type="button"></button>
     </div>
   </div>
 </div>

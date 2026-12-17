@@ -758,6 +758,8 @@ body.col-dragging, body.col-dragging * { cursor: grabbing !important; user-selec
   padding: 4px 11px; font: inherit; font-size: 11.5px; line-height: 1.3; color: var(--ink-soft); cursor: pointer;
   white-space: nowrap; transition: color .16s, border-color .16s; }
 .player-offset:hover { color: var(--ink); border-color: var(--ink-faint); }
+/* Add a recording where the sheet has none, Replace recording after the name and Offset (recattach, 17 December 2026) */
+.player-rec { flex: 0 0 auto; margin-left: 10px; white-space: nowrap; }
 @media (max-width: 520px) {
   .player-bar:not([hidden]) { flex: 1 1 100%; }
   .player-bar:not([hidden]) ~ .player-note { flex: 1 1 0; max-width: none; text-align: left; }

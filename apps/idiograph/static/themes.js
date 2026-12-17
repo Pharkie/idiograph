@@ -9154,6 +9154,7 @@ async function thAudioFor(sheet, again) {
   if (REC_GET.box === 'th-p') recGetClose(false);
   $('th-pwrap').hidden = false;
   $('th-pbar').hidden = true;
+  $('th-prec').hidden = true;
   $('th-pnote').textContent = t('themes.player.looking');
   try {
     const data = await api(`/api/audio?${new URLSearchParams({ path: TH.path, sheet })}`);
@@ -9170,15 +9171,45 @@ async function thAudioFor(sheet, again) {
       TH.audioOffset = Number(data.offset) || 0;
       $('th-pbar').hidden = false;
       $('th-pnote').textContent = data.name;
+      if (!data.demo) thRecDraw(sheet, data.name);
       return true;
     }
-    $('th-pnote').textContent = data.note || t('themes.player.none');
+    // a sheet with none says so and offers Add a recording, as under the statements screen's transcript (recattach)
+    $('th-pnote').textContent = t('themes.player.none');
+    if (!data.demo) thRecDraw(sheet, '');
   } catch {
     if (TH.audioSheet === sheet) $('th-pnote').textContent = t('themes.player.none');
   }
   // asked again on the next press
   TH.audioSheet = null;
   return false;
+}
+
+/* Add a recording where the sheet has none, Replace recording after its name, the one card distil.js's openRecAttach draws,
+   through the same route (recattach, 17 December 2026). Once the recording is in, the player is asked for it again. */
+function thRecDraw(sheet, held) {
+  const b = $('th-prec');
+  b.textContent = held ? t('distil.audio.replace_recording') : t('distil.audio.add_recording');
+  if (held) b.title = t('distil.audio.replace_recording_tip'); else b.removeAttribute('title');
+  b.dataset.sheet = sheet;
+  b.dataset.held = held || '';
+  b.hidden = false;
+}
+
+function thRecPress() {
+  const b = $('th-prec');
+  const sheet = b.dataset.sheet;
+  if (!sheet || !TH.path) return;
+  const board = TH.path;
+  openRecAttach({
+    path: TH.path, sheet, who: String(TH.label || '').replace(/^P\d+\s*-\s*/, ''), held: b.dataset.held || '', offset: TH.audioOffset || 0, opener: 'th-prec',
+    // only while the board and the sheet the card was opened on are still the ones in front (an Undo may come later)
+    done: async (was) => {
+      if (TH.path !== board || $('th-prec').dataset.sheet !== was || (TH.audioSheet && TH.audioSheet !== was)) return;
+      TH.audioSheet = null;
+      await thAudioFor(was);
+    },
+  });
 }
 
 function thPlayToggle() {
@@ -18291,6 +18322,7 @@ function themesBoot() {
   thOutsideBoot();
 
   $('th-pplay').onclick = () => thPlayToggle();
+  $('th-prec').onclick = () => thRecPress();
   for (const ev of ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata', 'durationchange', 'seeked']) {
     $('th-player').addEventListener(ev, thPlayerDraw);
   }

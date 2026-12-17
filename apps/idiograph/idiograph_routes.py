@@ -20,6 +20,7 @@ import atexit
 import base64
 import binascii
 import contextlib
+import copy
 import contextvars
 import hashlib
 import json
@@ -79,6 +80,7 @@ import themes_ai
 import themes_print
 import themes_word
 import trajectories as traj_mod
+import uuid
 import trash as trash_mod
 import workbook as wb_mod
 from workbook import WorkbookError
@@ -8443,7 +8445,7 @@ def audio_choices(path: Path) -> list[dict]:
 
 
 def place_audio(case_folder: Path, audio: Path | None, offset: float, made: list[Path],
-                sheet: str = convert_mod.SHEET, name: str | None = None) -> None:
+                sheet: str = convert_mod.SHEET, name: str | None = None, write_offset: bool = True) -> None:
     """A recording copied into a case where `audio.for_sheet` finds the raw source's sheet's, its
     offset beside it, never over another file of its name. A recording already there is left as it is.
     `name` is the name it is copied in under, the participant's pseudonym and timepoint (see `recording_name`),
@@ -8461,6 +8463,8 @@ def place_audio(case_folder: Path, audio: Path | None, offset: float, made: list
             raise WorkbookError(i18n.t("server.another_s_recordings_already_2", name=name, label=label_for(case_folder)))
         shutil.copy2(audio, target)
         made.append(target)
+    if not write_offset:
+        return
     there = (folder / audio_mod.OFFSET_FILE).exists()
     audio_mod.write_offset(folder, offset)
     if not there:
@@ -8646,7 +8650,8 @@ def attach_sheet(path: Path, timepoint: int, interview) -> str:
     label = case_label(path)
     wanted = " ".join(str(interview or "").split())
     if wanted:
-        found = [s for s in at if s.lower() == wanted.lower()]
+        # the sheet's own name first, spaces and all, as the page names the sheet in front of it (recattach)
+        found = [s for s in at if s == str(interview)] or [s for s in at if " ".join(s.split()).lower() == wanted.lower()]
         if not found:
             raise WorkbookError(i18n.t("server.attach_no_interview_named", label=label, interview=wanted,
                                        list=formats.list_words(at) or "none"))
@@ -8659,7 +8664,7 @@ def attach_sheet(path: Path, timepoint: int, interview) -> str:
 
 
 def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool = False, offset=0,
-                 dry_run: bool = False, tool: str = "", request: str = "") -> dict:
+                 dry_run: bool = False, tool: str = "", request: str = "", undo: bool = False) -> dict:
     """A recording copied onto a participant's interview already in (audioop, 9 November 2026), as an import's
     `audio` copies one as a transcript comes in (`place_audio`): named by the participant's pseudonym and the
     interview's timepoint, `Wren T2.m4a`, or `Wren.m4a` in a project of one timepoint, never the source's own
@@ -8667,10 +8672,14 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
     participant's at `timepoint` (T1 when left out), `interview` naming it when they have two there. Refused for a
     file that is not a recording Idiograph plays, an interview that has one already unless `replace`, in which case
     the one there is kept in `_Archive`, and the source file is only read. Kept in History under `imports`. With
-    `dry_run` nothing is written and the answer says the name the copy will have."""
+    `dry_run` nothing is written and the answer says the name the copy will have. A demo participant's interview is
+    refused, since the player plays the demo's own recording there whatever is put beside it (recattach). With `undo`
+    the answer carries what `unattach_audio` needs to put everything back (the page's Undo)."""
     tps = project_timepoints(path)
     n = timepoint_asked(timepoint, tps)
     sheet = attach_sheet(path, n, interview)
+    if demo_interview_of(path, sheet):
+        raise WorkbookError(i18n.t("server.attach_demo", label=case_label(path), sheet=sheet))
     audio = recording_checked(file)
     seconds = audio_mod.offset_value(offset if offset not in (None, "") else 0)
     if seconds is None:
@@ -8696,7 +8705,17 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
         if held is not None and not replace:
             raise WorkbookError(i18n.t("server.attach_has_one", label=label, sheet=sheet, name=held.name))
         progress_was = progress_step(path)
-        offset_was = (folder / audio_mod.OFFSET_FILE).read_bytes() if (folder / audio_mod.OFFSET_FILE).exists() else None
+        # an offset file that will not read cannot be kept for an Undo: the attach goes on and says so
+        offset_kept = True
+        try:
+            offset_was = (folder / audio_mod.OFFSET_FILE).read_bytes() if (folder / audio_mod.OFFSET_FILE).exists() else None
+        except OSError:
+            offset_was, offset_kept = None, False
+        when = datetime.now().astimezone().isoformat(timespec="seconds")
+        record_id = uuid.uuid4().hex
+        # the folders this attach makes, for its Undo to take away again
+        dirs_new = [d for d in (case_folder / "Source", case_folder / "Source" / sheet, folder, case_folder / "_Archive")
+                    if not d.exists() and (held is not None or d != case_folder / "_Archive")]
         try:
             if held is not None:
                 archive = case_folder / "_Archive"
@@ -8710,32 +8729,203 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
                 shutil.move(str(held), str(keep))
                 moved = (held, keep)
                 answer["kept"] = srv.rel_path(keep)
-            place_audio(case_folder, audio, seconds, made, sheet, name)
+            # an offset file that will not read is written last, so an attach that fails first never touches it
+            place_audio(case_folder, audio, seconds, made, sheet, name, write_offset=offset_kept)
+            # the copy must be the recording the player finds: another file in the sheet's folder that wins is no replacement
+            winner = audio_mod.for_sheet(path, sheet)
+            if winner is None or winner.resolve() != (folder / name).resolve():
+                raise WorkbookError(i18n.t("server.attach_other_wins", label=label, sheet=sheet,
+                                           other=winner.name if winner is not None else name))
             progress = rounds_mod.load_progress(path)
             progress.setdefault("imports", []).append(marked(
-                {"when": datetime.now().astimezone().isoformat(timespec="seconds"), "recording": name, "sheet": sheet,
+                {"when": when, "id": record_id, "recording": name, "sheet": sheet,
                  "timepoint": n, "attach": True, "replaced": held.name if held is not None else None}, tool, request))
             rounds_mod.save_progress(path, progress)
+            if not offset_kept:
+                audio_mod.write_offset(folder, seconds)
+            # the copy's identity and the offset file as this attach left them, taken under the lock: a later attach's copy
+            # of the same file has the same size and time (copy2 keeps the source's), never the same inode
+            if undo and offset_kept:
+                copy_stat = (folder / name).stat()
+                copy_id = [str(copy_stat.st_size), str(copy_stat.st_mtime_ns), str(copy_stat.st_ino), str(copy_stat.st_dev)]
+                offset_after = (folder / audio_mod.OFFSET_FILE).read_bytes()
         except Exception:
+            # only the files this attach made go, never a folder
             for done in reversed(made):
-                done.unlink(missing_ok=True)
+                if not done.is_dir():
+                    done.unlink(missing_ok=True)
             if offset_was is not None:
                 (folder / audio_mod.OFFSET_FILE).write_bytes(offset_was)
             if moved is not None:
                 shutil.move(str(moved[1]), str(moved[0]))
             unadd([], [progress_was])
             raise
+    if undo and offset_kept:
+        answer["undo"] = {"recording": name, "held": held.name if held is not None else None,
+                          "kept": answer.get("kept"), "id": record_id, "stat": copy_id,  # as words: the page's numbers lose digits
+                          "offset_after": base64.b64encode(offset_after).decode("ascii"),
+                          "offset_was": base64.b64encode(offset_was).decode("ascii") if offset_was is not None else None,
+                          "dirs": [srv.rel_path(d) for d in dirs_new]}
+    elif undo:
+        answer["undo"] = None
+        answer["offset_kept"] = False
     return dict(answer, attached=True)
+
+
+def undo_token(undo) -> dict | None:
+    """The page's Undo token checked for its shape and its words decoded, or None where it is not one: a dict whose fields
+    are the strings and lists `attach_audio` gave."""
+    if not isinstance(undo, dict):
+        return None
+    text = lambda v: isinstance(v, str)
+    maybe = lambda v: v is None or isinstance(v, str)
+    if not (text(undo.get("recording")) and maybe(undo.get("held")) and maybe(undo.get("kept")) and text(undo.get("id"))
+            and isinstance(undo.get("stat"), list) and len(undo["stat"]) == 4 and all(text(v) for v in undo["stat"])
+            and text(undo.get("offset_after")) and maybe(undo.get("offset_was"))
+            and isinstance(undo.get("dirs", []), list) and all(text(v) for v in undo.get("dirs", []))):
+        return None
+    try:
+        after = base64.b64decode(undo["offset_after"], validate=True)
+        was = base64.b64decode(undo["offset_was"], validate=True) if undo["offset_was"] is not None else None
+    except ValueError:
+        return None
+    return dict(undo, after_bytes=after, was_bytes=was)
+
+
+def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
+    """The page's Undo of an Add a recording or Replace recording (recattach, 17 December 2026): the copy the attach
+    made taken to the Trash, the recording it replaced brought back from the participant's `_Archive` under its own name,
+    the offset file as it was (taken away where the attach made it) and the attach's line out of History's `imports`,
+    so the sheet's folder reads byte for byte as it did. Refused in one line, nothing touched, when the token is not one,
+    the sheet's recording is no longer the copy the attach made or the Archive no longer holds the one it kept. It
+    finishes or leaves everything as it was: the copy is set aside in the folder first, each step after it that fails
+    puts the steps before it back, and the copy goes to the Trash last. `undo` is what the attach's answer gave
+    (`attach_audio` with `undo`)."""
+    sheet = str(sheet)
+    refuse = WorkbookError(i18n.t("server.attach_undo_changed", label=case_label(path), sheet=sheet))
+    token = undo_token(undo)
+    if token is None or sheet not in ((read_book(path) or {}).get("sheets") or []):
+        raise refuse
+    name = Path(token["recording"]).name
+    held_name = Path(token["held"]).name if token.get("held") else None
+    folder = audio_mod.source_folder(path, sheet)
+    case_folder = wb_mod.case_folder(path)
+    with writing(path):
+        now = audio_mod.for_sheet(path, sheet)
+        keep = None
+        if held_name:
+            keep = srv.abs_path(token.get("kept") or "")
+            if not keep.is_file() or keep.resolve().parent != (case_folder / "_Archive").resolve():
+                keep = None
+        # the copy this attach made and no other: its size, time, inode and device as it was written, a recording put there
+        # since by another attach (the same name, whoever's) is never taken away
+        seen = None
+        if now is not None:
+            st = now.stat()
+            seen = [str(st.st_size), str(st.st_mtime_ns), str(st.st_ino), str(st.st_dev)]
+        offset_file = folder / audio_mod.OFFSET_FILE
+        try:
+            offset_bytes = offset_file.read_bytes()
+        except OSError:
+            offset_bytes = None
+        # an offset saved since the attach is the person's, never put back over
+        if (offset_bytes != token["after_bytes"] or now is None or now.name != name or now.parent.resolve() != folder.resolve()
+                or seen != token["stat"] or (held_name and (keep is None or (held_name != name and (folder / held_name).exists())))):
+            raise refuse
+        progress = rounds_mod.load_progress(path)
+        progress_was = copy.deepcopy(progress)
+        imports = progress.get("imports") or []
+        left = [r for r in imports if not (r.get("attach") and r.get("id") and r.get("id") == token["id"])]
+        aside_dir = folder / f".undo-{token['id'][:8]}"
+        aside = aside_dir / now.name
+        done: list = []                         # the steps taken, each put back if a later one fails
+        try:
+            aside_dir.mkdir()
+            shutil.move(str(now), str(aside))
+            done.append("aside")
+            if keep is not None:
+                shutil.move(str(keep), str(folder / held_name))
+                done.append("old")
+            if token["was_bytes"] is None:
+                offset_file.unlink(missing_ok=True)
+            else:
+                offset_file.write_bytes(token["was_bytes"])
+            done.append("offset")
+            if len(left) != len(imports):
+                if left:
+                    progress["imports"] = left
+                else:
+                    progress.pop("imports", None)
+                rounds_mod.save_progress(path, progress)
+                done.append("progress")
+            # the Trash last: where it refuses, every step above is put back
+            trash_mod.file_away(aside)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                if "progress" in done:
+                    rounds_mod.save_progress(path, progress_was)
+                if "offset" in done:
+                    offset_file.write_bytes(token["after_bytes"])
+                if "old" in done:
+                    shutil.move(str(folder / held_name), str(keep))
+                if "aside" in done and aside.exists():
+                    shutil.move(str(aside), str(now))
+            with contextlib.suppress(OSError):
+                aside_dir.rmdir()
+            raise
+        with contextlib.suppress(OSError):
+            aside_dir.rmdir()
+        # the folders the attach made, taken away where they are empty again
+        for rel_dir in reversed(token.get("dirs") or []):
+            d = srv.abs_path(rel_dir)
+            if d.is_dir() and case_folder.resolve() in d.resolve().parents:
+                with contextlib.suppress(OSError):
+                    d.rmdir()
+    return {"undone": True, "sheet": sheet, "recording": held_name}
+
+
+def audio_attach_choices(path: Path, sheet: str) -> dict:
+    """The recordings the page's Add a recording and Replace recording cards offer for one sheet, the ones beside the
+    transcript and in the participant's Source folder (`audio_choices`, as an import offers them), the sheet's own
+    recording left out, since a copy of it would be the recording itself, and `who`, the participant by their pseudonym
+    alone, which the card names their folder by (recattach, 17 December 2026)."""
+    # every file in the sheet's own folder is left out: a copy of one would stand beside the recording the player finds first
+    own = audio_mod.source_folder(path, sheet).resolve()
+    return {"audio_found": [f for f in audio_choices(path) if srv.abs_path(f["path"]).resolve().parent != own],
+            "who": gets_mod.who(case_label(path))}
+
+
+def sheet_timepoint(path: Path, sheet: str) -> int:
+    """The timepoint a participant's sheet is placed at, 1 where the file places it nowhere later."""
+    try:
+        return rounds_mod.timepoint_of(rounds_mod.read_raw(path), sheet)
+    except (ValueError, OSError):
+        return 1
 
 
 def api_audio_attach(body: dict) -> dict:
     """A recording attached to a participant's interview already in, `path` the workbook, `file` the recording,
     `timepoint`, `interview`, `replace` and `offset` (see `attach_audio`), with `dry_run`, and the agent's `tool` and
-    `request` for History."""
+    `request` for History. The page's Add a recording and Replace recording cards name the interview by `sheet`, the
+    one whose player they stand under (its timepoint is read from the file), and ask `op` `found` for the recordings
+    to choose from (recattach, 17 December 2026)."""
     path = case_path(body["path"])
+    if body.get("op") == "found":
+        return audio_attach_choices(path, str(body.get("sheet") or ""))
+    if body.get("op") == "undo":
+        return unattach_audio(path, str(body.get("sheet") or ""), body.get("undo"))
     tool, request = agent_marks(body)
-    return attach_audio(path, body.get("file"), body.get("timepoint"), body.get("interview"), body.get("replace") is True,
-                        body.get("offset"), body.get("dry_run") is True, tool, request)
+    timepoint, interview = body.get("timepoint"), body.get("interview")
+    if body.get("sheet"):
+        timepoint, interview = sheet_timepoint(path, str(body["sheet"])), str(body["sheet"])
+        # an offset the page's field could not read comes as nothing: refused, as the Offset card refuses it, never 0
+        if body.get("offset") == "":
+            raise WorkbookError(i18n.t("server.give_offset_seconds_plus_minus"))
+        # nor a file already in the sheet's own folder, which the player would find beside the copy
+        if body.get("file") and srv.abs_path(str(body["file"])).resolve().parent == audio_mod.source_folder(path, str(body["sheet"])).resolve():
+            raise WorkbookError(i18n.t("server.attach_own_folder", label=case_label(path), sheet=str(body["sheet"])))
+    return attach_audio(path, body.get("file"), timepoint, interview, body.get("replace") is True,
+                        body.get("offset"), body.get("dry_run") is True, tool, request, bool(body.get("sheet")))
 
 
 def rename_quote_heading(path: Path, dry_run: bool = False, tool: str = "", request: str = "") -> dict:
@@ -10399,12 +10589,13 @@ def api_audio(body: dict) -> dict:
         if found is None:
             names, items = demo_downloads(key)
             if (f"{name} {sheet}" if key == DEMO_LIPA_RECORDINGS else name) in names:
-                return {"found": False, "note": "", "download": demo_recordings_state(items, key)}
+                return {"found": False, "note": "", "download": demo_recordings_state(items, key), "demo": True}
     if found is None or not srv.within_root(found):
-        return {"found": False, "note": i18n.t("server.recording_found", sheet=sheet)}
+        # no control where a recording resolves outside the project (a link out of it): Add would say it has one already
+        return {"found": False, "note": i18n.t("server.recording_found", sheet=sheet), "demo": bool(interview) or found is not None}
     # the offset playback adds to every time code, kept beside the recording (20 October)
     return {"found": True, "name": found.name, "offset": audio_mod.offset_for(heard_book(path, sheet), sheet),
-            "url": "/audio?" + urlencode({"path": srv.rel_path(path), "sheet": sheet})}
+            "demo": bool(interview), "url": "/audio?" + urlencode({"path": srv.rel_path(path), "sheet": sheet})}
 
 
 def api_export(body: dict) -> dict:

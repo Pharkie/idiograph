@@ -447,7 +447,15 @@ place of the one there, which goes to the participant's `_Archive/` as `Wren T2 
 answers `recording`, the name the copy will take, `writes`, its path, `replaces`, the recording it would
 displace, `sheet` and `timepoint`. A write takes `--note` and is kept in the participant's progress file under
 `imports`, with the copy's name, never the source's. MCP's tool is `audio_attach`, with `case`, `file`,
-`timepoint`, `interview`, `replace` and `offset`. Attach only on their word.
+`timepoint`, `interview`, `replace` and `offset`. Attach only on their word. A demo participant's interview is refused in one line, since the player plays the demo's own recording there whatever is put beside it.
+
+The researcher does the same on the statements screen (17 December 2026, Adam's choice): under the transcript, where the
+player stands, a sheet with no recording says so and offers Add a recording…, and one with a recording offers Replace
+recording… after its name and Offset. Both open one card, the participant and sheet under its title, Recording
+(Choose opens the computer's file dialog) and Offset (seconds), the offset there now filled in when replacing, saying the
+name the copy will take and, replacing, that the old recording goes to the participant's Archive folder. The PETs
+board's player carries the same control. It calls the same route, so the copy, the record in History and the old
+recording kept are the same as yours.
 
 ## Importing a project from ATLAS.ti, NVivo or MAXQDA
 
@@ -3196,7 +3204,8 @@ here so none is a gap (an undo reaches them, except the page's Refresh copies, w
 | `copies refresh` | brings every copy of the statements in line with the workbook | a repair after a write left a copy behind; the one screen control is Refresh copies on the save line, for the participant just saved and only when a copy could not take its new statement, and the toast has no Undo for it |
 | `copies rekey` | gives a copy back its keys after a row op left them behind | a repair for a copy that holds statements the workbook no longer has, which a person rarely meets |
 | `copies prune` | takes from a copy the statements the workbook no longer holds | the same repair's second step, which a person rarely needs |
-| `audio attach` | attaches a recording to a participant | a person attaches one when importing |
+| `board import` | makes a PETs board from the researcher's own table of PETs, each row matched to a statement | the matching needs an agent's judgement, and a screen version would fall short (Adam, 17 December 2026) |
+| `gets import` | makes a participant's LPETs from the researcher's own table of them, with `--lpets` | the same: the matching needs an agent's judgement (Adam, 17 December 2026) |
 | `turn shift-times` | moves every timecode of a sheet later or earlier | agents only, by ruling of 16 November 2026 |
 | `turn skip` | skips passages | the page's Skip is the passage's save with no field |
 | `codes add` | puts an extract under a code, or takes it off with `codes remove` | the Coding screen does it through the passage's save |

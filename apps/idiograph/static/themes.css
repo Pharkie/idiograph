@@ -1502,7 +1502,9 @@ button.btn-out::before {
 .th-pbar[hidden] { display: none; }
 .th-pbtn { width: 32px; height: 32px; font-size: 12px; }
 .th-pscrub { min-width: 60px; }
-.th-pnote { display: block; max-width: 100%; text-align: left; margin-top: 2px; }
+.th-pline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; }
+.th-pnote { display: block; max-width: 100%; text-align: left; flex: 0 1 auto; }
+.th-prec { flex: 0 0 auto; white-space: nowrap; }
 /* the demo's recordings offered in the panel's narrower foot (recdemand, 13 November 2026): the line on a row of
    its own over the track and the buttons */
 .th-pget { flex-wrap: wrap; min-height: 36px; row-gap: 6px; }

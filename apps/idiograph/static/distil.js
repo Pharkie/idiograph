@@ -9372,9 +9372,10 @@ function recGetTurn(seconds) {
   }, () => { if (S.audioSheet === sheet) $('player-bar').hidden = false; });
 }
 
-/* The player shows once a recording is found, and a sheet with none shows nothing at the foot (17 October),
-   where a line said "No recording found for" the sheet on every case without one. Its note still holds the
-   server's words, which a press on a timecode or Space says at the foot, as a line after an act. A demo
+/* The player shows once a recording is found, and a sheet with none says "No recording for this sheet." with Add a
+   recording after it (recattach, 17 December 2026; before, it showed nothing at the foot from 17 October). The server's
+   own line for a sheet with none ("No recording found for ...") is no longer shown on either screen: the generic line
+   says the one thing a person can act on, and a workbook outside the project folder cannot be attached to either. A demo
    participant's recording is copied in by the server as it answers from source, never made (recvoices, 12
    November 2026), and offered for download when it is not on this computer (recdemand, 13 November 2026). */
 async function loadAudio(sheet, cueSeconds) {
@@ -9388,10 +9389,13 @@ async function loadAudio(sheet, cueSeconds) {
   S.recOffer = null;
   if (REC_GET.box === 'player') recGetClose(false);
   $('player-offset').hidden = true;
+  $('player-rec').hidden = true;
   S.listening = null;
   $('player-bar').hidden = true;
   $('player-wrap').hidden = true;
   $('player-note').textContent = '';
+  // the name of the last sheet's recording is no tooltip on a sheet with none
+  $('player-note').removeAttribute('title');
   drawPlayer();
   try {
     const data = await api(`/api/audio?${new URLSearchParams({ path: S.data.path, sheet })}`);
@@ -9416,10 +9420,14 @@ async function loadAudio(sheet, cueSeconds) {
       $('player-note').textContent = data.name;
       // the whole name under the pointer, where a narrow window cuts it at its end
       $('player-note').title = data.name;
+      // a demo participant's recording is the demo's own, which Add and Replace cannot change (recattach)
+      if (!data.demo) drawRecButton(data.name);
       cueAudio(cueSeconds);
     } else {
-      $('player-wrap').hidden = true;
-      $('player-note').textContent = data.note || t('distil.audio.none');
+      // a sheet with none says so and offers Add a recording, in the player's own place (recattach, 17 December 2026)
+      $('player-wrap').hidden = false;
+      $('player-note').textContent = t('distil.audio.none');
+      if (!data.demo) drawRecButton('');
     }
   } catch {
     if (S.audioSheet === sheet) {
@@ -9623,6 +9631,177 @@ async function saveOffset() {
     $('offset-said').textContent = needsRestart(err) ? RESTART_LINE : err.message;
     $('offset-said').hidden = false;
   }
+}
+
+/* A recording put on an interview already in (recattach, 17 December 2026, Adam's choice A): under the transcript where the
+   player stands, a sheet with none says so and offers Add a recording, and one with a recording offers Replace recording
+   after its name and Offset. Both open the one card, the import card's Recording and Offset, through /api/audio-attach, the
+   route agents use, so the copy, the record in History and the old recording kept in the participant's Archive folder
+   are the same. The PETs board's player carries the same control (themes.js, thRecDraw) through the same card. */
+const RECATTACH = { ctx: null, ask: 0, found: 0, busy: false };
+
+function drawRecButton(held) {
+  const b = $('player-rec');
+  b.textContent = held ? t('distil.audio.replace_recording') : t('distil.audio.add_recording');
+  if (held) b.title = t('distil.audio.replace_recording_tip'); else b.removeAttribute('title');
+  b.dataset.held = held || '';
+  b.hidden = false;
+}
+
+function recAttachSaid(line) {
+  $('recattach-said').textContent = line;
+  $('recattach-said').hidden = !line;
+}
+
+/* `ctx`: `path` the workbook, `sheet`, `who` the participant, `held` the recording there now ('' for none), `offset` its
+   offset, and `done(sheet)` called once the recording is in, to draw the player again */
+async function openRecAttach(ctx) {
+  // a copy under way holds the card, as Esc and a click outside do
+  if (RECATTACH.busy) return;
+  RECATTACH.ctx = ctx;
+  RECATTACH.busy = false;
+  const replacing = !!ctx.held;
+  $('recattach-title').textContent = t(replacing ? 'distil.recattach.title_replace' : 'distil.recattach.title_add');
+  recAttachNames();
+  $('recattach-file').innerHTML = `<option value="">${esc(t('distil.import.no_audio'))}</option>`;
+  $('recattach-offset').value = String(replacing ? Number(ctx.offset) || 0 : 0);
+  $('recattach-copy').hidden = true;
+  $('recattach-pick').hidden = !S.chooseRoot;
+  $('recattach-go').textContent = t(replacing ? 'distil.recattach.go_replace' : 'distil.recattach.go_add');
+  $('recattach-go').disabled = true;
+  recAttachSaid('');
+  show('recattach');
+  // the list of recordings has a token of its own: Choose before it arrives must not throw it away
+  const ask = ++RECATTACH.found;
+  try {
+    const data = await api('/api/audio-attach', { op: 'found', path: ctx.path, sheet: ctx.sheet });
+    if (ask !== RECATTACH.found || RECATTACH.ctx !== ctx) return;
+    // the participant by their pseudonym alone, as the server names the copy's folder
+    if (data.who) { ctx.who = data.who; recAttachNames(); }
+    for (const f of data.audio_found || []) recAttachOption(f.path, f.name);
+  } catch (err) {
+    if (ask !== RECATTACH.found || RECATTACH.ctx !== ctx) return;
+    recAttachSaid(needsRestart(err) ? RESTART_LINE : err.message);
+  }
+  $('recattach-file').focus();
+}
+
+/* the lines that name the participant: under the title, and where the old recording goes */
+function recAttachNames() {
+  const ctx = RECATTACH.ctx;
+  $('recattach-of').textContent = t('distil.recattach.of', { who: ctx.who, sheet: ctx.sheet });
+  $('recattach-keep').hidden = !ctx.held;
+  $('recattach-keep').textContent = ctx.held ? t('distil.recattach.keep', { old: ctx.held, who: ctx.who }) : '';
+}
+
+function recAttachOption(path, name) {
+  const select = $('recattach-file');
+  if (Array.from(select.options).some((o) => o.value === path)) return;
+  const opt = document.createElement('option');
+  opt.value = path;
+  opt.textContent = name;
+  select.appendChild(opt);
+}
+
+/* a recording chosen: the route's dry run says the name the copy will take, or why it cannot be taken */
+async function recAttachChosen() {
+  const ctx = RECATTACH.ctx;
+  const file = $('recattach-file').value;
+  const ask = ++RECATTACH.ask;
+  $('recattach-copy').hidden = true;
+  $('recattach-go').disabled = true;
+  recAttachSaid('');
+  if (!ctx || !file) return;
+  try {
+    const dry = await api('/api/audio-attach', { path: ctx.path, sheet: ctx.sheet, file, replace: !!ctx.held, dry_run: true });
+    if (ask !== RECATTACH.ask || RECATTACH.ctx !== ctx) return;
+    $('recattach-copy').textContent = t('distil.recattach.copy', { who: ctx.who, name: dry.recording });
+    $('recattach-copy').hidden = false;
+    $('recattach-go').disabled = false;
+  } catch (err) {
+    if (ask === RECATTACH.ask) recAttachSaid(needsRestart(err) ? RESTART_LINE : err.message);
+  }
+}
+
+async function recAttachPick() {
+  const ctx = RECATTACH.ctx;
+  const got = await picking((chosen) => (chosen ? Promise.resolve({ chosen: true, path: chosen })
+    : api('/api/import', { path: ctx.path, op: 'pick-audio' })), $('recattach-pick'), PICK_SAYS.audio, true)
+    .catch((err) => { if (RECATTACH.ctx === ctx) recAttachSaid(err.message); return { chosen: false }; });
+  // the card shut while the computer's own picker was open
+  if (RECATTACH.ctx !== ctx) return;
+  if (!got || !got.chosen || !got.path) return;
+  recAttachOption(got.path, fileOf(got.path));
+  $('recattach-file').value = got.path;
+  recAttachChosen();
+}
+
+async function recAttachGo() {
+  const ctx = RECATTACH.ctx;
+  const file = $('recattach-file').value;
+  if (!ctx || !file || RECATTACH.busy || $('recattach-go').disabled) return;
+  RECATTACH.busy = true;
+  $('recattach-go').disabled = true;
+  try {
+    const made = await api('/api/audio-attach', { path: ctx.path, sheet: ctx.sheet, file, replace: !!ctx.held,
+      offset: $('recattach-offset').value });
+    hide('recattach');
+    RECATTACH.ctx = null;
+    if (ctx.done) await ctx.done(ctx.sheet);
+    recAttachFocusBack(ctx);
+    // the line at the foot, with Undo: the copy to the Trash, the old recording and its offset back (recattach)
+    // an attach that could not keep the offset file's words says so, and offers no Undo
+    const line = t(ctx.held ? 'distil.recattach.said_replaced' : 'distil.recattach.said_added', { who: ctx.who, sheet: ctx.sheet });
+    if (made.undo) say(line, 9000, () => recAttachUndo(ctx, made.undo));
+    else say(`${line} ${t('distil.recattach.no_undo')}`, 9000);
+  } catch (err) {
+    recAttachSaid(needsRestart(err) ? RESTART_LINE : err.message);
+    $('recattach-go').disabled = false;
+  } finally {
+    RECATTACH.busy = false;
+  }
+}
+
+/* the toast's Undo of an Add or Replace: the route puts the files back as they were, then the player is drawn again */
+async function recAttachUndo(ctx, undo) {
+  try {
+    await api('/api/audio-attach', { op: 'undo', path: ctx.path, sheet: ctx.sheet, undo });
+    if (ctx.done) await ctx.done(ctx.sheet);
+    say(t('distil.recattach.said_undone', { sheet: ctx.sheet }));
+  } catch (err) {
+    say(needsRestart(err) ? RESTART_LINE : err.message, 9000);
+  }
+}
+
+/* focus goes back to the button that opened the card, as every card of the app returns it */
+function recAttachFocusBack(ctx) {
+  const opener = ctx && ctx.opener ? $(ctx.opener) : null;
+  if (opener && !opener.hidden) opener.focus();
+}
+
+function recAttachShut() {
+  const ctx = RECATTACH.ctx;
+  RECATTACH.ctx = null;
+  RECATTACH.ask += 1;
+  RECATTACH.found += 1;
+  hide('recattach');
+  recAttachFocusBack(ctx);
+}
+
+/* the player's own button: the sheet in front, the recording there now, and the offset it has */
+function pressRecButton() {
+  if (!S.data || !S.audioSheet) return;
+  const sheet = S.audioSheet;
+  openRecAttach({
+    path: S.data.path, sheet, who: String(S.data.case || '').replace(/^P\d+\s*-\s*/, ''), held: $('player-rec').dataset.held || '',
+    offset: S.audioOffset || 0, opener: 'player-rec',
+    done: async (was) => {
+      if (S.audioSheet !== was) return;
+      const now = current();
+      S.audioSheet = null;
+      await loadAudio(was, now && now.sheet === was ? now.seconds : null);
+    },
+  });
 }
 
 /* ──────────────────────────────────────────────────────── playhead ── */
@@ -15264,6 +15443,13 @@ function distilBoot() {
   $('offset-cancel').onclick = () => hide('offset');
   $('offset-go').onclick = () => saveOffset();
   $('offset-seconds').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); saveOffset(); } });
+  // a recording added to an interview already in, or put in place of the one there (recattach)
+  $('player-rec').onclick = () => pressRecButton();
+  $('recattach-cancel').onclick = () => { if (!RECATTACH.busy) recAttachShut(); };
+  $('recattach-go').onclick = () => recAttachGo();
+  $('recattach-file').onchange = () => recAttachChosen();
+  $('recattach-pick').onclick = () => recAttachPick();
+  $('recattach-offset').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); recAttachGo(); } });
   $('import-go').onclick = () => makeImport();
   // a speaker's role, the times' format, the frame rate, the recording and its offset each read the file again
   $('import-speakers').addEventListener('change', () => { drawImportAs(); readImport(); });
@@ -15804,6 +15990,8 @@ function distilBoot() {
 function distilKeysEscape(e) {
   // Share a copy's card over Home first, and Open a shared copy's, and the names' Review and list (namesui)
   if (scKeys(e) || qxKeys(e) || cbKeys(e) || phKeys(e) || nmKeys(e)) return true;
+  // the Add a recording card: Esc is Cancel, and leaves it alone while the copy is being made (recattach)
+  if (!$('recattach').hidden) { e.preventDefault(); if (!RECATTACH.busy) recAttachShut(); return true; }
   // Working together's cards and comment boxes (review.js)
   if (typeof rvwKeys === 'function' && rvwKeys(e)) return true;
   // the menus go first, then a timecode or a turn open for correction, then the quote
@@ -15842,7 +16030,7 @@ function distilKeysEscape(e) {
 function distilCardBusy(o) {
   const review = typeof RVW !== 'undefined' && RVW.busy;
   const busy = {
-    'share-card': SC.busy, 'qdpx-card': QX.busy, 'copy-back': CB.busy, import: IMPORT.busy, newproject: NP.busy,
+    'share-card': SC.busy, 'qdpx-card': QX.busy, 'copy-back': CB.busy, import: IMPORT.busy, recattach: RECATTACH.busy, newproject: NP.busy,
     rename: RN.busy, 'wt-ask': review, 'wt-review': review,
   };
   return !!busy[o.id];

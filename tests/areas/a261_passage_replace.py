@@ -156,6 +156,8 @@ AGENT_OPS = {
     "/api/replace": [("transcript", "replace")],
     "/api/replace-undo": [("transcript", "replace-undo")],
     "/api/audio-offset": [("offset", None)],
+    # Add a recording and Replace recording under the transcript and on the PETs board's player (recattach, 17 December 2026)
+    "/api/audio-attach": [("audio", "attach")],
     "/api/import": [("import", None)],
     "/api/create": [("import", None)],
     "/api/qdpx": [("qdpx", None)],
@@ -265,9 +267,13 @@ AGENT_ONLY = {
     "copies rekey": (None, ("copies", "rekey"),
                      "a repair for a copy holding statements the workbook no longer has, which a person rarely meets"),
     "copies prune": (None, ("copies", "prune"), "the same repair's second step, which a person rarely needs"),
-    # five more an agent runs that no screen calls (found in passing by agentonly, named here at the orchestrator's word)
-    "audio attach": ("/api/audio-attach", ("audio", "attach"),
-                     "a person attaches a recording when importing, so it has no control of its own"),
+    # four more an agent runs that no screen calls (found in passing by agentonly, named here at the orchestrator's word)
+    # importing PETs, LPETs or GETs from a table, Adam's ruling of 17 December 2026 (recattach, idg-iqy): the matching of each
+    # row to a statement needs an agent's judgement, so a screen version would fall short and is not a feature of the app
+    "board import": (None, ("board", "import"),
+                     "the matching of each row to a statement needs an agent's judgement, and a screen version would fall short"),
+    "gets import": (None, ("gets", "import"),
+                    "the matching of each row to a statement needs an agent's judgement, and a screen version would fall short"),
     "turn shift-times": ("/api/shift-times", ("turn", "shift-times"),
                          "agents only by ruling (timeshift, 16 November 2026)"),
     "turn skip": ("/api/skip", ("turn", "skip"), "the page's Skip is the passage's save with no field"),
@@ -290,8 +296,8 @@ UNCALLED = {
 def agent_only_gaps(table: dict, server_routes: set[str], called: set[str], commands: dict, tools: list,
                     guide: str) -> dict:
     """The reverse of the parity check: every route the server answers that the page never calls is named, in
-    `table` (the six, agent-only) or in `UNCALLED`, and what is named is real: its route there and still uncalled,
-    its op in the command line and MCP, and the six in the guide's table by their op."""
+    `table` (the agents' alone) or in `UNCALLED`, and what is named is real: its route there and still uncalled,
+    its op in the command line and MCP, and each in the guide's table by their op."""
     by_command = {tuple(t["command"]) for t in tools}
     named = {route for route, _, _ in table.values() if route} | set(UNCALLED)
     unnamed = sorted(r for r in server_routes if r not in called and r not in named)

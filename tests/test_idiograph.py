@@ -520,6 +520,7 @@ AREAS = {
     "a494_row_agent": "idiograph",
     "a495_aside_groups": "idiograph",
     "a496_agent_draft": "idiograph",
+    "a497_recattach": "idiograph",
 }
 
 

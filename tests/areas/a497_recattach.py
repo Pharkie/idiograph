@@ -1,0 +1,532 @@
+"""Area 497: Add a recording and Replace recording on the screen, for an interview already in (recattach, 17 December 2026,
+bead idg-101; and the table import named agent-only, idg-iqy).
+
+Agents had `audio attach` since 9 November 2026 and the screen had nothing: a recording could be chosen only on the import
+card, so a researcher who imported a transcript before the recording arrived, or wanted to swap a bad one, had to ask an
+agent. Adam chose (17 December), from drawings, to put it under the transcript where the player stands: a sheet with none
+says "No recording for this sheet." and offers Add a recording…, one with a recording offers Replace recording… after its
+name and Offset, both opening one card with Recording (and Choose) and Offset, through `/api/audio-attach`, the route agents
+use. The PETs board's player carries the same control.
+
+What is checked, in headless Chrome on demo copies with the page's own scripts and styles: the statements screen's player
+with none and with one; the card for Add (title, participant and sheet, fields, the line saying the copy's name, Cancel
+writing nothing); Add on Juno copying the recording in as Juno.m4a with the offset kept beside it and the player showing it
+without a reload; Replace on Mabel with the card filled with the offset there now, the empty file refused in the card's
+own line, the old recording kept in the participant's Archive folder and the offset as it was; and the same card from the
+PETs board's player on Rowan. On disk afterwards: the copy's bytes, the source left where it was, History's record the same
+as the command line's `audio attach` leaves on a second copy (but for the agent's marks), and an agent's replace over the
+page's recording undone from the Archive. The recordings are invented bytes with invented names; the three dog owners are
+the demo's, copied."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+from . import support
+from .support import check as said_check, skip, DEMO_QUESTION
+
+
+def free_port() -> int:
+    """A port of this area's own, 9800 to 9809."""
+    for port in range(9800, 9810):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    raise RuntimeError("no free port from 9800 to 9809")
+
+
+def check(name, ok, detail=""):
+    said_check(name, ok, json.dumps(detail, default=str)[:900])
+
+
+def make_project(root: Path, server_mod, names=("Juno", "Mabel", "Rowan")) -> None:
+    shutil.rmtree(root, ignore_errors=True)
+    pristine = support.DEMO_SHIPPED
+    for name in names:
+        (root / name / "Working").mkdir(parents=True)
+        shutil.copy2(pristine / f"{name} - EN & ES.xlsx", root / name / f"{name} - EN & ES.xlsx")
+        for side in (pristine / "Working").glob(f"{name} - *"):
+            shutil.copy2(side, root / name / "Working" / side.name)
+    shutil.copy2(pristine / "idiograph-gets.json", root / "idiograph-gets.json")
+    (root / server_mod.PROJECT_FILE).write_text(json.dumps({
+        "name": "Dogs, a text project", "research_question": DEMO_QUESTION,
+        "agents": {"allowed": True, "at": "2026-12-17T10:00:00+00:00"}}), encoding="utf-8")
+
+
+def tidy(record: dict) -> dict:
+    """A History record without what differs by the hour or by who made it: its time and the agent's marks."""
+    return {k: v for k, v in record.items() if k not in ("when", "id", "by", "tool", "request")}
+
+
+def test_recattach(scratch: Path):
+    print("\n497. Add a recording and Replace recording on the screen: under the transcript where the player stands and on the PETs "
+          "board's player, one card, through the route agents use, the copy, History and the Archive as the agent's (recattach, "
+          "idg-101, 17 December 2026)")
+    import audio as audio_mod
+    import cli
+    import idiograph_routes as routes
+    import rounds as rounds_mod
+    import server as server_mod
+
+    base = scratch / "recattach-497"
+    shutil.rmtree(base, ignore_errors=True)
+    base.mkdir(parents=True)
+    node = shutil.which("node")
+    exe = support.browser()
+    chrome = Path(exe) if exe else None
+    if not node or chrome is None or not support.source("packaging/motion/chrome.mjs").is_file():
+        skip("497: the card in a real browser", "no node, or no Chrome, Chromium, Brave or Edge on this computer")
+        return
+    root = base / "Dogs"
+    make_project(root, server_mod)
+    given = base / "given"
+    given.mkdir()
+    juno = root / "Juno" / "Juno - EN & ES.xlsx"
+    mabel = root / "Mabel" / "Mabel - EN & ES.xlsx"
+    rowan = root / "Rowan" / "Rowan - EN & ES.xlsx"
+    # Mabel has a recording already, at an offset of 2.5, put there as an agent's `audio attach` puts one
+    old = given / "Delphine Arkwright old take.m4a"
+    old.write_bytes(b"\x00\x00\x00\x18ftypM4A mabel the first take")
+    routes.attach_audio(mabel, str(old), None, None, False, 2.5)
+    # the recordings the cards offer, beside each participant's workbook
+    juno_file = root / "Juno" / "Interview 3, 12 March.m4a"
+    juno_file.write_bytes(b"\x00\x00\x00\x18ftypM4A juno interview three")
+    mabel_file = root / "Mabel" / "Interview 1, second take.mp3"
+    mabel_file.write_bytes(b"ID3 mabel the second take")
+    (root / "Mabel" / "silence.m4a").write_bytes(b"")
+    rowan_file = root / "Rowan" / "Rowan interview.m4a"
+    rowan_file.write_bytes(b"\x00\x00\x00\x18ftypM4A rowan interview")
+    rowan_file2 = root / "Rowan" / "Rowan, better take.mp3"
+    rowan_file2.write_bytes(b"ID3 rowan the better take")
+    # a second copy of Juno for the agent's own attach, to set beside the page's record
+    twin = base / "Twin"
+    make_project(twin, server_mod, ("Juno",))
+    shutil.copy2(juno_file, twin / "Juno" / "Interview 3, 12 March.m4a")
+
+    home = base / "home"
+    (home / "Documents").mkdir(parents=True)
+    cfg_browser = base / "config.json"
+    cfg_browser.write_text(json.dumps({"projects": [], "interviewer": "Ada", "corpus": "", "gravity_reference": "",
+                                       "corpus_exclude": [], "updates_url": "http://127.0.0.1:9/updates",
+                                       "feedback_url": "http://127.0.0.1:9/feedback"}), encoding="utf-8")
+    before_juno = sorted(p.relative_to(root).as_posix() for p in (root / "Juno").rglob("*"))
+    spec = {"juno": str(juno), "mabel": str(mabel), "rowan": str(rowan), "junoFile": juno_file.name, "junoName": "Juno.m4a",
+            "mabelName": "Mabel.m4a", "mabelEmpty": "silence.m4a", "mabelFile": mabel_file.name, "mabelNew": "Mabel.mp3",
+            "rowanFile": rowan_file.name, "rowanName": "Rowan.m4a", "rowanFile2": rowan_file2.name, "rowanName2": "Rowan.mp3",
+            "rowanDir": str(root / "Rowan")}
+    # the page's Undo takes the copy to the Trash, which a child server cannot reach in the suite (the real Bin is refused
+    # there): the server is launched through a few lines that put the suite's own scratch Trash in its place
+    bin_dir = base / "child-trash"
+    bin_dir.mkdir()
+    launcher = base / "serve_with_bin.py"
+    launcher.write_text(
+        "import runpy, shutil, sys\nfrom pathlib import Path\n"
+        "repo, bin_dir, *rest = sys.argv[1:]\nsys.path.insert(0, repo)\nimport boot\nboot.setup()\nimport trash\n"
+        "def stand_in(path):\n    target, n = Path(bin_dir) / Path(path).name, 1\n"
+        "    while target.exists():\n        n += 1\n        target = Path(bin_dir) / f'{Path(path).name}.{n}'\n"
+        "    shutil.move(str(path), str(target))\n    trash.LAST_PATH = str(target)\n    return trash.where()\n"
+        "trash.TRASH = stand_in\nsys.argv = [str(Path(repo) / 'server.py'), *rest]\n"
+        "runpy.run_path(str(Path(repo) / 'server.py'), run_name='__main__')\n", encoding="utf-8")
+    port = free_port()
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), IDIOGRAPH_STAY_OPEN="1")
+    log = (base / "server.log").open("w", encoding="utf-8")
+    server = subprocess.Popen([support.sys.executable, str(launcher), str(support.source("server.py").parent), str(bin_dir),
+                               "--port", str(port), "--no-browser", "--root", str(root), "--config", str(cfg_browser)],
+                              env=env, stdout=log, stderr=log)
+    try:
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2).read(10)
+                break
+            except OSError:
+                time.sleep(0.5)
+        driver = support.source("tests/areas/a497_recattach.mjs")
+        ran = support.run_browser([node, str(driver), f"http://127.0.0.1:{port}/", json.dumps(spec)], timeout=200, chrome=exe)
+        try:
+            o = json.loads(ran.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            check("497: the page's states in a real browser run", False, (ran.stdout + ran.stderr)[-900:])
+            return
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+        log.close()
+    if o.get("hung") or o.get("error"):
+        check("497: the page's states in a real browser run to the end", False, o)
+        return
+
+    none = "No recording for this sheet."
+    check("497: a sheet with no recording shows its line under the transcript, where the player stands, with Add a recording…, "
+          "no bar and no Offset",
+          o["junoNone"]["wrap"] and not o["junoNone"]["bar"] and o["junoNone"]["note"] == none
+          and o["junoNone"]["rec"] == "Add a recording…" and o["junoNone"]["offset"] == "" and o["junoNone"]["src"] == "",
+          o["junoNone"])
+    c = o["addOpen"]
+    check("497: Add a recording opens the card titled Add a recording, the participant and sheet under it, Recording with None "
+          "first and the recording beside the transcript, Offset (seconds) at 0, Add held until one is chosen",
+          c["open"] and c["title"] == "Add a recording" and c["of"] == "Juno · Initial sheet"
+          and c["options"][0] == "None" and juno_file.name in c["options"] and "Offset (seconds)" in c["labels"]
+          and "Recording" in c["labels"] and c["offset"] == "0" and c["go"] == "Add" and c["goOff"] and not c["copy"] and not c["keep"]
+          and c["cancel"] == "Cancel" and c["pick"] == c["chooseRoot"], c)
+    check("497: Cancel closes the card and writes nothing", not o["addCancelled"]["open"], o["addCancelled"])
+    check("497: a recording chosen says the name the copy will take and that the file stays where it is, and holds the offset",
+          o["chose"] and o["addReady"]["copy"] == "A copy goes into Juno’s folder as Juno.m4a. Your file stays where it is."
+          and not o["addReady"]["goOff"] and o["addReady"]["offset"] == "1.5", o["addReady"])
+    check("497: Add puts the recording on the interview and the player shows it at once, the card shut, its Offset the one "
+          "typed and Replace recording… after the name",
+          o["addDone"]["bar"] and o["addDone"]["note"] == "Juno.m4a" and o["addDone"]["offset"] == "Offset +1.5 s"
+          and o["addDone"]["rec"] == "Replace recording…" and o["addDone"]["src"].startswith("/audio?")
+          and not o["addDoneCard"]["open"], {"player": o["addDone"], "card": o["addDoneCard"]})
+    copied = root / "Juno" / "Source" / "Initial" / "Source" / "Juno.m4a"
+    after_juno = sorted(p.relative_to(root).as_posix() for p in (root / "Juno").rglob("*"))
+    made = sorted(set(after_juno) - set(before_juno))
+    record = (rounds_mod.load_progress(juno).get("imports") or [{}])[-1]
+    check("497: on disk the copy is Juno.m4a with the source's bytes, the source is where it was, the file's own name is nowhere, "
+          "and the offset is kept beside it",
+          copied.is_file() and copied.read_bytes() == juno_file.read_bytes() and juno_file.is_file()
+          and audio_mod.offset_for(juno, "Initial") == 1.5
+          and not [m for m in made if "Interview" in m and not m.startswith("Juno/Source")]
+          and "Interview 3" not in json.dumps(record), made)
+    # the agent's own attach on a second copy leaves the same record as the page's but for its marks
+    twin_juno = twin / "Juno" / "Juno - EN & ES.xlsx"
+    config = base / "agent.json"
+    config.write_text(json.dumps({"root": str(twin), "interviewer": "Researcher"}), encoding="utf-8")
+    code, _out, err = cli.run(["--root", str(twin), "--config", str(config), "--json", "audio", "attach", "Juno", "--file",
+                               str(twin / "Juno" / juno_file.name), "--offset", "1.5", "--note", "The interview came later"])
+    twin_record = (rounds_mod.load_progress(twin_juno).get("imports") or [{}])[-1]
+    check("497: History keeps the page's attach as it keeps the agent's, the same record under imports (attach, the copy's name, "
+          "the sheet, the timepoint, nothing replaced) without the agent's marks",
+          code == 0 and record.get("attach") is True and tidy(record) == tidy(twin_record) and twin_record.get("by") == "agent"
+          and "by" not in record and "tool" not in record and record.get("recording") == "Juno.m4a"
+          and record.get("replaced") is None, f"{err} {record} {twin_record}")
+    check("497: the page's attach leaves the same files as the agent's, the copy and the offset beside it",
+          sorted(p.relative_to(twin / "Juno").as_posix() for p in (twin / "Juno" / "Source").rglob("*") if p.is_file())
+          == sorted(p.relative_to(root / "Juno").as_posix() for p in (root / "Juno" / "Source").rglob("*") if p.is_file()),
+          [p.relative_to(root / "Juno").as_posix() for p in (root / "Juno" / "Source").rglob("*")])
+
+    check("497: a sheet with a recording shows Replace recording… after its name and Offset",
+          o["mabelHas"]["note"] == "Mabel.m4a" and o["mabelHas"]["offset"] == "Offset +2.5 s"
+          and o["mabelHas"]["rec"] == "Replace recording…" and o["mabelHas"]["recTip"] == "Put another recording in place of this one"
+          and o["mabelHas"]["bar"], o["mabelHas"])
+    c = o["repOpen"]
+    check("497: Replace opens the same card titled Replace recording, filled with the offset there now, saying where the old "
+          "recording goes, and not offering the recording the sheet has",
+          c["title"] == "Replace recording" and c["of"] == "Mabel · Initial sheet" and c["offset"] == "2.5" and c["go"] == "Replace"
+          and c["keep"] == "Mabel.m4a, the recording there now, goes to Mabel’s Archive folder."
+          and "Mabel.m4a" not in c["options"] and mabel_file.name in c["options"], c)
+    check("497: a file that is empty is refused in the card's own line, the button held and the card kept open",
+          o["repRefused"]["open"] and "silence.m4a is empty" in o["repRefused"]["said"] and o["repRefused"]["goOff"], o["repRefused"])
+    check("497: a good file clears the line and says the copy's name, with the offset still 2.5",
+          o["chose2"] and o["repReady"]["copy"] == "A copy goes into Mabel’s folder as Mabel.mp3. Your file stays where it is."
+          and not o["repReady"]["said"] and o["repReady"]["offset"] == "2.5" and not o["repReady"]["goOff"], o["repReady"])
+    check("497: Replace shows the new recording in the player at once, the offset as it was",
+          o["repDone"]["note"] == "Mabel.mp3" and o["repDone"]["offset"] == "Offset +2.5 s" and o["repDone"]["src"].startswith("/audio?")
+          and o["repDone"]["rec"] == "Replace recording…", o["repDone"])
+    archived = sorted((root / "Mabel" / "_Archive").glob("Mabel before *.m4a"))
+    sheet_dir = root / "Mabel" / "Source" / "Initial" / "Source"
+    mabel_record = (rounds_mod.load_progress(mabel).get("imports") or [{}])[-1]
+    check("497: on disk the old recording is in Mabel's Archive folder byte for byte, the sheet holds the new one alone with its "
+          "bytes, the source files are where they were, the offset is 2.5 and History says what was replaced",
+          len(archived) == 1 and archived[0].read_bytes() == old.read_bytes() and old.is_file() and mabel_file.is_file()
+          and sorted(q.name for q in sheet_dir.glob("*.m*")) == ["Mabel.mp3"]
+          and (sheet_dir / "Mabel.mp3").read_bytes() == mabel_file.read_bytes()
+          and audio_mod.offset_for(mabel, "Initial") == 2.5
+          and mabel_record.get("attach") is True and mabel_record.get("recording") == "Mabel.mp3"
+          and mabel_record.get("replaced") == "Mabel.m4a" and "by" not in mabel_record, [str(a) for a in archived] + [mabel_record])
+
+    check("497: the PETs board's player with no recording says so and offers Add a recording…, the same card opens for the "
+          "participant and sheet, and Add shows the recording in that player",
+          o["boardNone"]["wrap"] and not o["boardNone"]["bar"] and o["boardNone"]["note"] == none
+          and o["boardNone"]["rec"] == "Add a recording…" and o["boardOpen"]["title"] == "Add a recording"
+          and o["boardOpen"]["of"] == "Rowan · Initial sheet" and rowan_file.name in o["boardOpen"]["options"]
+          and o["boardDone"]["note"] == "Rowan.m4a" and o["boardDone"]["bar"] and o["boardDone"]["rec"] == "Replace recording…"
+          and o["boardDone"]["src"].startswith("/audio?"),
+          {k: o[k] for k in ("boardNone", "boardOpen", "boardDone")})
+
+    # undo: an agent's replace over the page's recording is undone from the Archive, the page's recording back byte for byte
+    def tree() -> dict:
+        # the project's files but for the working files, the restore store and the Archive, where an undo leaves its copy
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()
+                and not p.name.startswith("idiograph-agent-changes") and not any(part.startswith(".") or part in ("Working", "_Archive") for part in p.relative_to(root).parts)}
+    config_root = base / "agent-root.json"
+    config_root.write_text(json.dumps({"root": str(root), "interviewer": "Researcher"}), encoding="utf-8")
+    run = lambda *argv: cli.run(["--root", str(root), "--config", str(config_root), "--json", *argv, "--tool", "Claude Code"])
+    pages = tree()
+    third = given / "Delphine Arkwright third take.wav"
+    third.write_bytes(b"RIFF mabel the third take")
+    code, _o, err = run("audio", "attach", "Mabel", "--file", str(third), "--replace", "--run", "swap497", "--note", "Swap it")
+    swapped = tree()
+    from agent_changes import read as changes_read
+    rid = changes_read(root)[-1]["run"]
+    code_u, _u, err_u = run("agents", "undo-run", rid, "--note", "Put the page's recording back")
+    check("497: an agent's replace over the page's recording keeps it in the Archive, and its undo puts the page's recording back "
+          "byte for byte",
+          code == 0 and swapped != pages and code_u == 0 and tree() == pages
+          and (sheet_dir / "Mabel.mp3").read_bytes() == mabel_file.read_bytes() and not (sheet_dir / "Mabel.wav").exists()
+          and any(q.read_bytes() == old.read_bytes() for q in (root / "Mabel" / "_Archive").glob("Mabel before *.m4a")),
+          f"{err} {err_u} {sorted(set(tree()) ^ set(pages))}"[:300])
+    # ── the review's findings (17 December 2026, round 2)
+    check("497: after Add or Replace the line at the foot says so and carries Undo",
+          o["addToast"]["undo"] and "Recording added to Juno’s Initial sheet." in o["addToast"]["words"]
+          and o["repToast"]["undo"] and "replaced" in o["repToast"]["words"] and o["boardToast"]["undo"], [o["addToast"], o["repToast"]])
+    one, two = o["rowanUndo1"], o["rowanUndo2"]
+    binned = sorted(q.name for q in bin_dir.iterdir())
+    check("497: the person's Undo of an Add takes the copy and the offset away and leaves the participant's files as they were, "
+          "byte for byte, the copy in the Trash",
+          one["added"] != one["before"] and one["undone"] == one["before"] and "Rowan.m4a" in binned
+          and (bin_dir / "Rowan.m4a").read_bytes() == rowan_file.read_bytes(), {"bin": binned, "added": one["added"], "before": one["before"]})
+    check("497: the person's Undo of a Replace takes the new copy to the Trash, brings the old recording back from the Archive "
+          "under its name and its offset back, the files byte for byte as before the Replace and nothing left in the Archive",
+          two["replaced"] != two["again"] and two["undone"] == two["again"] and "Rowan.mp3" in binned
+          and not any("_Archive" in k for k in two["undone"]), {"again": two["again"], "undone": two["undone"]})
+    check("497: an Undo that comes while the board's player is drawn for another sheet is done on disk and draws nothing there",
+          o["boardElsewhere"]["note"] == "Rowan.m4a" and o["boardElsewhere"]["files"] == one["before"], o["boardElsewhere"])
+    rowan_imports = rounds_mod.load_progress(rowan).get("imports") or []
+    check("497: and each Undo takes the attach's line out of History's imports, the one Add left standing",
+          [(r.get("recording"), r.get("replaced")) for r in rowan_imports] == [("Rowan.m4a", None)], rowan_imports)
+    check("497: the keyboard opens the card with Enter on the button, focus on Recording, Esc leaves it while the copy is being "
+          "made and closes it otherwise with focus back on the button, and the shell holds it against a click out while busy",
+          o["keyFocus"] == "player-rec" and o["keyOpen"] == {"focus": "recattach-file", "title": "Replace recording"}
+          and o["keyBusy"] == {"open": True, "held": True} and o["keyShut"] == {"focus": "player-rec", "ctx": True},
+          {k: o[k] for k in ("keyFocus", "keyOpen", "keyBusy", "keyShut")})
+    check("497: an offset the field cannot read is refused in the card's line, the card kept open, never taken as 0: Juno's offset "
+          "stays 1.5",
+          o["noOffset"]["open"] and "seconds" in o["noOffset"]["said"] and audio_mod.offset_for(juno, "Initial") == 1.5, o["noOffset"])
+    check("497: Choose pressed before the list of recordings has come keeps the list",
+          o["racedList"]["open"] and juno_file.name in o["racedList"]["options"], o["racedList"])
+
+    # server side: a demo interview is refused, a sheet named with doubled spaces attaches, an empty offset is refused, and the
+    # route's Undo leaves the files as they were
+    import openpyxl
+    from errors import WorkbookError
+    rel = server_mod.rel_path
+    try:
+        routes.attach_audio(routes.demo_workbooks()[0], str(juno_file), None, None, True, 0, True)
+        refused_demo = ""
+    except Exception as exc:                        # noqa: BLE001 (the one line is the point)
+        refused_demo = str(exc)
+    check("497: an attach on a demo participant's interview is refused in one line, since the player plays the demo's own recording",
+          "demo" in refused_demo and "project of your own" in refused_demo, refused_demo)
+    prev_override = server_mod.ROOT_OVERRIDE
+    try:
+        odd = base / "Odd"
+        make_project(odd, server_mod, ("Juno",))
+        server_mod.ROOT_OVERRIDE = odd
+        odd_book = odd / "Juno" / "Juno - EN & ES.xlsx"
+        wb = openpyxl.load_workbook(odd_book)
+        wb["Initial"].title = "Follow up  2"
+        wb.save(odd_book)
+        odd_file = odd / "Juno" / "Spare.m4a"
+        odd_file.write_bytes(b"\x00\x00\x00\x18ftypM4A odd")
+        try:
+            made_odd = routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(odd_file), "offset": "0"})
+            odd_said = ""
+        except Exception as exc:                        # noqa: BLE001
+            made_odd, odd_said = {}, str(exc)
+        check("497: a sheet named with doubled spaces takes a recording from the page, named as the sheet itself",
+              made_odd.get("attached") is True and made_odd.get("sheet") == "Follow up  2", odd_said or made_odd)
+        try:
+            routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(odd_file), "offset": "", "replace": True})
+            empty_said = ""
+        except Exception as exc:                        # noqa: BLE001
+            empty_said = str(exc)
+        check("497: an empty offset with a sheet is refused by the route, as the Offset card refuses it", "seconds" in empty_said, empty_said)
+
+        def files(dir_: Path) -> dict:
+            return {q.relative_to(dir_).as_posix(): q.read_bytes() for q in sorted(dir_.rglob("*")) if q.is_file()
+                    and ("Source" in q.relative_to(dir_).parts or "_Archive" in q.relative_to(dir_).parts)}
+        other = odd / "Juno" / "Other.mp3"
+        other.write_bytes(b"ID3 other")
+        held_state = files(odd / "Juno")
+        swap = routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(other), "offset": "3", "replace": True})
+        swapped_state = files(odd / "Juno")
+        gone = routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "op": "undo", "undo": swap["undo"]})
+        back_state = files(odd / "Juno")
+        try:
+            routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "op": "undo", "undo": swap["undo"]})
+            twice = ""
+        except Exception as exc:                        # noqa: BLE001
+            twice = str(exc)
+        check("497: the route's Undo of a Replace leaves the participant's files byte for byte as before it, and a second Undo is "
+              "refused in one line", gone.get("undone") is True and swapped_state != held_state and back_state == held_state
+              and "has changed since" in twice, [sorted(back_state), twice])
+        # a stale Undo takes away only the copy its own attach made, an Undo only its own History line, an offset file that will not read
+        # does not fail an attach that went through
+        import stat as stat_mod
+        third_a, third_b = odd / "Juno" / "A.m4a", odd / "Juno" / "B.m4a"
+        third_a.write_bytes(b"\x00\x00\x00\x18ftypM4A first")
+        third_b.write_bytes(b"\x00\x00\x00\x18ftypM4A second")
+        os.utime(third_a, (1_700_000_000, 1_700_000_000))
+        os.utime(third_b, (1_700_000_500, 1_700_000_500))
+        imports_n = len(rounds_mod.load_progress(odd_book).get("imports") or [])
+        first = routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(third_a), "offset": "1", "replace": True})
+        routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(third_b), "offset": "2", "replace": True})
+        sheet_dir_odd = odd / "Juno" / "Source" / "Follow up  2" / "Source"
+        state_b = files(odd / "Juno")
+        try:
+            routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "op": "undo", "undo": first["undo"]})
+            stale = ""
+        except Exception as exc:                        # noqa: BLE001
+            stale = str(exc)
+        check("497: a stale Undo, the recording replaced since by another attach of the same name, is refused in one line and sends "
+              "nothing to the Trash, the newer recording and its offset left as they are",
+              "has changed since" in stale and files(odd / "Juno") == state_b and audio_mod.offset_for(odd_book, "Follow up  2") == 2.0,
+              stale)
+        done_ids = [r.get("id") for r in rounds_mod.load_progress(odd_book).get("imports") or []]
+        check("497: History's attach lines carry an id of their own, and an Undo takes out its own line alone, two attaches in the "
+              "same second both keeping theirs",
+              len(done_ids) == imports_n + 2 and len(set(done_ids)) == len(done_ids) and all(done_ids)
+              and len(rounds_mod.load_progress(odd_book).get("imports") or []) == imports_n + 2, done_ids)
+        second = routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(other), "offset": "5", "replace": True})
+        routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "op": "undo", "undo": second["undo"]})
+        check("497: the Undo of the last attach leaves the line of the one before it in History",
+              len(rounds_mod.load_progress(odd_book).get("imports") or []) == imports_n + 2, "")
+        offset_json = sheet_dir_odd / "offset.json"
+        offset_json.chmod(0)
+        try:
+            unreadable = routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(other), "offset": "6", "replace": True})
+        except Exception as exc:                        # noqa: BLE001
+            unreadable = {"error": str(exc)}
+        finally:
+            offset_json.chmod(stat_mod.S_IRUSR | stat_mod.S_IWUSR)
+        check("497: an offset file that will not read does not fail an attach that went through: it answers attached, says the "
+              "offset was not kept and gives no Undo", unreadable.get("attached") is True and unreadable.get("offset_kept") is False
+              and unreadable.get("undo") is None, unreadable)
+        # two copies of one source file look the same by size and time (copy2 keeps the source's): the Undo of the first tells them
+        # apart by inode and leaves the later attach's copy alone
+        tw = {"path": rel(odd_book), "sheet": "Follow up  2", "replace": True, "offset": "1"}
+        one_a = routes.api_audio_attach(dict(tw, file=str(third_a)))
+        routes.api_audio_attach(dict(tw, file=str(third_a)))
+        state_c = files(odd / "Juno")
+        try:
+            routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "op": "undo", "undo": one_a["undo"]})
+            twin_said = ""
+        except Exception as exc:                        # noqa: BLE001
+            twin_said = str(exc)
+        check("497: an Undo is refused for the copy of a later attach of the very same file (same size, same time, another inode), "
+              "nothing sent to the Trash", "has changed since" in twin_said and files(odd / "Juno") == state_c, twin_said)
+        # an offset saved since the attach is the person's: the Undo is refused, the offset kept
+        one_b = routes.api_audio_attach(dict(tw, file=str(third_b)))
+        audio_mod.write_offset(sheet_dir_odd, 9)
+        try:
+            routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "op": "undo", "undo": one_b["undo"]})
+            late_said = ""
+        except Exception as exc:                        # noqa: BLE001
+            late_said = str(exc)
+        check("497: an Undo is refused when the offset was saved again since the attach, and that offset stays",
+              "has changed since" in late_said and audio_mod.offset_for(odd_book, "Follow up  2") == 9.0, late_said)
+        # a recording already in the sheet's own folder is not offered and is refused, in a line
+        zoom = sheet_dir_odd / "zoom.m4a"
+        zoom.write_bytes(b"\x00\x00\x00\x18ftypM4A zoom")
+        offered = [f["name"] for f in routes.audio_attach_choices(odd_book, "Follow up  2")["audio_found"]]
+        try:
+            routes.api_audio_attach(dict(tw, file=str(zoom)))
+            own_said = ""
+        except Exception as exc:                        # noqa: BLE001
+            own_said = str(exc)
+        check("497: a recording already in the sheet's own folder is left out of the choices and refused in one line, the old "
+              "recording never left playing under another name",
+              "zoom.m4a" not in offered and "already in" in own_said and zoom.is_file(), [offered, own_said])
+        zoom.unlink()
+        # round 5: the copy must be the recording the player finds, a malformed Undo is a line, an Undo finishes or leaves all as it
+        # was, a failed attach leaves the offset file as it was and its rollback removes no folder
+        import trash as trash_mod
+        route = lambda **kw: routes.api_audio_attach(dict({"path": rel(odd_book), "sheet": "Follow up  2"}, **kw))
+        # a held recording of 2000 bytes, another file of 300 beside it, and a new copy of 10: the 300 would play
+        biggish = odd / "Juno" / "Biggish.m4a"
+        biggish.write_bytes(b"\x00\x00\x00\x18ftypM4A" + b"x" * 2000)
+        route(file=str(biggish), offset="4", replace=True)
+        tiny = odd / "Juno" / "Tiny.m4a"
+        tiny.write_bytes(b"\x00\x00\x00\x18ftypM4A.")
+        big = sheet_dir_odd / "Big old.mp3"
+        big.write_bytes(b"ID3 " + b"x" * 300)
+        imports_before = json.dumps(rounds_mod.load_progress(odd_book).get("imports"))
+        files_before = files(odd / "Juno")
+        offset_before = audio_mod.offset_for(odd_book, "Follow up  2")
+        try:
+            route(file=str(tiny), offset="4", replace=True)
+            wins_said = ""
+        except Exception as exc:                        # noqa: BLE001
+            wins_said = str(exc)
+        check("497: a Replace whose copy would not be the recording the player finds (a larger recording left in the sheet's folder) "
+              "is refused naming that file, everything put back: files, offset and History as they were",
+              "Big old.mp3" in wins_said and files(odd / "Juno") == files_before
+              and audio_mod.offset_for(odd_book, "Follow up  2") == offset_before
+              and json.dumps(rounds_mod.load_progress(odd_book).get("imports")) == imports_before, wins_said)
+        # the same attach with an offset file that will not read: it is left exactly as it was
+        offset_json = sheet_dir_odd / "offset.json"
+        raw_offset = offset_json.read_bytes()
+        offset_json.chmod(0)
+        try:
+            route(file=str(tiny), offset="4", replace=True)
+        except Exception:                               # noqa: BLE001
+            pass
+        finally:
+            offset_json.chmod(stat_mod.S_IRUSR | stat_mod.S_IWUSR)
+        check("497: a failed attach leaves an offset file that would not read exactly as it was", offset_json.read_bytes() == raw_offset,
+              offset_json.read_bytes())
+        big.unlink()
+        for token in (["x"], "abc", 7, {"recording": 1}, {"recording": "A.m4a", "held": None, "kept": None, "id": "i", "stat": ["1"],
+                                                          "offset_after": "!!", "offset_was": None}):
+            try:
+                route(op="undo", undo=token)
+                bad = ""
+            except WorkbookError as exc:
+                bad = str(exc)
+            except Exception as exc:                    # noqa: BLE001
+                bad = "RAISED " + type(exc).__name__
+            if "has changed since" not in bad:
+                break
+        check("497: a malformed Undo token of any shape is refused in the one plain line, never an error", "has changed since" in bad, bad)
+        # an Undo that cannot finish leaves everything as it was: the Trash refusing it
+        last = route(file=str(other), offset="7", replace=True)
+        before_undo = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
+                       (sheet_dir_odd / "offset.json").read_bytes())
+        real_trash = trash_mod.TRASH
+        def refuses(_path):
+            raise OSError("no")
+        trash_mod.TRASH = refuses
+        try:
+            route(op="undo", undo=last["undo"])
+            half_said = ""
+        except Exception as exc:                        # noqa: BLE001
+            half_said = str(exc)
+        finally:
+            trash_mod.TRASH = real_trash
+        after_undo = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
+                      (sheet_dir_odd / "offset.json").read_bytes())
+        check("497: an Undo the Trash refuses leaves the files, the offset and History exactly as they were, and says so in a line",
+              half_said and after_undo == before_undo and not list(sheet_dir_odd.glob(".undo-*")), half_said)
+        route(op="undo", undo=last["undo"])
+        # a failing step after the copy: the rollback takes the copy away, removes no folder (the error is the step's own)
+        fresh = base / "Fresh"
+        make_project(fresh, server_mod, ("Juno",))
+        server_mod.ROOT_OVERRIDE = fresh
+        fresh_book = fresh / "Juno" / "Juno - EN & ES.xlsx"
+        fresh_file = fresh / "Juno" / "Fresh.m4a"
+        fresh_file.write_bytes(b"\x00\x00\x00\x18ftypM4A fresh")
+        real_save = rounds_mod.save_progress
+        def boom(*a, **k):
+            raise RuntimeError("boom")
+        rounds_mod.save_progress = boom
+        try:
+            routes.api_audio_attach({"path": rel(fresh_book), "sheet": "Initial", "file": str(fresh_file), "offset": "1"})
+            boom_said = ""
+        except Exception as exc:                        # noqa: BLE001
+            boom_said = f"{type(exc).__name__}: {exc}"
+        finally:
+            rounds_mod.save_progress = real_save
+        check("497: a failure after the copy rolls back with the step's own error, the copy gone and no recording left",
+              boom_said == "RuntimeError: boom" and audio_mod.for_sheet(fresh_book, "Initial") is None, boom_said)
+    finally:
+        server_mod.ROOT_OVERRIDE = prev_override
+    check("497: the page raised no error", not o.get("errors"), o.get("errors"))

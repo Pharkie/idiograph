@@ -239,7 +239,7 @@ console.log(JSON.stringify(out));
         code = r"""
 const mk = () => ({ hidden: true, textContent: '', attrs: {}, src: '', pause() {}, removeAttribute(k) { delete this.attrs[k]; },
   getAttribute(k) { return this.attrs[k] || null; } });
-const els = { player: mk(), 'player-bar': mk(), 'player-wrap': mk(), 'player-note': mk(), 'player-offset': mk() };
+const els = { player: mk(), 'player-bar': mk(), 'player-wrap': mk(), 'player-note': mk(), 'player-offset': mk(), 'player-rec': mk() };
 const $ = (id) => els[id];
 const S = { data: { path: 'Wren.xlsx' }, audioSheet: null };
 let ANSWER = null;
@@ -247,12 +247,14 @@ const LATER = [];
 const setTimeout = (f) => LATER.push(f);
 const api = async () => { if (ANSWER === 'fail') throw new Error('no'); return ANSWER; };
 const cueAudio = () => {}; const drawPlayer = () => {}; const drawOffsetButton = () => {};
+const drawRecButton = (held) => { els['player-rec'].hidden = false; els['player-rec'].textContent = held ? 'Replace recording…' : 'Add a recording…'; };
 // the demo's recordings on demand (recdemand, 13 November 2026), which a plain participant never reaches
 const REC_GET = { box: '' }; const recGetClose = () => {}; const recGetTurn = () => {}; const markTurnAt = () => {};
 const said = [];
 const say = (m) => said.push(m);
 """ + "async " + whole(app, "loadAudio") + "\n" + whole(app, "playFrom") + r"""
-const state = () => ({ wrap: !$('player-wrap').hidden, bar: !$('player-bar').hidden, note: $('player-note').textContent });
+const state = () => ({ wrap: !$('player-wrap').hidden, bar: !$('player-bar').hidden, note: $('player-note').textContent,
+  rec: $('player-rec').hidden ? '' : $('player-rec').textContent });
 (async () => {
   const out = {};
   ANSWER = { found: false, note: 'No recording found for Initial.' };
@@ -267,13 +269,15 @@ const state = () => ({ wrap: !$('player-wrap').hidden, bar: !$('player-bar').hid
         script.write_text(support.i18n_js() + code, encoding="utf-8")
         run = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         o = json.loads(run.stdout) if run.returncode == 0 and run.stdout.strip() else {}
-        check("158, 17 October: in node, nothing shows while the recording is looked for or when there is none, a press on "
-              "a timecode says the server's line, a recording found shows the player, and a failure shows nothing",
-              o.get("looking") == {"wrap": False, "bar": False, "note": ""}
-              and o.get("none") == {"wrap": False, "bar": False, "note": "No recording found for Initial."}
-              and o.get("said") == ["No recording found for Initial."]
-              and o.get("found") == {"wrap": True, "bar": True, "note": "Wren.m4a"}
-              and o.get("failed") == {"wrap": False, "bar": False, "note": "No recording for this sheet."}, (run.stdout + run.stderr)[:300])
+        # recattach, 17 December 2026: a sheet with none now shows its line with Add a recording, and one found offers Replace
+        check("158, 17 October, recattach 17 December: in node, nothing shows while the recording is looked for, a sheet with none "
+              "says No recording for this sheet with Add a recording, a press on a timecode says that line, a recording found "
+              "shows the player with Replace recording, and a failure shows nothing",
+              o.get("looking") == {"wrap": False, "bar": False, "note": "", "rec": ""}
+              and o.get("none") == {"wrap": True, "bar": False, "note": "No recording for this sheet.", "rec": "Add a recording…"}
+              and o.get("said") == ["No recording for this sheet."]
+              and o.get("found") == {"wrap": True, "bar": True, "note": "Wren.m4a", "rec": "Replace recording…"}
+              and o.get("failed") == {"wrap": False, "bar": False, "note": "No recording for this sheet.", "rec": ""}, (run.stdout + run.stderr)[:300])
 
     # the participant is they in the guidance and in every prompt the screen shows
     guidance_md = read(support.source("apps/idiograph/guidance.md"))

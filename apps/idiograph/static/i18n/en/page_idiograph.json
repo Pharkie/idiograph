@@ -542,6 +542,7 @@
   "page_idiograph.cards_more.speakers": "Speakers",
   "page_idiograph.cards_more.choose": "Choose",
   "page_idiograph.cards_more.offset_seconds_plus_minus": "Offset in seconds, plus or minus",
+  "page_idiograph.cards_more.offset_seconds": "Offset (seconds)",
   "page_idiograph.cards_more.timepoint": "Timepoint",
   "page_idiograph.cards_more.make": "Make",
   "page_idiograph.cards_more.project": "Project",
