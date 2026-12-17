@@ -62,11 +62,63 @@ def drive(base: Path, root: Path, cfg: Path, node: str, chrome: Path, shot: Path
         return {"unreadable": (ran.stdout + ran.stderr)[-1000:], "errors": ["no report"]}
 
 
+def turn_edit_hint(base: Path):
+    """`turn edit` of words, with a copy that cannot be read, names copies refresh for the case in its lines and its answer,
+    through the command line and the MCP server, and a correction every copy took names no such op (idg-v0y)."""
+    import server as server_mod
+    # `turn edit` of words, with a copy that cannot be read, names copies refresh for the case in its lines and its answer
+    # (idg-v0y); the same through the MCP server, and a write every copy took names no such op
+    import agent_changes
+    import agent_log
+    import cli
+    import mcp_server
+    import workbook as wb
+    drill = base
+    shutil.rmtree(drill, ignore_errors=True)
+    root2, cfg2 = make_project(drill, server_mod)
+    gets_file = root2 / "idiograph-gets.json"
+    kept_ops, kept_log = agent_changes.ALL_OPS, os.environ.get(agent_log.PLACE)
+    held_server = (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH)
+    agent_changes.ALL_OPS = None
+    os.environ[agent_log.PLACE] = str(drill / "agent-log.json")
+    try:
+        server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = str(root2), cfg2
+        book = next((root2 / "Rowan").glob("*.xlsx"))
+        got = wb.read_case(book)
+        turn = next(r for s in got["sheets"] for r in s["rows"] if s["name"] == "Initial" and r.get("text"))
+
+        def edit(words, *extra):
+            return cli.run(["--config", str(cfg2), "--root", str(root2), *extra, "turn", "edit", "Rowan", "Initial", str(turn["row"]),
+                            "--text", words, "--note", "Correct a word", "--tool", "Claude Code"])
+
+        good = edit(turn["text"] + " Indeed.")
+        gets_file.write_text("{ not a project file", encoding="utf-8")
+        code, out, err = edit(turn["text"] + " Indeed. Truly.")
+        code_json, out_json, _ = edit(turn["text"] + " Indeed. Truly. Really.", "--json")
+        mcp = mcp_server.Server(root=str(root2), config=str(cfg2))
+        said = mcp.call(mcp.by_name["turn_edit"], {"case": "Rowan", "sheet": "Initial", "row": int(turn["row"]),
+                                                   "text": turn["text"] + " Indeed. Truly. Really. Yes.", "request": "Correct a word"})
+        hint = 'Run copies refresh --case "Rowan" to bring the copies in line.'
+        check("481: the command line's answer to words corrected over a copy that did not follow names copies refresh for the case",
+              code == 0 and hint in out and out.index("did not take") < out.index(hint), str((code, out[-500:], err)))
+        check("481: and so does its JSON answer, in copies_hint, and the MCP server's",
+              hint in str(json.loads(out_json).get("copies_hint")) and hint in str(said), str((out_json[-300:], str(said)[-400:])))
+        check("481: a correction every copy took names no such op", good[0] == 0 and "copies refresh" not in good[1], good[1][-300:])
+    finally:
+        server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = held_server
+        agent_changes.ALL_OPS = kept_ops
+        if kept_log is None:
+            os.environ.pop(agent_log.PLACE, None)
+        else:
+            os.environ[agent_log.PLACE] = kept_log
+
+
 def test_refresh_copies_toast(scratch: Path):
     print("\n481. Refresh copies on the save line: a copy that could not take a new statement says so with no agent's op "
           "named, and the button brings the participant's copies in line and says what it did (agentonly, idg-b9u)")
     import server as server_mod
 
+    turn_edit_hint(scratch / "refresh-copies-481-edit")
     node, chrome = shutil.which("node"), support.browser()
     if not node or not chrome or not support.source("packaging/motion/chrome.mjs").is_file():
         skip("481: the Refresh copies button in a real browser", "no node or Chromium browser on this computer")

@@ -735,7 +735,8 @@ LGETs' copies as a shift of that one row does, the row's lines and each end of a
 counts their lines, so the participant still reads in. A copy that cannot follow (a file that is malformed or not yet
 fetched, or the GETs board another member of a Working together project writes) never refuses the correction: the
 workbook is saved, the other copies follow, and the answer names each that did not under `copies.failed`, the
-participant reading changed until `copies refresh` or a take. The dry run says the same for a timecode.
+participant reading changed until `copies refresh` or a take. Where a copy did not follow, for words or a timecode, the answer also gives `copies_hint`, its last line,
+`Run copies refresh --case "<case>" to bring the copies in line.`, since an agent has no Refresh copies button (idg-v0y). The dry run names the copies that would not follow a timecode, with no hint, as nothing is written.
 Words corrected move the copies' spans too (21 November): a quote that takes in the passages beside its own is
 placed by their words, so once the workbook is saved each copy's line holding a span, or a quote of two pieces or
 more, is read again and takes the span and time a fresh read gives, counted in the same `copies`, alone or with

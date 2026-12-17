@@ -121,6 +121,19 @@ def test_board_find(scratch: Path):
     check("470: Next moves the one in turn through the cards found, in order and round, Previous goes back, Enter steps too and "
           "Shift + Enter back, and the canvas pans to each",
           step["ats"] == step["want"] and step["panned"] and step["enter"] == step["wantEnter"], step)
+    follows, table_rows = step.get("follows") or [], s.get("tableRows") or []
+    check("470: the results list's current row follows Next and Previous on the canvas, one row marked and it is the card the board "
+          "outlines (idg-ald)",
+          len(follows) >= 3 and all(f["rows"] == 1 and f["row"] == f["card"] for f in follows if f["listed"]) and any(f["listed"] for f in follows),
+          follows)
+    check("470: and in Table view the list's current row goes with the row in turn", len(table_rows) == 3
+          and all(f["rows"] == 1 and f["row"] == f["card"] for f in table_rows if f["listed"]) and any(f["listed"] for f in table_rows), table_rows)
+    gm, rd = s.get("getsMatch") or {}, s.get("redraw") or {}
+    check("470: on a GETs board a result is the statement card's passage by its participant's name and its place, which the "
+          "list's row goes by (idg-ald, review of 17 December)",
+          gm.get("same") is True and gm.get("other") is False and gm.get("line") is False, gm)
+    check("470: a redraw of the board does not move the list's row back from the one the person arrowed to",
+          rd.get("listed") and rd.get("rows", 0) > 1 and rd.get("at") == rd.get("keep") and rd.get("on") == rd.get("keep"), rd)
     gone = s["gone"]
     check("470: Escape, the close button and a click outside each take the wash off the cards, and put the card away",
           all(g["wash"] == 0 and g["hidden"] for g in gone.values()) and set(gone) == {"escape", "close", "outside"}, gone)

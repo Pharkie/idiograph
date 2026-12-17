@@ -9772,7 +9772,7 @@ async function commit(row, advance) {
     const unadded = data.copies && Array.isArray(data.copies.unadded) && data.copies.unadded.length;
     // the participant is the one saved, not whichever is open when the button is pressed
     const savedPath = S.data.path;
-    pendingRefresh = failed.length && unadded ? savedPath : null;
+    pendingRefresh = failed.length && unadded ? { path: savedPath, said: failed.join(' ') } : null;
     if (pendingRefresh) say(failed.join(' '), 12000, () => refreshCopies(savedPath), t('distil.save.refresh_copies'));
     else if (failed.length) say(failed.join(' '), 9000);
     drawProgress();
@@ -10061,7 +10061,9 @@ function afterCommit(row) {
   let ahead = S.at + 1;
   while (ahead < S.stops.length && S.flat[S.stops[ahead]].other) ahead += 1;
   if (ahead < S.stops.length) { S.at = ahead; drawTurn(); flashCount(); }
-  else if (pendingRefresh) { const p = pendingRefresh; say(t('distil.move.was_last'), 12000, () => refreshCopies(p), t('distil.save.refresh_copies')); }
+  // the last passage says so beside the words of what the copies did not take, so the button stays with the line that says
+  // what it is for (idg-v0y)
+  else if (pendingRefresh) { const p = pendingRefresh; say(`${p.said} ${t('distil.move.was_last')}`, 12000, () => refreshCopies(p.path), t('distil.save.refresh_copies')); }
   else say(t('distil.move.was_last'));
   closeLeftRounds();
 }

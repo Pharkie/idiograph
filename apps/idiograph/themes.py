@@ -3391,16 +3391,20 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
     return out
 
 
-def spaces_untouched(kept: dict, was: dict) -> dict:
+def spaces_untouched(kept: dict, was: dict, changed=()) -> dict:
     """`kept` as `normalise` left it, each label's title, note and description and each sticky note's text put back as
     `was`, the board as the file holds it, has it where the two differ only in runs of spaces, so a save never rewrites
-    what it did not change."""
+    what it did not change. `changed` names what the caller changed on purpose, each `(id, key)` with `key` one of
+    `label`, `note`, `description` or, for a sticky note, `text`: that one stays as `kept` has it, so a change of
+    spacing alone, which an agent's `retitle` can be, stands (idg-2dz)."""
     held = {str(g.get("id")): g for g in was.get("groups") or [] if isinstance(g, dict)}
     for g in kept.get("groups") or []:
         old = held.get(g["id"])
         if not old:
             continue
         for key, fold in (("label", spaces.one), ("note", spaces.lines), (DESCRIPTION, spaces.one)):
+            if (g["id"], key) in changed:
+                continue
             raw = old.get(key)
             one_line_key = key != "note"
             if isinstance(raw, str) and key in g and raw.strip() != g[key] and fold(raw) == g[key] \
@@ -3409,6 +3413,8 @@ def spaces_untouched(kept: dict, was: dict) -> dict:
     texts = {str(n.get("id")): n.get("text") for n in was.get("notes") or [] if isinstance(n, dict)}
     for n in kept.get("notes") or []:
         raw = texts.get(n["id"])
+        if (n["id"], "text") in changed:
+            continue
         if isinstance(raw, str) and raw != n["text"] and spaces.lines(raw.replace("\r\n", "\n").replace("\r", "\n")) == n["text"]:
             n["text"] = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
     return kept
@@ -3939,7 +3945,7 @@ def when_said(at: str, now: datetime | None = None, lang: str | None = None) -> 
     return i18n.t("themes.history.when", day=day, time=clock, lang=lang)
 
 
-def copy_into(source: dict, gid: str, target: dict) -> tuple[dict, str]:
+def copy_into(source: dict, gid: str, target: dict, ids_out: dict | None = None) -> tuple[dict, str]:
     """A theme of one board copied onto another, and the id it has there.
 
     A card exists once on a board, so nothing is duplicated: every card under the theme at any
@@ -3952,7 +3958,8 @@ def copy_into(source: dict, gid: str, target: dict) -> tuple[dict, str]:
     has never held comes with its words. The theme's sticky notes stay behind, since a note is his
     own word to himself on that board, and the target's own stay as they were, a note whose group
     the copy empties standing free. A statement on top of a stack brings its stack, the same
-    statements under it on the target, out of wherever the target held them.
+    statements under it on the target, out of wherever the target held them. `ids_out`, when given, is filled with
+    each label copied by its id on the source and the fresh id it has on the target.
     """
     src = normalise(source)
     tgt = normalise(target)
@@ -4016,6 +4023,8 @@ def copy_into(source: dict, gid: str, target: dict) -> tuple[dict, str]:
     for old in tree:
         n += 1
         ids[old] = f"g{n}"
+    if ids_out is not None:
+        ids_out.update(ids)
 
     drawn_src = layout_boxes(src)
     texts = {k: tgt["cards"][k]["text"] for k in keys}
@@ -5403,9 +5412,14 @@ def board_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = Fal
         # the revision's keys follow their words first, so a restore lands on the keys the workbook
         # holds now
         restored = json.loads(json.dumps(state_of(brought_up(revision["state"], read, board, board_history.number_of(revision)))))
+        file_spacing = json.loads(json.dumps({"groups": board.get("groups") or [], "notes": board.get("notes") or []}))
         for key in STATE_OPTIONAL:
             board.pop(key, None)
         board.update({key: restored[key] for key in STATE_KEYS if key in restored}, updated=when)
+        # each label and sticky note keeps the spacing it has in the revision, and one the revision holds folded, as it
+        # keeps its words, keeps the spacing the board had (idg-2dz)
+        spaces_untouched(board, revision["state"])
+        spaces_untouched(board, file_spacing)
         extra = {"revision": revision_summary(made), "restored": revision_summary(revision)}
     else:
         to = str(body.get("to") or "")
@@ -5426,10 +5440,18 @@ def board_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = Fal
                                                         when_at=revision["at"]) if revision
                                           else revision_name("before_copy", label=group["label"], board=name)),
                             at=when)
-        copied, new_id = copy_into(source, gid, follow(target, read["cards"], read["quotes"]))
+        # the spacing every label and sticky note holds, the target's own as the file has it and the copy's as it stands
+        # on its source, put back after the copy, which writes the whole target board folded (idg-2dz)
+        file_spacing = json.loads(json.dumps({"groups": target.get("groups") or [], "notes": target.get("notes") or []}))
+        raw_source = json.loads(json.dumps((revision["state"] if revision else board).get("groups") or []))
+        fresh_ids: dict = {}
+        copied, new_id = copy_into(source, gid, follow(target, read["cards"], read["quotes"]), fresh_ids)
         for key in ("notes", "ai", "quoted", "cut"):
             target.pop(key, None)
         target.update({key: copied[key] for key in STATE_KEYS if key in copied}, updated=when)
+        by_source = {str(g.get("id")): g for g in raw_source if isinstance(g, dict)}
+        file_spacing["groups"] += [dict(by_source[old], id=fresh) for old, fresh in fresh_ids.items() if old in by_source]
+        spaces_untouched(target, file_spacing)
         extra = {"revision": revision_summary(made),
                  "copied": {"label": group["label"], "group": new_id, "to": str(target.get("id")),
                             "to_name": str(target.get("name") or FIRST_NAME), "from": source_name}}

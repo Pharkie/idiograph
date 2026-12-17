@@ -44,6 +44,12 @@ def test_spaces(scratch: Path):
     check("468: one folds a line, line breaks and all, and lines keeps the line breaks",
           spaces.one("  a   b \n  c  ") == "a b c" and spaces.lines("  a   b  \n   c  d \n\n e  ") == "a b \n c d \n\n e", "")
 
+    # a run of spaces at the start of a line is closed up on the server and the page says so (idg-6z6)
+    header = (Path(__file__).resolve().parents[2] / "family" / "static" / "spaces.js").read_text(encoding="utf-8").split("(function", 1)[0]
+    check("468: the page's header and the server say alike what becomes of a line's indentation",
+          spaces.lines("  - item\n    - sub") == "- item\n - sub" and "start of a line is closed up" in header
+          and "indentation" not in header.replace("an indented list", ""), header[-400:])
+
     base = scratch / "spaces-468"
     shutil.rmtree(base, ignore_errors=True)
     root, config_file = make_project(base, server_mod)
@@ -151,6 +157,89 @@ def test_spaces(scratch: Path):
               codes.normal({"codes": [{"id": "c1", "name": "X", "description": "old  one"}]})["codes"][0]["description"] == "old  one", "")
         check("468: Trajectories' notes are not rewritten on a read",
               trajectories.normal({"note": "a   note"}).get("note") == "a   note", "")
+        # ── 5b. a board copied or restored, and an agent's change, never respace a label nobody touched (idg-2dz)
+        themes_file = themes.themes_path(book)
+        code, out, err = run("board", "duplicate", "Rowan", "v1", "--note", "Make it")
+        raw = json.loads(themes_file.read_text(encoding="utf-8"))
+        two = next((b["id"] for b in raw["boards"] if b["name"] == "Board 1 copy"), "")
+        spaced = {"g1": "Giving  her up,   and not knowing", "g2": "Still  holding   on", "g3": "The best  company he has had"}
+        for b in raw["boards"]:
+            for g in b["groups"]:
+                if b["id"] in ("v1", two) and g["id"] in spaced:
+                    g["label"] = spaced[g["id"]]
+                    g["note"] = "A  note   on " + g["id"]
+        themes_file.write_text(json.dumps(raw), encoding="utf-8")
+
+        def board_labels(bid: str, key: str = "label") -> dict:
+            held = json.loads(themes_file.read_text(encoding="utf-8"))
+            return {g["id"]: g.get(key) for g in next(b for b in held["boards"] if b["id"] == bid)["groups"]}
+
+        check("468: the board made to try on holds the double spaces a file can hold",
+              code == 0 and bool(two) and board_labels(two)["g2"] == spaced["g2"], (err, two, board_labels(two)))
+        themes.board_op(book, "copy", {"id": "v1", "to": two, "group": "g1"}, "Rowan")
+        after_copy = board_labels(two)
+        fresh = [g for g in after_copy if g not in ("g1", "g2", "g3") and after_copy[g] == spaced["g1"]]
+        check("468: a theme copied to another board leaves every label the target held as the file had it, notes too",
+              after_copy["g2"] == spaced["g2"] and after_copy["g3"] == spaced["g3"]
+              and board_labels(two, "note")["g2"] == "A  note   on g2", after_copy)
+        fid = fresh[0] if fresh else "g11"
+        check("468: and the theme copied has the spacing it had on its source",
+              len(fresh) == 1 and board_labels(two, "note")[fid] == "A  note   on g1", after_copy)
+        made_rev = themes.board_op(book, "revision", {"id": two, "name": "Try"}, "Rowan")["revision"]["id"]
+        ops_file = base / "ops-468.json"
+        ops_file.write_text(json.dumps({"request": "Retitle one", "operations": [{"op": "retitle", "label": fid, "title": "Another title"}]}), encoding="utf-8")
+        run("board", "apply", "Rowan", two, "--ops", str(ops_file))
+        check("468: an agent's change to one label leaves the spacing of every other label of the board",
+              board_labels(two)[fid] == "Another title" and board_labels(two)["g2"] == spaced["g2"]
+              and board_labels(two)["g3"] == spaced["g3"], board_labels(two))
+        themes.board_op(book, "restore", {"id": two, "revision": made_rev}, "Rowan")
+        restored = board_labels(two)
+        check("468: a board restored keeps the spacing of a label it held the same words in before, and the revision's own for the rest",
+              restored["g2"] == spaced["g2"] and restored["g3"] == spaced["g3"] and restored[fid] == "Giving her up, and not knowing", restored)
+        ops_file.write_text(json.dumps({"request": "Mend the spacing", "operations": [{"op": "retitle", "label": "g2", "title": "Still holding on"}]}), encoding="utf-8")
+        code, out, err = run("board", "apply", "Rowan", two, "--ops", str(ops_file))
+        held_now = board_labels(two)
+        check("468: an agent's retitle that changes spacing alone stands, and leaves the labels beside it as they were",
+              code == 0 and held_now["g2"] == "Still holding on" and held_now["g3"] == spaced["g3"], (err, out[:200], held_now))
+        check("468: and its answer says the spacing was closed up, not that the title was retitled as itself",
+              "closed up the spacing of 'Still holding on'" in json.loads(out)["said"]["untrusted_text"].replace("C", "c", 1) and "retitled" not in json.loads(out)["said"]["untrusted_text"], json.loads(out).get("said"))
+        said_again = mcp.call(mcp.by_name["board_apply"], {"case": "Rowan", "board": two, "request": "Mend the spacing of the next",
+                                                           "operations": [{"op": "retitle", "label": "g3", "title": "The best company he has had"}]})
+        held_now = board_labels(two)
+        check("468: the same through the MCP server, and the label it left alone stays",
+              held_now["g3"] == "The best company he has had" and held_now[fid] == "Giving her up, and not knowing" and held_now["g2"] == "Still holding on", (held_now, str(said_again)[:200]))
+        # a sticky note's spacing alone, in a change with another operation, stands and the answer is true to it
+        raw = json.loads(themes_file.read_text(encoding="utf-8"))
+        target = next(b for b in raw["boards"] if b["id"] == two)
+        target.setdefault("notes", []).append({"id": "n77", "text": "Sticky  with   gaps", "x": 40, "y": 40, "colour": "yellow"})
+        target.setdefault("notes", []).append({"id": "n78", "text": "Kept  as   it is", "x": 400, "y": 40, "colour": "yellow"})
+        themes_file.write_text(json.dumps(raw), encoding="utf-8")
+
+        def sticky_texts() -> dict:
+            held = json.loads(themes_file.read_text(encoding="utf-8"))
+            return {n["id"]: n.get("text") for n in next(b for b in held["boards"] if b["id"] == two).get("notes") or []}
+
+        ops_file.write_text(json.dumps({"request": "Mend a sticky note", "operations": [
+            {"op": "sticky_text", "id": "n77", "text": "Sticky with gaps"}]}), encoding="utf-8")
+        code, out, err = run("board", "apply", "Rowan", two, "--ops", str(ops_file))
+        kept_texts = sticky_texts()
+        check("468: an agent's sticky_text that changes spacing alone stands, says so, and leaves the note beside it as it was",
+              code == 0 and json.loads(out).get("changed") is not False and kept_texts.get("n77") == "Sticky with gaps"
+              and kept_texts.get("n78") == "Kept  as   it is", (err, out[:300], kept_texts))
+        check("468: and its answer says the sticky note's spacing was closed up, not that it was left as it was",
+              "closed up the spacing of sticky note n77" in json.loads(out)["said"]["untrusted_text"].lower() and "as it was, since" not in out, json.loads(out).get("said"))
+        # words sent back exactly as board show gives them are no change: a note held with a trailing space and a line break
+        raw = json.loads(themes_file.read_text(encoding="utf-8"))
+        next(b for b in raw["boards"] if b["id"] == two)["notes"].append({"id": "n79", "text": "Plan\r\nNext ", "x": 800, "y": 40, "colour": "yellow"})
+        themes_file.write_text(json.dumps(raw), encoding="utf-8")
+        ops_file.write_text(json.dumps({"request": "Same words", "operations": [{"op": "sticky_text", "id": "n79", "text": "Plan\nNext"}]}), encoding="utf-8")
+        code, out, err = run("board", "apply", "Rowan", two, "--ops", str(ops_file))
+        check("468: a sticky note's words sent back as they were shown are no change and write nothing",
+              code == 0 and json.loads(out).get("changed") is False and sticky_texts().get("n79") == "Plan\r\nNext ", (err, out[-700:], sticky_texts()))
+        ops_file.write_text(json.dumps({"request": "Mend the spacing", "operations": [{"op": "retitle", "label": "g2", "title": "Still holding on"}]}), encoding="utf-8")
+        code, out, err = run("board", "apply", "Rowan", two, "--ops", str(ops_file))
+        check("468: a retitle that reads as the file already does still says nothing to change",
+              code == 0 and json.loads(out).get("changed") is False, (err, out[:200]))
     finally:
         server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = held_server
         agent_changes.ALL_OPS = kept[0]

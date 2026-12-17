@@ -46,6 +46,7 @@
     "one": "{count} label",
     "other": "{count} labels"
   },
+  "themes_ai.change.respaced": "closed up the spacing of '{label}'",
   "themes_ai.change.retitled": "retitled '{label}' as '{title}'",
   "themes_ai.change.note_rewrote": "rewrote the note on '{label}'",
   "themes_ai.change.note_off": "took the note off '{label}'",

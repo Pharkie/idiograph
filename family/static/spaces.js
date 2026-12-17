@@ -5,7 +5,8 @@
    dictation) is put in with its runs of spaces closed up, through the editing API so Undo keeps working. The field's
    value is never assigned, so nothing the person did not type is touched, a deletion is never second-guessed and old
    double spaces already in a field stay until that field is written. A space typed before a space, or over a
-   selection, goes in as ever. Line indentation, no-break spaces and tabs are left as they are. A field whose text is
+   selection, goes in as ever. A run of spaces at the start of a line is closed up like any other (the server's `lines`
+   does the same, so an indented list keeps one space of indent); no-break spaces and tabs are left as they are. A field whose text is
    the source or a thing searched for, or is not words at all, keeps what is typed: the transcript's editor, Find and
    Find and replace, searches, a path or address, a key, an AI's prompt, a number, an email (SPACES_KEEP, or
    `data-spaces="keep"` on a field or its box). */

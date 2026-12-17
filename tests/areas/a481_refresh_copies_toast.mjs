@@ -127,6 +127,17 @@ try {
     return { text: el.textContent, button: button ? button.textContent : null };
   });
   c('on the last passage the Refresh copies button stays beside the "was last" line', /last passage/.test(last.text) && last.button === 'Refresh copies', last);
+  c('and the line keeps the words of what the copy did not take, before "was last"', last.text.includes('does not hold it yet') && last.text.indexOf('does not hold it yet') < last.text.indexOf('last passage'), last);
+  if (shotPath) {
+    await p.evaluate((band) => {
+      const el = document.createElement('div');
+      el.textContent = band;
+      el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#1d2b3a;color:#fff;padding:10px 16px;font:15px/1.35 system-ui,sans-serif';
+      document.body.appendChild(el);
+    }, 'Check: the line on the last passage, after a save whose copy did not take the statement, says what failed and then that it was the last passage, with the Refresh copies button.');
+    await p.shot(shotPath.replace(/\.png$/, '-last.png'));
+    await p.evaluate(() => { const band = document.body.lastChild; if (band && band.style.position === 'fixed') band.remove(); });
+  }
 
   out.finished = true;
   out.errors = p.errors;

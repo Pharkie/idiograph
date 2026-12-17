@@ -6024,7 +6024,7 @@ function thFindRedraw() {
   if (typeof searchBoardSync === 'function') searchBoardSync();
 }
 
-/* The Search card's words on the board in front: the cards they find washed, and `{ n, line }` for the card's line,
+/* The Search card's words on the board in front: the cards they find washed, and `{ n, line, is }` for the card's line and, for the card in turn, `is`, which tells the list's row for it,
    or null when no board is in front or no words are typed. A null `q` is the card put away, the wash taken off. */
 function thFindBoard(here, q, opts, forms) {
   if (!here || (here.screen !== 'pets' && here.screen !== 'gets')) { if (TH.find) { TH.find = null; thFindApply(); } return null; }
@@ -6041,7 +6041,24 @@ function thFindBoard(here, q, opts, forms) {
   const line = !n ? t('distil.search.cards_none')
     : f.at >= 0 ? t('distil.search.cards_at', { at: f.at + 1, n })
       : n === 1 ? t('distil.search.cards_one') : t('distil.search.cards_many', { n });
-  return { n, line };
+  const now = f.at >= 0 ? f.shown[f.at] : null;
+  return { n, line, key: now, is: now ? (r) => thFindIsResult(r, now) : null };
+}
+
+/* Whether a result of the Search card's list is the statement the card `key` holds, on the board in front: a PETs card's key
+   is `<sheet>:<row>:<line>` and the result a statement of this participant's workbook at that line, a GETs card's is
+   `<case>/es/<line>` and the result one of that participant's (idg-ald). */
+function thFindIsResult(r, key) {
+  const go = r && r.go;
+  if (!go || r.kind !== 'statement' || go.field !== 'es') return false;
+  const line = `${go.sheet}:${go.row}:${go.line}`;
+  const slash = String(key).indexOf('/es/');
+  // a PETs card is one participant's, the one whose path the board is open on, which a result carries in `go.path`
+  if (slash < 0) return key === line && (!go.path || !TH.path || go.path === TH.path);
+  // a GETs card names its participant, and a result gives the name the board shows (`case`)
+  const card = TH.v.cards[key] || {};
+  const names = [card.who, card.case, String(key).slice(0, slash)].filter(Boolean);
+  return String(key).slice(slash + 4).split('/')[0] === line && names.includes(r.case);
 }
 
 /* The view moved to the next or previous card found, and the one in turn marked: the canvas panned to it at the zoom

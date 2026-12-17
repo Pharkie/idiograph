@@ -223,11 +223,38 @@ function searchBoardSync() {
   $('search-board-n').textContent = out.line;
   $('search-prev').disabled = !out.n;
   $('search-next').disabled = !out.n;
+  // the list's current row is the card the board stands on (idg-ald)
+  // only when the card in turn is another than the last sync saw, so a redraw of the board never undoes the arrowing
+  if (!out.is) SEARCH.synced = null;
+  else if (out.key !== SEARCH.synced) { SEARCH.synced = out.key; searchListTo(out.is); }
+}
+
+/* The results list's current row moved to the first result `is` says is the card the board stands on, as Previous and Next on
+   the board move from one card found to the next, so the list and the count say the same card. A card the list holds no
+   row for leaves the row where it was. */
+function searchListTo(is) {
+  const list = (SEARCH.data && SEARCH.q.trim() && SEARCH.data.results) || [];
+  const n = list.findIndex((r) => is(r));
+  if (n < 0 || n === SEARCH.at) return;
+  SEARCH.at = n;
+  searchMarkAt();
+}
+
+/* the row at SEARCH.at marked as the current one, and kept in sight in the list */
+function searchMarkAt() {
+  for (const el of $('search-list').querySelectorAll('.search-hit')) {
+    const on = Number(el.dataset.n) === SEARCH.at;
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-selected', String(on));
+    if (on) el.scrollIntoView({ block: 'nearest' });
+  }
+  $('search-text').setAttribute('aria-activedescendant', SEARCH.at >= 0 ? `search-hit-${SEARCH.at}` : '');
 }
 
 /* Previous or Next card, the view moved to it, by the board's own script */
 function searchBoardStep(delta) {
   const own = SEARCH.here ? familyApp(SEARCH.here.screen) : null;
+  SEARCH.synced = null;
   if (own && own.searchBoardStep) own.searchBoardStep(SEARCH.here, delta);
 }
 
@@ -292,6 +319,7 @@ function searchRun(now = false) {
     SEARCH.data = data;
     SEARCH.at = data.results.length && SEARCH.q.trim() ? 0 : -1;
     SEARCH.walked = false;
+    SEARCH.synced = null;
     searchDraw();
     searchBoardSync();
   };
@@ -520,13 +548,7 @@ function searchStep(delta) {
   if (!list.length) return;
   SEARCH.walked = true;
   SEARCH.at = SEARCH.at < 0 ? (delta > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, SEARCH.at + delta));
-  for (const el of $('search-list').querySelectorAll('.search-hit')) {
-    const on = Number(el.dataset.n) === SEARCH.at;
-    el.classList.toggle('on', on);
-    el.setAttribute('aria-selected', String(on));
-    if (on) el.scrollIntoView({ block: 'nearest' });
-  }
-  $('search-text').setAttribute('aria-activedescendant', `search-hit-${SEARCH.at}`);
+  searchMarkAt();
 }
 
 /* Replace in the transcript: the card put away and Find and replace opened with the words typed. */

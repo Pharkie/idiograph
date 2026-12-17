@@ -110,13 +110,39 @@ try {
   await until('stepping ready', () => !document.getElementById('search-next').disabled && document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
   const total = (await card()).canvas;
   const at = () => p.evaluate(() => ({ at: TH.find.at, view: [Math.round(TH.view.x), Math.round(TH.view.y)], now: document.querySelectorAll('#th-world .find-now').length, said: document.getElementById('search-board-n').textContent }));
+  // the results list's current row is the card the board stands on, after each Next and Previous (idg-ald)
+  const rowNow = () => p.evaluate(() => {
+    const on = document.querySelector('#search-list .search-hit.on');
+    const r = on && SEARCH.data.results[Number(on.dataset.n)];
+    const line = (x) => (x && x.kind === 'statement' && x.go ? `${x.go.sheet}:${x.go.row}:${x.go.line}` : null);
+    const card = TH.find.shown[TH.find.at];
+    return { card, row: line(r), rows: document.querySelectorAll('#search-list .search-hit.on').length, listed: SEARCH.data.results.filter((x) => line(x) === card).length };
+  });
+  const follows = [];
   const ats = [], views = [];
-  const next = async (n) => { await p.evaluate(() => document.getElementById('search-next').click()); await until('step', (w) => TH.find.at === w, n); const a = await at(); ats.push(a.at); views.push(a.view.join(',')); return a; };
+  const next = async (n) => { await p.evaluate(() => document.getElementById('search-next').click()); await until('step', (w) => TH.find.at === w, n); const a = await at(); ats.push(a.at); views.push(a.view.join(',')); follows.push(await rowNow()); return a; };
   await next(0);
   if (total > 1) await next(1);
-  const prev = async (n) => { await p.evaluate(() => document.getElementById('search-prev').click()); await until('back', (w) => TH.find.at === w, n); const a = await at(); ats.push(a.at); return a; };
+  const prev = async (n) => { await p.evaluate(() => document.getElementById('search-prev').click()); await until('back', (w) => TH.find.at === w, n); const a = await at(); ats.push(a.at); follows.push(await rowNow()); return a; };
   await prev(0);
   await prev(total - 1);
+  // a redraw of the board does not move the list's row back from where the person put it (review, 17 December)
+  out.redraw = await p.evaluate(() => {
+    const ns = [...document.querySelectorAll('#search-list .search-hit')].map((e) => Number(e.dataset.n));
+    const was = SEARCH.at, wasFind = TH.find.at;
+    // a card in turn the list holds a row for, the list taken to it, then the person arrows to another row and the board redraws
+    const at = TH.find.shown.findIndex((k) => SEARCH.data.results.some((r) => thFindIsResult(r, k)));
+    if (at < 0) return { rows: ns.length, listed: false };
+    TH.find.at = at; SEARCH.synced = null; searchBoardSync();
+    const row = SEARCH.at;
+    const keep = ns.find((n) => n !== row);
+    SEARCH.at = keep; searchMarkAt();
+    thFindRedraw();
+    const on = document.querySelector('#search-list .search-hit.on');
+    const got = { rows: ns.length, listed: true, row, keep, at: SEARCH.at, on: on ? Number(on.dataset.n) : null };
+    TH.find.at = wasFind; SEARCH.at = was; searchMarkAt();
+    return got;
+  });
   const wantAts = total > 1 ? [0, 1, 0, total - 1] : [0, 0, 0];
   const enters = [];
   await p.evaluate(() => document.getElementById('search-text').focus());
@@ -127,6 +153,7 @@ try {
   // the one in turn is panned to: its card sits inside the stage
   out.step.inView = await p.evaluate(() => { const el = document.querySelector('#th-world .find-now'); const r = el.getBoundingClientRect(); const s = document.getElementById('th-stage').getBoundingClientRect(); return r.left >= s.left - 2 && r.right <= s.right + 2 && r.top >= s.top - 2 && r.bottom <= s.bottom + 2; });
   out.step.panned = out.step.panned && out.step.inView;
+  out.step.follows = follows;
 
 
   // only the matched letters are marked inside a card (find, idg-huy, 14 December 2026): "regre" in "Regretting", no wash over the text
@@ -164,6 +191,16 @@ try {
   await until('table marked', () => document.querySelectorAll('#th-table .find-hit .tb-words mark').length > 0);
   await p.evaluate(() => { document.getElementById('search-next').click(); });
   await until('table in turn', () => document.querySelectorAll('#th-table .find-now').length > 0);
+  // Next once more and once back in the Table: the list's row goes with it there too
+  const tableRows = [await rowNow()];
+  const was = await p.evaluate(() => TH.find.at);
+  await p.evaluate(() => { document.getElementById('search-next').click(); });
+  await until('table next', (w) => TH.find.at !== w, was);
+  tableRows.push(await rowNow());
+  await p.evaluate(() => { document.getElementById('search-prev').click(); });
+  await until('table back', (w) => TH.find.at === w, was);
+  tableRows.push(await rowNow());
+  out.tableRows = tableRows;
   out.regreTable = await p.evaluate(() => {
     const rows = [...document.querySelectorAll('#th-table .find-hit')];
     const clear = (bg) => bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent';
@@ -240,6 +277,18 @@ try {
   await type(gstem);
   await until('GETs washed', () => document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
   out.gets = { kinds: g.kinds, word: g.word, stem: gstem, onCanvas: (await card()).canvas };
+  // and a result is the passage of a GETs board's statement card by its participant's name and its place: the demo's GETs board
+  // holds PETs cards alone, so a statement card is made up in the page's own cards for the matcher the list's row goes by
+  // (idg-ald, review of 17 December: the matcher read a path no result carries, so the list never followed on GETs boards)
+  out.getsMatch = await p.evaluate(() => {
+    const who = Object.values(TH.v.cards).map((c) => c && c.who).find(Boolean) || 'Mabel';
+    const key = `${who}/es/Initial:23:0`;
+    TH.v.cards[key] = { key, kind: 'es', case: who, who, text: 'a passage', x: 0, y: 0 };
+    const hit = (extra) => thFindIsResult(Object.assign({ kind: 'statement', case: who, sheet: 'Initial', go: { screen: 'statements', sheet: 'Initial', row: 23, line: 0, field: 'es' } }, extra), key);
+    const out = { who, same: hit({}), other: hit({ case: who + ' Other' }), line: hit({ go: { screen: 'statements', sheet: 'Initial', row: 24, line: 0, field: 'es' } }) };
+    delete TH.v.cards[key];
+    return out;
+  });
   await key('Escape');
   out.errors = p.errors.slice(0, 3);
 } catch (e) {

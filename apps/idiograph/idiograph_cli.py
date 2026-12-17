@@ -64,6 +64,7 @@ import project_pack as pack_mod
 import review as review_mod
 import rounds as rounds_mod
 import server as srv
+import spaces as spaces_mod
 import statement_prompts as prompts
 import table_import as table_mod
 import themes
@@ -5750,7 +5751,7 @@ def run_stickies(landed: dict, ops: list, refs: dict, resolve, problems: list, h
             if not words:
                 problems.append(i18n.t("cli.sticky.no_words", n=n))
                 continue
-            if words == note.get("text"):
+            if words == themes.sticky_words(note.get("text")):
                 said.append(i18n.t("cli.sticky.text_same", id=note_id))
             else:
                 note["text"] = words
@@ -5781,6 +5782,34 @@ def run_stickies(landed: dict, ops: list, refs: dict, resolve, problems: list, h
             out.append({"op": "sticky_move", "id": note_id, "text": note["text"], "colour": note["colour"],
                         "group": note.get("in"), "x": note["x"], "y": note["y"]})
     return landed, said, out
+
+
+def spacing_edits(board: dict, applied: list, stickies: list = ()) -> set:
+    """The `(label id, key)` of each retitle, note and describe, and the `(note id, "text")` of each `sticky_text`, of a change that alters the spacing of the words the file
+    holds and nothing else, as `themes.spaces_untouched` takes them, so the change stands as it was asked (idg-2dz). A
+    reader folds every run of spaces, so an agent cannot see the old spacing, and such an edit is the only way it
+    mends it."""
+    held = {str(g.get("id")): g for g in board.get("groups") or [] if isinstance(g, dict)}
+    keys = {"retitle": ("label", "title", spaces_mod.one), "note": ("note", "note", spaces_mod.lines),
+            "describe": (themes.DESCRIPTION, "description", spaces_mod.one)}
+    out = set()
+    for a in applied:
+        kind = a.get("op")
+        if kind not in keys or str(a.get("label")) not in held:
+            continue
+        key, field, fold = keys[kind]
+        raw = held[str(a["label"])].get(key)
+        new = fold(a.get(field)) if isinstance(a.get(field), str) else None
+        if isinstance(raw, str) and new is not None and raw.strip() != new and fold(raw) == new:
+            out.add((str(a["label"]), key))
+    texts = {str(n.get("id")): n.get("text") for n in board.get("notes") or [] if isinstance(n, dict)}
+    for a in stickies:
+        raw = texts.get(str(a.get("id")))
+        if a.get("op") == "sticky_text" and isinstance(raw, str) and isinstance(a.get("text"), str):
+            # the words as `board show` gave them: the ends stripped and line breaks plain, so sending those back is no change
+            if raw.replace("\r\n", "\n").replace("\r", "\n").strip() != a["text"] and themes.sticky_words(raw) == a["text"]:
+                out.add((str(a["id"]), "text"))
+    return out
 
 
 def cmd_board_apply(p: Project, args) -> tuple:
@@ -5852,6 +5881,16 @@ def cmd_board_apply(p: Project, args) -> tuple:
         landed, stacked_said = run_stacks(landed, stacking, read, keys, sids, problems, refs, label_aside)
         stacked_said += take_emptied(landed, held)
         landed, sticky_said, sticky_out = run_stickies(landed, stickying, refs, lambda name: statement_key(name, read, keys), problems)
+        # a reader folds every run of spaces, so the writing of the whole board must not: each label and sticky note the
+        # change did not touch keeps the spacing the file holds, and a change of the spacing alone stands (idg-2dz)
+        respaced = spacing_edits(board, applied, sticky_out)
+        # a sticky note whose words read as before but whose spacing the file closes up is not "left as it was"
+        for nid in [k for k, key in respaced if key == "text"]:
+            sticky_said = [i18n.t("cli.sticky.text_spacing", id=nid) if x == i18n.t("cli.sticky.text_same", id=nid) else x
+                           for x in sticky_said]
+        # and a retitle that restates a title as shown closes up its spacing, which the answer says
+        words = [dict(a, respaced=True) if a.get("op") == "retitle" and (str(a.get("label")), "label") in respaced else a
+                 for a in words]
         landed, ordered = run_orders(landed, orders, refs, lambda name: statement_key(name, read, keys), sids, problems)
         titles = lambda k: (f"'{next(g['label'] for g in landed['groups'] if g['id'] == k)}'"
                             if any(g["id"] == k for g in landed["groups"]) else pair(k, sids))
@@ -5870,9 +5909,11 @@ def cmd_board_apply(p: Project, args) -> tuple:
         # and every place on the board reads as it did, but where an order or a tool set it, what came in from
         # elsewhere reading last, in the order the change named it (agentorder, 10 November 2026)
         landed, _kept = themes.keep_order(followed, landed, wanted, named_in(plain))
-        stuck = json.dumps(landed.get("notes") or [], sort_keys=True) != json.dumps(followed.get("notes") or [], sort_keys=True)
+        # a note held with an end or a line break the reader never saw is the same words, so it is not a change of its own
+        shown = lambda notes: json.dumps([dict(n, text=themes.sticky_words(n.get("text"))) for n in notes or [] if isinstance(n, dict)], sort_keys=True)
+        stuck = shown(landed.get("notes")) != shown(followed.get("notes"))
         if (not structural and not unloosed and not any(o["moved"] for o in ordered) and not stacked_said
-                and not removed and not laid and not stuck):
+                and not removed and not laid and not stuck and not respaced):
             text = i18n.t("cli.said.nothing_to_change_already_reads_that", name=followed['name'])
             return {"case": b["case"], "board": followed["id"], "changed": False, "said": text}, [text]
         parts = list(removed_said)
@@ -5887,7 +5928,7 @@ def cmd_board_apply(p: Project, args) -> tuple:
         reasons = reasons_after(landed, ops, followed)
         landed["ai"] = {"discarded": reasons} if reasons else {}
         landed["quoted"] = themes_ai.quoted_of(landed["picks"], read["quotes"])
-        landed = themes.normalise(landed)
+        landed = themes.spaces_untouched(themes.normalise(landed), board, respaced)
         revision = themes_ai.revision_name(request)
         shown_orders = [{"under": o["under"], "order": [sids.get(m, m) for m in o["order"]],
                          "moved": [sids.get(m, m) for m in o["moved"]], "how": o["how"], "arranged": o["arranged"]}
@@ -8696,6 +8737,12 @@ def cmd_turn_edit(p: Project, args) -> tuple:
         lines = [i18n.t("cli.turn_edit.done_words", where=where)]
     if done["dropped"]:
         lines.append(i18n.t("cli.turn_edit.dropped_its_words_gone", highlights=i18n.t("cli.n.highlight", n=len(done['dropped']))) + ", ".join(f'"{d}"' for d in done["dropped"]) + ".")
+    # a copy that did not take the quotes' new spans reads the participant as changed until `copies refresh`, which the page's
+    # line leaves to its button, so an agent's answer names the op, as `turn write` does (idg-v0y)
+    if (done.get("copies") or {}).get("failed"):
+        hint = i18n.t("cli.turn_edit.copies_refresh_hint", case=b["case"])
+        answer["copies_hint"] = hint
+        followed.append(hint)
     return answer, lines + followed
 
 

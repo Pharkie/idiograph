@@ -1069,7 +1069,9 @@ def change_line(applied: list[dict], before: dict) -> str:
     said = []
     for op in applied:
         kind = op["op"]
-        if kind == "retitle":
+        if kind == "retitle" and op.get("respaced"):
+            said.append(i18n.t("themes_ai.change.respaced", label=name(op["label"])))
+        elif kind == "retitle":
             said.append(i18n.t("themes_ai.change.retitled", label=name(op["label"]), title=op["title"]))
             titles[op["label"]] = op["title"]
         elif kind == "note":

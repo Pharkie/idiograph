@@ -3,7 +3,8 @@ maximum"). The server's one rule for what a person writes: a run of spaces is on
 the page holds the same rule in `family/static/spaces.js`. A line break is not a space and stays. It is never
 applied to a transcript as imported (the source), nor to a Find or Replace field.
 
-`one` is for a field of one line, `lines` for a field of several (its line breaks kept, the ends of the whole stripped).
+`one` is for a field of one line, `lines` for a field of several (its line breaks kept, the ends of the whole stripped, and
+a run of spaces at the start of a line closed up to one space like any other, so an indent is one space: idg-6z6).
 """
 from __future__ import annotations
 
