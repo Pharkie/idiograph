@@ -53,8 +53,10 @@
   "agentchanges.removed": "Removed from Idiograph's list. Its folder is left as it is.",
   "agentchanges.export_replaced": "Export replaced {path}. The old file was moved to the {where}.",
   "agentchanges.export_replaced_at": "It is at {at}.",
+  "agentchanges.progress_aside_kept": "Its copy of the old file, {kept}, is in the participant's _Archive folder, and stays there if this is undone.",
   "agentchanges.undo.export_nothing": "{id} replaced a file with an export, which no restore point holds, so nothing was put back.",
   "agentchanges.undo.export_trash": "The old {path} is in the {where}{at}. Take it out of the {where} yourself.",
+  "agentchanges.undo.archive_stays": "The copy {kept} of the old progress file stays in the participant's _Archive folder, as an undo never touches an _Archive.",
   "agentchanges.removed_trash": "Removed from Idiograph. Its folder was moved to the {where}.",
   "agentchanges.n.changes": {
     "one": "{n} change",

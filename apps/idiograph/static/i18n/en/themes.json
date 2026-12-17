@@ -469,6 +469,7 @@
   "themes.exported": "Exported {name}",
   "themes.shared": "Shared {name}",
   "themes.no_notes": "This participant has no interviewer notes, so no notes file was written.",
+  "themes.export_earlier": "The earlier file of that name went to the {where}.",
   "themes.pdf.failed": "The PDF was not saved.",
   "themes.support.once_html": "Idiograph is free. If it helps your work, there are <a href=\"#\">ways to support it</a>.",
   "themes.print.blocked": "The browser kept the print view from opening. Let it open a tab, then try again.",

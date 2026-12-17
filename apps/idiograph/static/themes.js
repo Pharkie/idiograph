@@ -9780,7 +9780,7 @@ async function thExport(word = false) {
     // of their own beside the CSV, written by the statements' own export first, whose CSV the board's then takes
     // the place of, so the CSV is the board's as it always was
     const notes = !word && $('export-notes') && $('export-notes').checked
-      ? await api('/api/export', { path: TH.path, notes: true }) : null;
+      ? await api('/api/export', { path: TH.path, notes: true, csv: false }) : null;
     const data = await api('/api/themes-export', body);
     // a server from before the case-relative names sends the paths alone, and has no reveal
     const shown = data.shown || (data.paths || []).map((p) => `Working/${fileOf(p)}`);
@@ -9789,8 +9789,10 @@ async function thExport(word = false) {
     // the file Show in Finder shows, from the workbook's own folder, since these answers name the files as the
     // participant's folder holds them and never by the folder's own name (Working/<file>, or a Word document's name)
     const dir = String(TH.path || '').replace(/[^/\\]*$/, '');
+    // where an earlier file of the same name went, the Bin or the participant's _Archive folder (filesafe)
+    const gone = [...new Set((data.trashed || []).map((x) => x.where))];
     thExported({ shown, name: (data.version && data.version.name) || TH.meta.name, path: dir && shown.length ? dir + shown[0] : '',
-      word: word && TH.mode === 'pets' });
+      word: word && TH.mode === 'pets', kept: gone.length ? t('themes.export_earlier', { where: gone.join(', ') }) : '' });
   } catch (err) {
     exportFailed(err);
   }
@@ -9803,7 +9805,7 @@ async function thExport(word = false) {
 function thExported(info) {
   if (!info) { TH.exported = null; if (XN.info) exportNotice(null); return; }
   // the shared notice clears TH.exported whenever it shows or shuts, so it is set after
-  exportNotice({ what: info.name, shown: info.shown, path: info.path || '' });
+  exportNotice({ what: info.name, shown: info.shown, path: info.path || '', kept: info.kept || '' });
   TH.exported = info;
   if (info.word) thSupportOnce(info);
 }

@@ -24,6 +24,8 @@
   "trash.replace_failed": "The new {name} could not be written, so the old one was put back and nothing changed.",
   "trash.replace_failed_kept": "The new {name} could not be written, and the old one could not be put back. It is in the {where}{at}.",
   "trash.at": "at {at}",
+  "trash.earlier_draft_moved": "The earlier draft was already moved to the {where}{at}.",
+  "trash.archive_where": "_Archive folder",
   "trash.removal_unknown": "That removal is not on the list of recent removals by an agent, so nothing was put back.",
   "trash.put_back_by_hand": "{name}'s folder is in the {where}, but the system does not say where, so nothing was put back. Take it out of the {where} yourself, then add the project again.",
   "trash.put_back_gone": "The {where} no longer holds {name}'s folder, so nothing was put back.",

@@ -2,7 +2,9 @@
 file already there, outside the project or in it, goes to the Trash first and only then is the new file put in its place;
 a Trash that refuses leaves the old file untouched and the export refused; the replace is a line in the project's record
 of agents' changes naming the path and where the old file went; a dry run names the file it would replace and writes,
-moves and records nothing; a new file anywhere is written with no move to the Trash. On a copy of the demo, a scratch
+moves and records nothing; a new file anywhere is written with no move to the Trash. The same holds for the statements CSV
+and the PET draft, which write over their own earlier files by name, from the agents' commands and the screen's routes
+(filesafe, idg-64p3). On a copy of the demo, a scratch
 Trash and a scratch home, through the command line and MCP, and through the PDF and canvas writers directly."""
 from __future__ import annotations
 
@@ -364,6 +366,161 @@ def test_export_guard(scratch: Path):
             check("485: its undo-run puts the project's file back and says the old file is in the Bin, to take it out",
                   code == 0 and out.get("put_back", 0) + out.get("taken_away", 0) >= 1 and "Take it out of the" in said
                   and any("Mixed.docx" in t for t in out.get("in_trash") or []) and agent_changes.load_run(root, mix["id"]).get("undone"), said[:500])
+
+        # the statements CSV and the PET draft write over their own earlier files by name, so the invariant holds for them
+        # too, from the agents' commands and from the screen's routes (filesafe, idg-64p3)
+        import idiograph_routes as routes
+        work = root / "Rowan" / "Working"
+        book = root / "Rowan" / "Rowan - EN & ES.xlsx"
+        csv_file = work / "Rowan - All Experiential Statements.csv"
+        csv_file.write_bytes(b"MY EARLIER CSV")
+        before_bin, before_lines = binned(), len(record())
+        code, out, err = run("participant", "export", "Rowan")
+        old_csv = [bin_dir / n for n in binned() if (bin_dir / n).read_bytes() == b"MY EARLIER CSV"]
+        check("485: participant export over its CSV of the same name puts the earlier file in the Trash first, whole, and "
+              "writes the new one in its place", code == 0 and len(old_csv) == 1 and csv_file.read_bytes() != b"MY EARLIER CSV"
+              and csv_file.read_bytes().startswith(b"\xef\xbb\xbf") and not list(work.glob(".*.part")), err + json.dumps(out)[:300])
+        check("485: its answer says where the earlier CSV went and its line says the old file went to the Trash",
+              out.get("trashed", {}).get("where") == trash.where() and out["trashed"]["at"] == str(old_csv[0]),
+              json.dumps(out)[:400])
+        lines = record()
+        check("485: and the export is a line in the record of agents' changes naming the CSV and where it went",
+              len(lines) == before_lines + 1 and lines[-1].get("replaced")
+              and lines[-1]["replaced"][0]["path"].endswith("Rowan/Working/Rowan - All Experiential Statements.csv")
+              and lines[-1]["replaced"][0]["kept_at"] == str(old_csv[0]), json.dumps(lines[-1:])[:500])
+        before_bin = binned()
+        csv_file.unlink()
+        code, out, err = run("participant", "export", "Rowan")
+        check("485: participant export where no CSV is there yet is written as ever, with no move to the Trash",
+              code == 0 and csv_file.is_file() and binned() == before_bin and "trashed" not in out, err + json.dumps(out)[:300])
+        csv_file.write_bytes(b"REFUSED CSV")
+        archive = root / "Rowan" / "_Archive"
+        before_bin = binned()
+        trash.TRASH = refuses
+        code, out, err = run("participant", "export", "Rowan")
+        kept_csv = [p for p in archive.glob("Rowan - All Experiential Statements (replaced *).csv")]
+        check("485: where the Trash refuses, the export goes on and the earlier CSV is kept whole in the participant's _Archive, "
+              "never written over and never lost (filesafe round 2)",
+              code == 0 and len(kept_csv) == 1 and kept_csv[0].read_bytes() == b"REFUSED CSV"
+              and csv_file.read_bytes() != b"REFUSED CSV" and binned() == before_bin and not list(work.glob(".*.part")),
+              (err + json.dumps(out))[:400])
+        check("485: and the answer says it went to the _Archive folder, and the record names it",
+              out.get("trashed", {}).get("where") == "_Archive folder" and Path(out["trashed"]["at"]).resolve() == kept_csv[0].resolve()
+              and record()[-1]["replaced"][0]["kept_at"].endswith(kept_csv[0].name)
+              and record()[-1]["replaced"][0]["where"] == "_Archive folder", json.dumps([out.get("trashed"), str(kept_csv[0]), record()[-1]["replaced"]])[:800])
+        trash.TRASH = stand_in
+        csv_file.write_bytes(b"DRY CSV")
+        before = snapshot(work)
+        code, out, err = run("participant", "export", "Rowan", "--dry-run")
+        check("485: its dry run writes nothing and moves nothing", code == 0 and csv_file.read_bytes() == b"DRY CSV"
+              and snapshot(work) == before, err + json.dumps(out)[:300])
+        code, said_lines, err = cli.run(["--config", str(cfg), "--root", str(root), "participant", "export", "Rowan", "--dry-run"])[0:3]
+        check("485: and says the old CSV would go to the Bin (one sentence, not 'in place of')",
+              "would take the place" in said_lines and "in place of the CSV" not in said_lines, said_lines[:300])
+        for p in archive.glob("Rowan - All Experiential Statements (replaced *).csv"):
+            p.unlink()
+
+        # the PET draft and its CSV, through board export --draft
+        code, listed, err = run("board", "list", "Rowan")
+        board_name = next((b.get("name") for b in listed.get("boards", [])), None) if code == 0 else None
+        drafts = sorted(work.glob("Rowan - PET draft (*).md"))
+        for f in drafts:
+            f.unlink()
+        csv_file.unlink()
+        code, out, err = run("board", "export", "Rowan", *([board_name] if board_name else []), "--draft")
+        made = sorted(work.glob("Rowan - PET draft (*).md"))
+        check("485: board export --draft over nothing writes both files as ever, with no move to the Trash",
+              code == 0 and len(made) == 1 and csv_file.is_file() and "trashed" not in out and binned() == before_bin,
+              err + json.dumps(out)[:400])
+        if made:
+            made[0].write_bytes(b"MY EARLIER DRAFT")
+            csv_file.write_bytes(b"AN EARLIER DRAFT CSV")
+            before_lines = len(record())
+            code, out, err = run("board", "export", "Rowan", *([board_name] if board_name else []), "--draft")
+            both = {(bin_dir / n).read_bytes(): bin_dir / n for n in binned()}
+            check("485: board export --draft over its two earlier files puts both in the Trash first, whole, and writes the new ones",
+                  code == 0 and b"MY EARLIER DRAFT" in both and b"AN EARLIER DRAFT CSV" in both
+                  and made[0].read_bytes() != b"MY EARLIER DRAFT" and csv_file.read_bytes() != b"AN EARLIER DRAFT CSV"
+                  and not list(work.glob(".*.tmp")) and not list(work.glob(".*.part")), err + json.dumps(out)[:400])
+            check("485: its answer names each file moved and where it went, and the record has one line for the export",
+                  sorted(t.get("file") for t in out.get("trashed") or []) == sorted([out.get("markdown"), out.get("csv")])
+                  and all(t.get("where") == trash.where() for t in out.get("trashed") or [])
+                  and "went to the" in out.get("said", "") and len(record()) == before_lines + 1
+                  and len(record()[-1].get("replaced") or []) == 2, json.dumps([out, record()[-1:]])[:700])
+            made[0].write_bytes(b"DRAFT KEPT")
+            csv_file.write_bytes(b"CSV KEPT")
+            trash.TRASH = refuses
+            code, out, err = run("board", "export", "Rowan", *([board_name] if board_name else []), "--draft")
+            in_archive = {p.read_bytes() for p in archive.glob("*(replaced *)*")}
+            check("485: board export --draft where the Trash refuses keeps both earlier files whole in _Archive and goes on, "
+                  "its line saying so", code == 0 and {b"DRAFT KEPT", b"CSV KEPT"} <= in_archive
+                  and made[0].read_bytes() != b"DRAFT KEPT" and "_Archive folder" in out.get("said", "")
+                  and {t["where"] for t in out.get("trashed") or []} == {"_Archive folder"}
+                  and not list(work.glob(".*.part")) and not list(work.glob(".*.tmp")), (err + json.dumps(out))[:400])
+            made[0].write_bytes(b"DRAFT KEPT")
+            csv_file.write_bytes(b"CSV KEPT")
+            # the draft's earlier file goes to the Bin, and then the CSV's cannot be kept anywhere: the refusal says the draft moved
+            real_archive = trash.archive_aside
+            trash.TRASH = lambda p: refuses(p) if str(p).endswith(".csv") else stand_in(p)
+            trash.archive_aside = lambda p, f: (_ for _ in ()).throw(OSError("no room"))
+            try:
+                code, out, err = run("board", "export", "Rowan", *([board_name] if board_name else []), "--draft")
+            finally:
+                trash.archive_aside = real_archive
+            check("485: when the CSV cannot be kept either, after the draft's earlier file went to the Bin, the refusal says "
+                  "the earlier draft is already in the Bin and the CSV is as it was",
+                  code != 0 and "earlier draft was already moved to the" in (err + json.dumps(out))
+                  and csv_file.read_bytes() == b"CSV KEPT", (err + json.dumps(out))[:500])
+            trash.TRASH = stand_in
+            made[0].write_bytes(b"DRAFT KEPT")
+            code, out, err = run("board", "export", "Rowan", *([board_name] if board_name else []), "--draft", "--dry-run")
+            check("485: its dry run says the old files would go to the Trash and writes nothing",
+                  code == 0 and made[0].read_bytes() == b"DRAFT KEPT" and csv_file.read_bytes() == b"CSV KEPT"
+                  and "would go to the Bin first" in out.get("said", "") and "write over" not in out.get("said", ""),
+                  err + json.dumps(out)[:400])
+        # the screen's own routes share the same writers
+        held_srv = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
+        server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = cfg, str(root), {"recent": []}
+        try:
+            csv_file.write_bytes(b"SCREEN CSV")
+            before_bin = binned()
+            shown = routes.api_export({"path": str(book)})
+            check("485: the screen's Export of the statements puts the earlier CSV in the Trash first as well",
+                  csv_file.read_bytes() != b"SCREEN CSV" and len(binned()) == len(before_bin) + 1
+                  and any((bin_dir / n).read_bytes() == b"SCREEN CSV" for n in binned()) and shown.get("trashed"), str(shown)[:300])
+            # the screen's own exports where the Trash refuses: kept in _Archive, the export goes on
+            csv_file.write_bytes(b"SCREEN REFUSED CSV")
+            trash.TRASH = refuses
+            try:
+                kept_screen = routes.api_export({"path": str(book)})
+            finally:
+                trash.TRASH = stand_in
+            check("485: the screen's Export where the Trash refuses keeps the earlier CSV in _Archive and says where in its answer",
+                  (kept_screen.get("trashed") or {}).get("where") == "_Archive folder"
+                  and any(p.read_bytes() == b"SCREEN REFUSED CSV" for p in archive.glob("*(replaced *)*")), str(kept_screen)[:300])
+            # the PETs Export with the notes tick: the notes alone from the first call, so one CSV goes to the Bin, not two
+            csv_file.write_bytes(b"ONE EXPORT CSV")
+            before_bin = binned()
+            noted = routes.api_export({"path": str(book), "notes": True, "csv": False})
+            check("485: the notes call of the PETs Export (csv false) writes no CSV and moves none to the Trash",
+                  csv_file.read_bytes() == b"ONE EXPORT CSV" and binned() == before_bin and not noted.get("trashed"), str(noted)[:300])
+            routes.api_themes_export({"workbook": str(book)})
+            csvs = lambda: sum(".csv" in n for n in binned())
+            csvs_before = csvs()
+            routes.api_themes_export({"workbook": str(book)})
+            check("485: and the whole PETs Export with notes ticked sends one CSV to the Trash, the person's own",
+                  csvs() == csvs_before + 1 and sum((bin_dir / n).read_bytes() == b"ONE EXPORT CSV" for n in binned()) == 1,
+                  str(binned()))
+            draft_now = next(iter(sorted(work.glob("Rowan - PET draft (*).md"))), None)
+            if draft_now is not None:
+                draft_now.write_bytes(b"SCREEN DRAFT")
+                before_bin = binned()
+                got = routes.api_themes_export({"workbook": str(book)})
+                check("485: and the PETs screen's Export puts the earlier draft in the Trash first",
+                      draft_now.read_bytes() != b"SCREEN DRAFT" and any((bin_dir / n).read_bytes() == b"SCREEN DRAFT" for n in binned())
+                      and got.get("trashed"), str(got)[:300])
+        finally:
+            server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = held_srv
     finally:
         agent_changes.ALL_OPS = kept[0]
         trash.TRASH = kept[2]

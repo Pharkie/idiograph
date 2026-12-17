@@ -336,21 +336,45 @@ def file_away(path) -> str:
         return LAST_PATH
 
 
-def replace_with(part, path) -> dict | None:
+def archive_aside(path, folder) -> dict:
+    """A file kept in `folder` (the participant's `_Archive`) as `<stem> (replaced <date-time>)<ext>` where the Trash
+    would not take it, never overwriting a file there. Answers {"path", "kept_at", "where"} as `replace_with` does, `where`
+    the folder's own name in words. Raises OSError when the file cannot be moved there either."""
+    path, folder = Path(path), Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    kept, n = folder / f"{path.stem} (replaced {stamp}){path.suffix}", 2
+    while kept.exists():
+        kept, n = folder / f"{path.stem} (replaced {stamp}-{n}){path.suffix}", n + 1
+    os.rename(path, kept)
+    return {"path": str(path), "kept_at": str(kept), "where": i18n.t("trash.archive_where")}
+
+
+def replace_with(part, path, keep_in=None) -> dict | None:
     """The new file `part`, written already beside `path`, put in `path`'s place. A file already at `path` goes to
     the Trash first, and when that is refused `part` is taken away and the refusal raised, so the old file is never
     overwritten, only moved. When the new file then cannot be put in its place the old one is moved back, and where
     that cannot be done the plain line says where it is. Answers {"path", "kept_at", "where"} for the file moved,
-    None when there was none."""
+    None when there was none. With `keep_in`, a folder, an old file the Trash refuses is kept there instead
+    (`archive_aside`) and the export goes on: never written over, never failed for want of a Trash (filesafe round 2)."""
     part, path = Path(part), Path(path)
     old = None
     try:
         if path.is_dir() and not path.is_symlink():
             raise refused(i18n.t("trash.is_folder", name=shown(path.name)))
         if path.is_file() or path.is_symlink():
-            kept = file_away(path)
-            old = {"path": str(path), "kept_at": kept, "where": where()}
-            print(f"The old {shown(path)} went to the Trash{' at ' + shown(kept) if kept else ''}.", file=sys.stderr,
+            try:
+                kept = file_away(path)
+                old = {"path": str(path), "kept_at": kept, "where": where()}
+            except WorkbookError:
+                if keep_in is None:
+                    raise
+                try:
+                    old = archive_aside(path, keep_in)
+                except OSError:
+                    raise refused(i18n.t("trash.file_failed", where=where(), name=shown(path.name))) from None
+                kept = old["kept_at"]
+            print(f"The old {shown(path)} went to the {old['where']}{' at ' + shown(kept) if kept else ''}.", file=sys.stderr,
                   flush=True)
             sink = REPLACED.get()
             if sink is not None:
@@ -360,7 +384,7 @@ def replace_with(part, path) -> dict | None:
             part.unlink()
         raise
     try:
-        os.replace(part, path)
+        locks.replace(part, path)
     except Exception as exc:
         with contextlib.suppress(OSError):
             part.unlink()
@@ -373,7 +397,7 @@ def replace_with(part, path) -> dict | None:
                 raise OSError("not there to move back")
             os.rename(kept, path)
         except OSError:
-            raise refused(i18n.t("trash.replace_failed_kept", name=shown(path.name), where=where(),
+            raise refused(i18n.t("trash.replace_failed_kept", name=shown(path.name), where=old["where"],
                                  at=(" " + i18n.t("trash.at", at=shown(kept))) if kept else "")) from None
         sink = REPLACED.get()
         if sink is not None and old in sink:

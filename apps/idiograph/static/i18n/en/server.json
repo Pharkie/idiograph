@@ -89,6 +89,7 @@
   "server.progress_aside_readable": "{name} reads fine, so it was not moved aside and nothing was changed.",
   "server.progress_aside_none": "There is no {name} to move aside, so nothing was changed.",
   "server.progress_aside_not_kept": "{name} could not be read to keep a copy of it, so it was not moved aside and nothing was changed.",
+  "server.progress_aside_history": "{who}'s progress file, which would not read, moved aside into their _Archive folder as {kept}, and their progress started afresh.",
   "server.minimum_whole_number_nothing_changed": "The minimum is a whole number, so nothing was changed.",
   "server.say_line_why_out_study": "Say in a line why {who_case} is out of the study, so nothing was changed.",
   "server.something_gets_screen_does_nothing": "That is not something the GETs screen does, so nothing was changed.",

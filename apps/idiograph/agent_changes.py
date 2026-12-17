@@ -1306,6 +1306,11 @@ def entry_for(p, args, run: dict, answer, changed: list, made: list) -> dict:
     said = names_said(args, answer)
     if said:
         entry["what_changed"] = said
+    # a progress file moved aside: its copy is in the participant's _Archive, which no undo touches, so the line says so
+    # and names it (filesafe, idg-gmxt)
+    if key_of(args) == ("participant", "progress-aside") and isinstance(answer, dict) and answer.get("kept"):
+        entry["kept_copy"] = str(answer["kept"])
+        entry["what_changed"] = f"{entry['what_changed']} " + i18n.t("agentchanges.progress_aside_kept", kept=entry["kept_copy"])
     # turn shift-times's shift in counts alone, the seconds, the rows and how many it moved (timeshift, 16 November 2026)
     if (args.command, getattr(args, "act", None)) == ("turn", "shift-times") and isinstance(answer, dict):
         try:
@@ -1631,6 +1636,25 @@ def noting_replaced(entry: dict, replaced: list, root=None, names: dict | None =
                what_changed=f"{entry['what_changed']} {said}" if entry.get("files") else said)
     if not entry.get("files"):
         out["undo_with"] = {"run": entry["run"], "trash": True, "command": ""}
+    return out
+
+
+def key_of(args) -> tuple:
+    return (args.command, getattr(args, "act", None))
+
+
+def archive_stay_lines(root, run_id: str | None, ids=None, skip=()) -> list:
+    """For an undo, one line for each progress file of the run (the changes `ids` when given) that was moved aside:
+    its copy is in the participant's _Archive, which an undo never touches, so it stays (filesafe, idg-gmxt)."""
+    out = []
+    for e in read(root):
+        if (run_id is not None and str(e.get("run") or "") != str(run_id)) or not e.get("kept_copy"):
+            continue
+        if ids is not None and str(e.get("id") or "").lower() not in ids:
+            continue
+        if str(e.get("id") or "") in skip:
+            continue
+        out.append(i18n.t("agentchanges.undo.archive_stays", kept=e["kept_copy"]))
     return out
 
 
@@ -2150,6 +2174,11 @@ def undo_run(p, args) -> tuple:
         lines.extend("  " + t for t in trashed)
         if trashed:
             answer["in_trash"] = trashed
+        # a move already undone alone has had its line (`undo-change`)
+        stays = archive_stay_lines(root, run["id"], skip=undone_alone({r["id"]: r for r in all_runs(root)}))
+        lines.extend("  " + t for t in stays)
+        if stays:
+            answer["archive_stays"] = stays
         if args.dry_run:
             return answer, lines
         if not (back or gone):
@@ -2343,6 +2372,10 @@ def undo_changes(p, args) -> tuple:
             lines.append("  " + i18n.t("agentchanges.undo.back", what=answer["back_said"]))
         if gone:
             lines.append("  " + i18n.t("agentchanges.undo.gone", what=answer["gone_said"]))
+        stays = archive_stay_lines(root, None, {str(c).lower() for c in answer["changes"]})
+        lines.extend("  " + t for t in stays)
+        if stays:
+            answer["archive_stays"] = stays
         if args.dry_run:
             return answer, lines
         via = getattr(args, "via", "") or "cli"

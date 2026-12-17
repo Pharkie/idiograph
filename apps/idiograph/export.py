@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import os
 from pathlib import Path
 
 import openpyxl
@@ -38,6 +39,7 @@ import openpyxl
 import formats
 import i18n
 import themes as themes_mod
+import trash
 from workbook import checked, detect_columns, guard_lock, hhmmss, quote_entries, split_entries, ts_seconds
 
 def header() -> list[str]:
@@ -53,6 +55,27 @@ def output_path(workbook: Path) -> Path:
     return workbook.parent / "Working" / i18n.t("exports.csv_name", stem=stem)
 
 
+
+
+def put_csv(out: Path, header_row: list, rows: list, statements: int, archive: Path | None = None) -> dict:
+    """The CSV written whole beside `out`, then put in its place through `trash.replace_with`: a file already there goes
+    to the Trash first and is never written over (filesafe, 17 December 2026, idg-64p3, as an export's --replace does
+    since exportguard). The answer is the path and the statements, and `trashed` when an old file went to the Trash, or to `archive`
+    (the participant's `_Archive`) where the Trash refuses it: the export never fails for want of a Trash."""
+    part = out.with_name(f".{out.name}.part")
+    try:
+        with open(part, "w", encoding="utf-8-sig", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(header_row)
+            writer.writerows(rows)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    old = trash.replace_with(part, out, keep_in=archive)
+    done = {"path": str(out), "statements": statements}
+    return dict(done, trashed=trash.trashed(old)) if old else done
 
 
 def export(workbook: Path, out: Path | None = None, themes=None, guard: bool = True,
@@ -76,11 +99,7 @@ def export(workbook: Path, out: Path | None = None, themes=None, guard: bool = T
     rows = ordered(statement_rows(workbook), pet, placed)
     if dry_run:
         return {"path": str(out), "statements": len(rows)}
-    with open(out, "w", encoding="utf-8-sig", newline="") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(header())
-        writer.writerows(rows)
-    return {"path": str(out), "statements": len(rows)}
+    return put_csv(out, header(), rows, len(rows), workbook.parent / "_Archive")
 
 
 def export_timepoints(workbook: Path, out: Path, themes, timepoints: list, dry_run: bool = False) -> dict:
@@ -98,11 +117,7 @@ def export_timepoints(workbook: Path, out: Path, themes, timepoints: list, dry_r
         rows += [row + [label] for row in ordered(mine, pet, placed)]
     if dry_run:
         return {"path": str(out), "statements": len(rows)}
-    with open(out, "w", encoding="utf-8-sig", newline="") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(header() + [i18n.t("exports.csv_timepoint")])
-        writer.writerows(rows)
-    return {"path": str(out), "statements": len(rows)}
+    return put_csv(out, header() + [i18n.t("exports.csv_timepoint")], rows, len(rows), workbook.parent / "_Archive")
 
 
 def statement_rows(workbook: Path) -> list:

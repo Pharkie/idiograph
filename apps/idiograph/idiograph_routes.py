@@ -9944,6 +9944,12 @@ def api_progress_aside(body: dict) -> dict:
     root = project_root(path)
     with writing(root=root, books=[path]) if root is not None else writing(path):
         kept = rounds_mod.put_aside(path)
+        if root is not None:
+            # the project's History (filesafe, idg-gmxt): the move is a change to a participant as a whole, which
+            # it keeps a line for as it does for a mark complete
+            hist_mod.record(root, "participant progress-aside",
+                            [i18n.t("server.progress_aside_history", who=srv.display_case(wb_mod.case_folder(Path(path)).name),
+                                    kept=kept.name)], hist_mod.asker(body))
     return {"file": here.name, "kept": kept.name, "unreadable": True, "progress": refresh_summary(path)}
 
 
@@ -10353,15 +10359,18 @@ def api_export(body: dict) -> dict:
     tps = project_timepoints(path)
     every = [(t["n"], t["label"]) for t in tps] if longitudinal(tps) else None
     with writing(path, export=True):
-        result = export_mod.export(path, themes=(held, None) if held.exists() else None, timepoints=every,
-                                   dry_run=dry)
+        # `csv` false, the PETs Export's tick for the interviewer notes, writes the notes alone: the board's own export
+        # writes the CSV straight after, so one export sends one CSV to the Trash, not two (filesafe round 2)
+        result = ({"path": "", "statements": 0} if body.get("csv") is False else
+                  export_mod.export(path, themes=(held, None) if held.exists() else None, timepoints=every, dry_run=dry))
         if body.get("notes") in (True, "true"):
             case = case_label(path)
             notes = export_mod.export_notes(path, case, dry_run=dry)
             result["notes"] = notes["notes"]
             result["notes_path"] = srv.display_path(srv.rel_path(Path(notes["path"]))) if notes["path"] else None
     # a line on the screen, so the case folder shows by its pseudonym alone
-    result["path"] = srv.display_path(srv.rel_path(Path(result["path"])))
+    if result["path"]:
+        result["path"] = srv.display_path(srv.rel_path(Path(result["path"])))
     if dry:
         result["dry_run"] = True
     return result
@@ -12946,12 +12955,22 @@ def api_themes_export(body: dict) -> dict:
         tps = project_timepoints(path)
         # at a timepoint, that timepoint's statements alone, labelled from this board
         here = [(t["n"], t["label"]) for t in tps if t["n"] == themes_mod.timepoint_now()] if longitudinal(tps) else None
-        csv_out = export_mod.export(path, themes=(themes_mod.themes_path(path), vid), guard=False, timepoints=here)
+        try:
+            csv_out = export_mod.export(path, themes=(themes_mod.themes_path(path), vid), guard=False, timepoints=here)
+        except WorkbookError as exc:
+            # the draft is written and its earlier file already moved: the line says so, never only a refusal
+            if draft.get("trashed"):
+                raise WorkbookError(f"{exc} " + i18n.t("trash.earlier_draft_moved", where=draft["trashed"]["where"],
+                                                       at=(" " + i18n.t("trash.at", at=draft["trashed"]["at"])) if draft["trashed"].get("at") else "")) from None
+            raise
     # lines on the screen, so the case folder shows by its pseudonym alone
     shown = [srv.display_path(srv.rel_path(Path(p))) for p in (draft["path"], csv_out["path"])]
-    return {"markdown": shown[0], "csv": shown[1], "paths": shown,
-            "shown": [case_relative(path, Path(p)) for p in (draft["path"], csv_out["path"])],
-            "statements": csv_out["statements"], "version": draft["version"], "labels": labels}
+    answer = {"markdown": shown[0], "csv": shown[1], "paths": shown,
+              "shown": [case_relative(path, Path(p)) for p in (draft["path"], csv_out["path"])],
+              "statements": csv_out["statements"], "version": draft["version"], "labels": labels}
+    # an earlier draft or CSV of the same name went to the Trash first, each named by what the screen shows (idg-64p3)
+    gone = [dict(old["trashed"], file=name) for old, name in zip((draft, csv_out), answer["shown"]) if old.get("trashed")]
+    return dict(answer, trashed=gone) if gone else answer
 
 
 def themes_pdf_place(path: Path, case: str, vid, labels: str, body: dict) -> dict:

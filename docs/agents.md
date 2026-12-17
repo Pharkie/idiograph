@@ -1675,8 +1675,12 @@ idg-3me): the participant's screens will not open while it stays unreadable, and
 unreadable file is kept whole in the participant's `_Archive` as `<stem>.progress (progress set aside <date-time>).json`, never
 deleted, and a fresh progress file is written into the same file in place, so their passages start again as undecided. The page
 asks first, in a confirm, on opening the participant. A progress file that reads is refused and left as it is, so a good one is
-never thrown away this way. Ask the researcher first, and run `--dry-run` to see the file named.
-Every command that meets an unreadable progress file (`participant complete` among them) refuses with that line and its code `progress_unreadable`, naming this move, and `cases` marks the participant's `progress` as `{"unreadable": true}`, with `progress_unreadable` the line, in place of null.
+never thrown away this way. Ask the researcher first, and run `--dry-run` to see the file named. The move is a line in the
+project's History (`project history`, `participant progress-aside`). Undoing it (`agents undo-run`, `agents undo-change`) puts the
+old progress file back as it was and leaves the copy in `_Archive`, as an undo never touches an `_Archive`: its record line and the undo's own
+lines say so, naming the copy (`kept_copy`, and `archive_stays` in the undo's answer).
+Every command that meets an unreadable progress file (`participant complete` among them) refuses with that line and its code `progress_unreadable`, naming this move, and `cases` marks the participant's `progress` as `{"unreadable": true}`, with `progress_unreadable` the line, in place of null. In a project of two or more timepoints the participant's row keeps its
+`timepoints`, each with its `state` `unreadable` and no counts, since where each sheet stands is in the file that will not read.
 
 `cases` also answers how far each stage is decided (dashcounts, 18 November 2026), as `progress` on each participant and on
 the project. A count is decisions, never the number of things made: `{"decided", "total", "complete"}`, `complete` being the
@@ -2655,7 +2659,7 @@ idiograph participant export Rowan
 
 It writes the statements CSV, its name the catalogue's (`exports.csv_name`: in English `<stem> - All Experiential
 Statements.csv`, a thematic analysis project's `<stem> - All Codes.csv`, and in another language that language's words, so read the name from the answer's `file`), in the participant's `Working/` folder, in place of
-the one there, which the answer's `replaced` says: a row a statement, its interview, its timestamp,
+the one there, which the answer's `replaced` says, the old file going to the system's Trash first, never written over (the answer's `trashed`, as `--replace`'s): a row a statement, its interview, its timestamp,
 its PET from the primary board when there is a board, empty when there is none, and its quote, every
 timepoint's in a project of two or more with the timepoint's label last. `--notes`, `notes` through
 MCP, writes the interviewer notes too, as the Include interviewer notes tick does, to
@@ -2675,8 +2679,9 @@ idiograph board export Rowan "Board 2" --draft --stacked
 the statements CSV with its Proposed PET column from the same board, `<case> - All Experiential
 Statements.csv`, both in the participant's `Working/` folder, through the screen's own route
 (`/api/themes-export`). Each takes the place of the file of its name, as the screen's Export does,
-since the next export writes them again, and the dry run names the two and says which it would write
-over. Its PETs are labelled as the project labels them, and it takes `--stacked` alone. Through MCP it
+since the next export writes them again, the old file going to the system's Trash first, never written over (the
+answer's `trashed`, a list naming each file moved), and the dry run names the two and says which it would write
+over and that the old ones would go to the Trash. Its PETs are labelled as the project labels them, and it takes `--stacked` alone. Through MCP it
 is `board_export` with `format` set to `draft`.
 
 The Trajectories board, a participant's annotated transcript and a thematic analysis project's code list, as each
@@ -2724,7 +2729,12 @@ files puts those back and says the old file is still in the Trash, in its lines 
 `in_trash`. If the new file cannot be put in place after the old one went to
 the Trash, the old one is moved back, or the answer says where it is. A dry run says "It would take the place of the file of that name, the old one going to the Bin" and
 writes nothing, moves nothing and leaves no line. A file that is not there yet is written as ever, anywhere `--out`
-names, with no move to the Trash. The app's own Export never replaces a file: it has no `replace`.
+names, with no move to the Trash. The statements CSV and the PET draft write over their own earlier files by name, so
+the old file goes to the Trash the same way, whoever asks, the app's own Export included (`participant export` and
+`board export --draft`, their answers carrying `trashed`). Where the Trash will not take it, these two never fail and never write
+over: the old file is kept whole in the participant's `_Archive` as `<name> (replaced <date-time>)`, `trashed.where` saying
+"_Archive folder", and the export goes on. Every other export of the app never replaces a file: it has no `replace`, except the
+interviewer notes file that `--notes` writes (`<stem> - Interviewer notes.md`), which is still written over in place.
 
 An IPA project's GETs, its LGETs and a participant's LPETs go to Word too, as a thematic analysis project's table of
 themes does: `gets export --word`, with `--lpets <participant>` for their LPETs, which go beside their workbook as

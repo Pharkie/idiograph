@@ -256,14 +256,21 @@ def read_whole(path: Path, lock: Path | None = None):
     lock = Path(lock) if lock is not None else path.parent / NAME
     limit = time.monotonic() + WAIT
     attempt = 0
+    waited = False
     while True:
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
             attempt += 1
             if is_held(lock) and not holds(lock):
+                waited = True
                 if time.monotonic() >= limit:
                     raise
+            elif waited:
+                # a writer that held the lock when the bytes were read has let go since, so the bytes may be stale: one
+                # more read of the finished file, however long the wait was (filesafe, idg-gmxt)
+                waited = False
+                continue
             elif attempt >= READ_TRIES:
                 raise
             time.sleep(READ_PAUSE)

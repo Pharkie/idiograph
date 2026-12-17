@@ -474,6 +474,10 @@ def cmd_cases(p: Project, args) -> tuple:
         sick = None if lost is not None else wb_mod.torn_line(book)
         # a progress file that will not read, named in the row and not left as no progress (idg-3me)
         torn_progress = rounds_mod.is_unreadable(book)
+        if torn_progress and tps is None and routes.longitudinal(p.info["timepoints"]):
+            # the timepoints kept, each with no count, since where each sheet stands is in the file that will not read
+            tps = [dict(t, sheets=[], done=None, total=None, complete=None, state="unreadable")
+                   for t in routes.project_timepoints(book)]
         rows.append({"case": b["case"], "workbook": book.name, "in_study": study[b["case"]]["in"],
                      **({"missing": wb_mod.displaced_said(lost)} if lost is not None else
                         {"missing": sick} if sick else {}),
@@ -482,7 +486,7 @@ def cmd_cases(p: Project, args) -> tuple:
                      "statements_complete": rounds_mod.complete_of(book), "pets_complete": themes.complete_of(data),
                      # how far each stage is decided, as Home draws it, the researcher's own marks beside (dashcounts)
                      "progress": ({"unreadable": True} if torn_progress else routes.participant_progress(book, p.info.get("method", "ipa"))),
-                     **({"progress_unreadable": rounds_mod.unreadable(rounds_mod.progress_path(book)).args[0]} if torn_progress else {}),
+                     **({"progress_unreadable": i18n.t("cli.cases.progress_unreadable", name=rounds_mod.progress_path(book).name)} if torn_progress else {}),
                      "current": next((x["name"] for x in boards if x["current"]), None), "boards": boards,
                      **({"timepoints": [timepoint_entry(t) for t in tps]} if tps else {}),
                      **({"unread": unread} if unread else {})})
@@ -545,6 +549,8 @@ def timepoint_said(t: dict) -> str:
     name = f"{t['label']}{' (' + t['description'] + ')' if t['description'] else ''}"
     if t["state"] == "none":
         return i18n.t("cli.timepoint_said.not_interviewed", name=name)
+    if t["state"] == "unreadable":
+        return i18n.t("cli.timepoint_said.unreadable", name=name)
     where = f" on {', '.join(t['sheets'])}"
     if t["state"] == "complete":
         return i18n.t("cli.timepoint_said.statements_marked_complete_on", name=name, where=where, when=cli.when_said(t['statements_complete']))
@@ -725,13 +731,13 @@ def trashed_of(made: dict) -> dict:
     return {"trashed": made["trashed"]} if made.get("trashed") else {}
 
 
-def replaced_said(dry_run: bool) -> str:
+def replaced_said(dry_run: bool, where: str | None = None) -> str:
     """What an export that takes the place of a file already there says: the old file goes to the Trash first
     (exportguard, 16 December 2026), which a dry run only says it would do."""
     import trash
     if dry_run:
         return i18n.t("cli.said.it_would_take_the_place_of_the_old_to_trash", where=trash.where())
-    return i18n.t("cli.said.it_took_the_place_of_the_old_to_trash", where=trash.where())
+    return i18n.t("cli.said.it_took_the_place_of_the_old_to_trash", where=where or trash.where())
 
 
 def document_format(args, formats: tuple) -> str:
@@ -2772,15 +2778,17 @@ def cmd_participant_export(p: Project, args) -> tuple:
     except FileNotFoundError:
         raise cli.Refused(i18n.t("cli.said.the_participants_workbook_is_not_there")) from None
     head = i18n.t("cli.said.dry_run_nothing_was_written_it") if args.dry_run else "Wrote"
+    moved = done.get("trashed")
     lines = [i18n.t("cli.participant_export.s_to", head=head, case=b['case'], statements=i18n.t("cli.n.statement", n=done['statements']), path=done['path'])
-             + (i18n.t("cli.participant_export.in_place_of_the_csv_there") if there else ".")]
+             + "."
+             + (replaced_said(False, moved["where"]) if moved else replaced_said(True) if there and args.dry_run else "")]
     if notes:
         if done.get("notes_path"):
             lines.append(i18n.t("cli.participant_export.to", v_=i18n.t("cli.said.it_would_write") if args.dry_run else 'Wrote', notes=i18n.t("cli.n.interviewer_note", n=done['notes']), notes_path=done['notes_path']))
         else:
             lines.append(i18n.t("cli.participant_export.has_no_interviewer_notes_so_no", case=b['case'], v_=i18n.t("cli.participant_export.would_be") if args.dry_run else 'was'))
     out = {"case": b["case"], "file": done["path"], "statements": done["statements"], "replaced": there,
-           "dry_run": bool(args.dry_run)}
+           **trashed_of(done), "dry_run": bool(args.dry_run)}
     if notes:
         out.update(notes=done.get("notes", 0), notes_file=done.get("notes_path"))
     return out, lines
@@ -3354,12 +3362,17 @@ def board_draft(p: Project, args) -> tuple:
            "markdown": done["shown"][0], "csv": done["shown"][1], "labels": done["labels"],
            "stacked": body["stacked"]}
     if args.dry_run:
-        over = (i18n.t("cli.board_draft.it_would_write_over_as_the", list=' and '.join(done['there']))
+        import trash
+        over = (i18n.t("cli.board_draft.it_would_move_first", list=' and '.join(done['there']), where=trash.where())
                 if done["there"] else "")
-        text = i18n.t("cli.board_draft.dry_run_nothing_was_written_it", files=files, case=b['case'], name=out['name'], over=over)
+        text = i18n.t("cli.board_draft.dry_run_nothing_was_written_it", files=files, case=b['case'], name=out['name'],
+                      over=over)
         return dict(out, dry_run=True, there=done["there"], said=text), [text]
-    text = (i18n.t("cli.board_draft.wrote_in_s_folder_from_in", files=files, case=b['case'], name=out['name'], statements=i18n.t("cli.n.statement", n=done['statements'])))
-    return dict(out, statements=done["statements"], said=text), [text]
+    gone = done.get("trashed") or []
+    text = (i18n.t("cli.board_draft.wrote_in_s_folder_from_in", files=files, case=b['case'], name=out['name'], statements=i18n.t("cli.n.statement", n=done['statements']))
+            + (i18n.t("cli.board_draft.moved_first", list=' and '.join(g["file"] for g in gone), where=gone[0]["where"])
+               if gone else ""))
+    return dict(out, statements=done["statements"], said=text, **({"trashed": gone} if gone else {})), [text]
 
 
 def cmd_gets_export(p: Project, args) -> tuple:

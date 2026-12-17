@@ -51,7 +51,6 @@ import datetime
 import io
 import os
 import re
-import shutil
 import sys
 import xml.parsers.expat
 import zipfile
@@ -169,21 +168,26 @@ def normalise_string(body: str, font: str = "Calibri") -> str:
     return TEXT.sub(_words, body)
 
 
-def convert(path: Path, check: bool = False) -> int:
-    """Rewrite `path` in place. Returns the number of cells converted."""
+def convert(path: Path, check: bool = False, plain: bool = False) -> int:
+    """Rewrite `path` in place, through `workbook.write_protected`. With `plain`, for a temporary file the caller
+    puts in place itself (`convert.add_sheets`), the bytes are written straight into it with no recovery copy.
+    Returns the number of cells converted."""
     path = Path(path)
     with zipfile.ZipFile(path) as z:
         parts = {n: z.read(n) for n in z.namelist()}
     converted = share(parts, check)
     if not converted or check:
         return converted
-    tmp = path.with_suffix(".sharedstrings.tmp.xlsx")
-    try:
-        pack(parts, tmp)
-        shutil.move(str(tmp), str(path))
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    # packed whole in memory and written into the same file in place with the old bytes kept until it is whole
+    # (`workbook.write_protected`), never a rename over the workbook, so a project in iCloud Drive keeps its file
+    # (filesafe, 17 December 2026, idg-kdk5). It is the app's own protected write, the one every workbook save uses.
+    out = io.BytesIO()
+    pack(parts, out)
+    if plain:
+        path.write_bytes(out.getvalue())
+        return converted
+    import workbook as wb_mod
+    wb_mod.write_protected(path, out.getvalue())
     return converted
 
 
@@ -291,6 +295,11 @@ def share(parts: dict, check: bool = False) -> int:
 
 
 if __name__ == "__main__":
+    # run by hand on a file: the family's folders on the path first, as every entry point puts them, so `workbook`
+    # and what it imports are found (filesafe round 2)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    import boot
+    boot.setup()
     for a in sys.argv[1:]:
         if a != "--check":
             n = convert(Path(a), check="--check" in sys.argv)

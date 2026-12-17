@@ -180,6 +180,7 @@ def whole(path: Path) -> io.BytesIO:
     path = Path(path)
     lock = case_lock(path)
     limit = time.monotonic() + locks.WAIT
+    waited = False
 
     def named(data: bytes) -> io.BytesIO:
         # the bytes carry the file's path as their `name`, as an open file does, for what reads or reports it
@@ -188,13 +189,23 @@ def whole(path: Path) -> io.BytesIO:
         return out
 
     while True:
+        held_before = another_writer(lock)
         data = path.read_bytes()
         if not another_writer(lock):
+            if (waited or held_before) and not is_whole(data):
+                # the writer that held the lock when these bytes were read has let go since: one more read of the
+                # finished file (filesafe, idg-gmxt)
+                waited = False
+                continue
             refuse_torn(path, data)
             return named(data)
+        waited = True
         if is_whole(data):
             return named(data)
         if time.monotonic() >= limit:
+            # the writer may let go between the read and this look: the file is read once more, and refused as busy
+            # only when the lock is still held (filesafe, idg-gmxt)
+            data = path.read_bytes()
             refuse_torn(path, data, wait=False)
             return named(data)
         time.sleep(locks.READ_PAUSE)

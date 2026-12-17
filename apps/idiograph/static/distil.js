@@ -1426,7 +1426,8 @@ function exportNotice(info) {
   if (failed) $('export-done-head').textContent = info.failed;
   else if (info.shared) $('export-done-head').textContent = t('themes.shared', { name: info.what || '' });
   else $('export-done-head').textContent = t('themes.exported', { name: info.what || '' });
-  $('export-done-files').innerHTML = files.map((f) => `<li class="mono">${esc(f)}</li>`).join('');
+  $('export-done-files').innerHTML = files.map((f) => `<li class="mono">${esc(f)}</li>`).join('')
+    + (!failed && info.kept ? `<li>${esc(info.kept)}</li>` : '');
   $('export-done-files').hidden = !files.length;
   const reveal = $('export-reveal');
   reveal.textContent = projectMenuWord('show', MAC);

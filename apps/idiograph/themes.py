@@ -136,8 +136,8 @@ import openpyxl
 import board_history
 import formats
 import i18n
-import locks
 import spaces
+import trash
 from workbook import (WorkbookError, detect_columns, guard_place, interviewer_name, note_written, quote_entries,
                       quote_pieces, quote_reach, quote_turns, split_entries, time_span, timecode, timecodes_at, timecodes_for,
                       ts_seconds)
@@ -7027,9 +7027,18 @@ def write_draft(workbook: Path, case: str, vid=None, labels: str = LETTERS, stac
     path = draft_path(workbook, version["name"])
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    locks.replace(tmp, path)
-    return {"path": str(path), "version": summary(version)}
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    # a draft already there goes to the Trash first, never written over (filesafe, 17 December 2026, idg-64p3)
+    old = trash.replace_with(tmp, path, keep_in=Path(workbook).parent / "_Archive")
+    done = {"path": str(path), "version": summary(version)}
+    return dict(done, trashed=trash.trashed(old)) if old else done
 
 
 def __getattr__(name: str) -> str:

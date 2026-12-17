@@ -318,7 +318,7 @@ def test_interviewer_notes(scratch):
     check("140: Markdown and CSV asks for the notes only with the tick, the statements' own export first, and the notes "
           "file is named with the board's two",
           "!word && $('export-notes') && $('export-notes').checked" in fn(board, "thExport")
-          and "await api('/api/export', { path: TH.path, notes: true })" in fn(board, "thExport")
+          and "await api('/api/export', { path: TH.path, notes: true, csv: false })" in fn(board, "thExport")
           and fn(board, "thExport").index("'/api/export'") < fn(board, "thExport").index("'/api/themes-export'")
           and "shown.push(`Working/${fileOf(notes.notes_path)}`)" in fn(board, "thExport"))
 

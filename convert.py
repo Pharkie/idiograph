@@ -1219,7 +1219,7 @@ def add_sheets(sheets, out) -> Path:
             _fill(book.create_sheet(str(title)), *rest)
             taken.add(str(title).lower())
         book.save(tmp)
-        shared(tmp)
+        shared(tmp, plain=True)
         os.replace(tmp, out)
     finally:
         book.close()

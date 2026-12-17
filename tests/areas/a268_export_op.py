@@ -133,8 +133,16 @@ def test_export_op(scratch: Path):
               "export keeps none",
               {k: v for k, v in after.items() if k not in (csv_rel, notes_rel)} == before, err)
         code, again, err = run_json("--root", str(agent), "participant", "export", "Hollis")
-        check("268: a second export takes the place of the CSV there and says so, the notes left as they were",
-              code == 0 and again.get("replaced") is True and files(agent) == after and "notes" not in again, err)
+        import agent_changes as _ac
+        now = {k: v for k, v in files(agent).items()
+               if not k.startswith(".idiograph-restore/") and Path(k).name != _ac.FILE}
+        was = {k: v for k, v in after.items()
+               if not k.startswith(".idiograph-restore/") and Path(k).name != _ac.FILE}
+        check("268: a second export takes the place of the CSV there and says so, the notes left as they were, the old "
+              "CSV in the Bin and a line in the record of agents' changes",
+              code == 0 and again.get("replaced") is True and now == was
+              and "notes" not in again and (again.get("trashed") or {}).get("where"),
+              err + str(again)[:300] + str(sorted(set(now) ^ set(was))))
 
         # 3. a participant with no notes, and the refusals
         code, out, err = run("--root", str(agent), "participant", "export", "Bryony", "--notes", "--dry-run")
