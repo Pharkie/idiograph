@@ -7857,10 +7857,10 @@ group at once, so the suite stops and the run lock is let go. It tells the outer
 holds `.verify/landing.lock` while its `./verify` waits, and a caller that wrapped the queue itself (the orchestrator's
 `RUN_SIZE=heavy queue idiograph verify-full ./land ...`) cost one place, not two. `HEAVY_NO_WAIT=1` is the queue's own.
 `IDIOGRAPH_QUEUE_COMMAND` names another queue command, for `tests/test_land.py`'s `QueuedGate`; with `IDIOGRAPH_VERIFY_TMP`,
-`IDIOGRAPH_MACHINE_LOAD`, `IDIOGRAPH_MACHINE_QUEUES` or `IDIOGRAPH_MACHINE_CAP` set, which a test sets to scratch folders
+`IDIOGRAPH_MACHINE_LOAD` or `IDIOGRAPH_MACHINE_QUEUES` set, which a test sets to scratch folders
 that must never reach the real queue, and on Windows, a run does not queue. Only on a machine with no
 `~/.claude/bin/queue` does the gate keep its older own wait (`MachinePlace`: a waiter file, places read from
-`machine-load/places`, the 30-second yield to an older waiter) and set `HEAVY_RUN` itself, as before. `./verify
+`machine-load/places`, the 30-second yield to an older waiter) and set `HEAVY_RUN` itself, as before. That wait has no cap: the hour it once gave up after (`MACHINE_CAP`, `IDIOGRAPH_MACHINE_CAP`) is gone (idg-8pfz, Adam's ruling of 17 December: no run starts over the machine's budget, however long it has waited), so it waits as long as it must, says once after an hour that it is overdue, and nothing in Idiograph starts a run early to get round the queue; a test that must not wait uses its own scratch folders or a stubbed wait, never a shorter cap. `./verify
 --fast`, `--docs` and `./commit` run in seconds without the suite and stay out of the queue. The scripts under `packaging/`
 (builds, shots, renders, films) are the release path's and queue as that path sets them.
 

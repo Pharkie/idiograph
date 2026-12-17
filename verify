@@ -68,8 +68,8 @@ stops its whole group at EOF, however the outer gate went, so it never holds the
 HEAVY_RUN already set (a caller that wrapped it in the queue, or a run it started itself) is inside a
 place and does not queue again. It then keeps no count and announces nothing of its own.
 HEAVY_NO_WAIT=1 is the queue's: it runs at once. IDIOGRAPH_QUEUE_COMMAND names another queue command,
-for the gate's own tests; with IDIOGRAPH_VERIFY_TMP, IDIOGRAPH_MACHINE_LOAD, IDIOGRAPH_MACHINE_QUEUES
-or IDIOGRAPH_MACHINE_CAP set (a test's scratch folders, which must never reach the real queue), and on
+for the gate's own tests; with IDIOGRAPH_VERIFY_TMP, IDIOGRAPH_MACHINE_LOAD or IDIOGRAPH_MACHINE_QUEUES
+set (a test's scratch folders, which must never reach the real queue), and on
 Windows, a run does not queue. Only where there is no queue command does
 the older rule below hold, and it holds in full there. It is the rule the gate kept until then, by
 ~/.claude/orchestrator-principles.md, "Sharing one Mac between fleets", as
@@ -83,7 +83,9 @@ waiting/ or in Harbour's own queue folder, where an entry with no project is
 Harbour's. Otherwise it waits while another project has a waiter that queued
 before it and has waited over 20 minutes, but only for 30 seconds of a place standing free (heavy's grace), or while its own place would make more
 than the machine's places (the number in ~/.claude/machine-load/places, 2 when absent, as heavy reads it), each live announced run counting its "places" (1 when
-absent, 2 for Harbour's full gate), at most 60 minutes in all. A file counts only
+absent, 2 for Harbour's full gate), for as long as it must: no run starts over the machine's
+budget however long it has waited (Adam, 17 December, idg-8pfz), and after an hour the wait says
+once that it is overdue and goes on waiting. A file counts only
 while its pid lives and that process started no later than a minute after the
 file's own time, so a reused pid counts for nothing. It then takes the run lock
 (refusing locked as ever, its waiter file gone) and is announced, "places": 1, as
@@ -94,8 +96,7 @@ and ./commit take no place, never wait, and run or commit while a full run waits
 A full run on this older rule sets HEAVY_RUN for what it starts, so the suite's
 own entry point, which also queues itself, takes no second place (idg-86y). HEAVY_NO_WAIT=1 skips
 the wait, and HEAVY_QUEUES names the queue folders as it does for heavy. IDIOGRAPH_MACHINE_LOAD names another machine-load folder,
-IDIOGRAPH_MACHINE_QUEUES its queue folders, IDIOGRAPH_MACHINE_CAP another cap in
-seconds and IDIOGRAPH_MACHINE_OLD another 20 minutes in seconds, for the gate's own
+IDIOGRAPH_MACHINE_QUEUES its queue folders and IDIOGRAPH_MACHINE_OLD another 20 minutes in seconds, for the gate's own
 tests. With IDIOGRAPH_VERIFY_TMP set and no IDIOGRAPH_MACHINE_LOAD, or on a machine
 with neither heavy nor the folder, a run neither waits nor is announced, and says
 so in one line.
@@ -561,7 +562,8 @@ PID_GRACE_MS = 60 * 1000  # a file's process may start this long after the file'
 MACHINE_PLACES = 2  # the Mac's heavy places when machine-load/places is absent or unreadable
 OLD_GRACE = 30.0  # seconds a place may stand free for an older waiter of another project, as heavy's GRACE
 MACHINE_RUN_PLACES = 1  # what a full run takes, in its announcement
-MACHINE_CAP = 3600.0
+MACHINE_POLL = 15.0  # seconds between looks while the wait goes on
+OVERDUE = 3600.0  # seconds after which the wait says once that it is overdue; it never starts a run for that (idg-8pfz)
 # Adam, 17 October about 19:35: while a Harbour full gate heads Harbour's queue, no run of another
 # fleet starts, with no time limit. Runs already going finish.
 GATE_PROJECT = "harbour"  # whose gate goes first, and whose queue folder entries carry no project
@@ -571,8 +573,7 @@ GATE_HEADS = "a Harbour gate heads Harbour's queue"
 
 # What a test sets to point the gate at scratch folders: none of it may reach the real queue, which
 # would write a waiter into the real ~/.claude/machine-load and ignore the rest (idg-uls7, review).
-TEST_ENV = ("IDIOGRAPH_VERIFY_TMP", "IDIOGRAPH_MACHINE_LOAD", "IDIOGRAPH_MACHINE_QUEUES",
-            "IDIOGRAPH_MACHINE_CAP")
+TEST_ENV = ("IDIOGRAPH_VERIFY_TMP", "IDIOGRAPH_MACHINE_LOAD", "IDIOGRAPH_MACHINE_QUEUES")
 RAN_MARK = "IDIOGRAPH_VERIFY_RAN"  # a pipe's write end: the run inside the queue writes to it when it starts
 ALIVE = "IDIOGRAPH_VERIFY_ALIVE"  # a pipe's read end: it reaches EOF when the outer gate is gone
 POLL = "IDIOGRAPH_VERIFY_POLL"  # seconds between looks at the caller (default 2)
@@ -911,7 +912,6 @@ class MachinePlace:
             self.folder, self.queues = MACHINE_HOME, heavy_queues()
         else:
             self.why_not = "no ~/.claude/bin/heavy or ~/.claude/machine-load on this machine"
-        self.cap = env_seconds("IDIOGRAPH_MACHINE_CAP", MACHINE_CAP)
         # The tests' 20 minutes: a waiter counts only while its process started no later than a
         # minute after it queued, so a test cannot write one that has waited 20 minutes.
         self.old_ms = env_seconds("IDIOGRAPH_MACHINE_OLD", OLD_WAITER) * 1000
@@ -985,7 +985,8 @@ class MachinePlace:
 
     def wait(self) -> None:
         """Wait by the rule, as a waiter, before the run lock: with no time limit while a Harbour
-        gate heads Harbour's queue, otherwise at most the cap. The waiter file stands until
+        gate heads Harbour's queue, otherwise as long as it must, saying once that it is overdue
+        after an hour and never starting early (idg-8pfz). The waiter file stands until
         announce() or release(), so the run stays in the queue until it holds the lock."""
         if self.folder is None:
             print(f"[machine] {self.why_not}, so this run neither waits nor is announced", flush=True)
@@ -1010,15 +1011,18 @@ class MachinePlace:
             self.give_up(exc)
             return
         self.say_waiting(why)
-        poll = min(15.0, max(0.2, self.cap / 20))
-        while why and (why == GATE_HEADS or time.time() - start < self.cap):
-            left = self.cap - (time.time() - start)
-            time.sleep(poll if why == GATE_HEADS else max(0.0, min(poll, left)))
+        overdue = False
+        while why:
+            time.sleep(MACHINE_POLL)
             was, why = why, self.busy()
             if why and why != was:
                 self.say_waiting(why)
-        self.how = (f"waited {span(time.time() - start)}" if not why
-                    else f"waited the cap of {span(self.cap)}, running anyway")
+            if why and not overdue and time.time() - start >= OVERDUE:
+                overdue = True
+                print(f"[machine] overdue: waited {span(time.time() - start)}, and still waiting "
+                      f"({why}); a run never starts over the machine's budget, however long it waits",
+                      flush=True)
+        self.how = f"waited {span(time.time() - start)}"
 
     @staticmethod
     def say_waiting(why: str) -> None:

@@ -384,7 +384,7 @@ class QueuedGate(unittest.TestCase):
     def test_a_test_run_does_not_queue(self):
         main = self.module()
         for name in ("IDIOGRAPH_VERIFY_TMP", "IDIOGRAPH_MACHINE_LOAD",
-                     "IDIOGRAPH_MACHINE_QUEUES", "IDIOGRAPH_MACHINE_CAP"):
+                     "IDIOGRAPH_MACHINE_QUEUES"):
             with mock.patch.dict(os.environ, {name: str(self.dir)}):
                 os.environ.pop("IDIOGRAPH_QUEUE_COMMAND", None)
                 self.assertIsNone(main.queue_command(), name)
@@ -402,6 +402,45 @@ class QueuedGate(unittest.TestCase):
             with mock.patch.dict(os.environ, {name: str(self.dir)}):
                 self.assertIsNone(main.queue_command(), name)
 
+    def test_the_own_wait_has_no_cap_and_starts_nothing_early(self):
+        # idg-8pfz: the wait used to give up after MACHINE_CAP (an hour) and run anyway. Here the
+        # clock jumps four hours at each look and the place stays held for five looks: the wait
+        # must go on until it is free, say once that it is overdue, and never "run anyway".
+        main = self.module()
+        self.assertFalse(hasattr(main, "MACHINE_CAP"))
+        folder = self.dir / "load"
+        (folder / "waiting").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"IDIOGRAPH_MACHINE_LOAD": str(folder)}):
+            place = main.MachinePlace()
+        self.assertFalse(hasattr(place, "cap"))
+        looks, now = [], [1_000_000.0]
+        place.busy = lambda: looks.append(1) or ("the 2 heavy places held" if len(looks) < 6 else None)
+        place.started_inside = lambda: None
+
+        def clock():
+            return now[0]
+
+        def sleep(seconds):
+            now[0] += 4 * 3600
+
+        out = io.StringIO()
+        with mock.patch.object(main.time, "time", clock), mock.patch.object(main.time, "sleep", sleep), \
+                mock.patch.dict(os.environ, {"HEAVY_NO_WAIT": ""}), contextlib.redirect_stdout(out):
+            place.wait()
+        text = out.getvalue()
+        self.assertEqual(len(looks), 6, text)
+        self.assertEqual(text.count("overdue"), 1, text)
+        self.assertNotIn("anyway", text)
+        self.assertTrue(place.how.startswith("waited "), place.how)
+        self.assertFalse(place.how.startswith("waited the cap"), place.how)
+
+    def test_the_cap_variable_is_no_longer_read(self):
+        main = self.module()
+        self.assertNotIn("IDIOGRAPH_MACHINE_CAP", main.TEST_ENV)
+        with mock.patch.dict(os.environ, {"IDIOGRAPH_MACHINE_CAP": "5"}):
+            os.environ.pop("IDIOGRAPH_QUEUE_COMMAND", None)
+            self.assertIsNone(main.test_env_set())
+
     def test_a_test_environment_that_keeps_the_queue_out_says_so(self):
         home = self.dir / ".claude" / "bin"
         home.mkdir(parents=True)
@@ -409,11 +448,11 @@ class QueuedGate(unittest.TestCase):
         os.environ["HOME"] = str(self.dir)
         main = self.module()
         self.stubs(main)
-        os.environ["IDIOGRAPH_MACHINE_CAP"] = "5"
+        os.environ["IDIOGRAPH_MACHINE_QUEUES"] = str(self.dir)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(main.main(), 0)
-        self.assertIn("not queuing: IDIOGRAPH_MACHINE_CAP is set", out.getvalue())
+        self.assertIn("not queuing: IDIOGRAPH_MACHINE_QUEUES is set", out.getvalue())
 
     def test_a_gate_whose_caller_has_gone_leaves_the_queue_but_a_detached_one_stays(self):
         for detached, wanted in (("", True), ("1", False)):
