@@ -121,7 +121,7 @@ You can analyse interviews offline. These features use a connection.
 
 If you enable update checks, Idiograph sends GitHub your internet address and the version of Idiograph you have. It never sends your
 work. Send feedback sends your note, your reply address if you give one, the app's version, your system and
-the name of the screen you were on to Idiograph's author. No screenshot or project files are attached.
+the name of the screen you were on to Idiograph's author, with no screenshot or project files attached.
 Leave participant details out of your note. If you sign up for email updates, Idiograph keeps your email
 address and signup details.
 
@@ -316,12 +316,12 @@ everything, and Reopen takes the mark off.
 
 Each participant can have a picture, a label of a few words and a pen portrait. A pen portrait is a short
 paragraph to remind you who they were. The Pen portrait tick under Export puts the label and pen portrait at
-the head of the PETs table. No picture goes into any export.
+the head of the PETs table. Exports never include the picture.
 
 ### Reflexivity
 
 Reflexivity, in Project settings, holds your reflexivity statement for the project. It is there to copy into a
-write-up. No export prints it, and a shared copy leaves it out. AI agents can read it.
+write-up. Exports do not print it, and a shared copy leaves it out. AI agents can read it.
 
 ### The longitudinal chain
 
