@@ -917,7 +917,7 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
         # a command the window alone does, which an agent asked for by its words, is refused in one line saying so
         own_line = page_only(words, app)
         if own_line:
-            code = refuse([own_line], bare, out, err)
+            code = refuse([own_line], bare, out, err, "page_only")
             logged(app, words, None, [own_line], "page_only")
             return code
         said = io.StringIO()
@@ -930,7 +930,7 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
                 logged(app, words, None, *parse_refusal(said.getvalue(), words, app))
             return int(exc.code or 0)
         except Refused as exc:
-            code = refuse(exc.lines, bare, out, err)
+            code = refuse(exc.lines, bare, out, err, "no_command")
             logged(app, words, None, exc.lines, "no_command")
             return code
         sys.stderr.write(said.getvalue())
@@ -938,11 +938,11 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
         try:
             answer, lines = perform(args)
         except Refused as exc:
-            code = refuse(exc.lines, args, out, err)
+            code = refuse(exc.lines, args, out, err, exc.code)
             logged(app, words, args, exc.lines, exc.code)
             return code
         except (WorkbookError, FileNotFoundError, OSError) as exc:
-            code = refuse([str(exc)], args, out, err)
+            code = refuse([str(exc)], args, out, err, getattr(exc, "code", ""))
             logged(app, words, args, [str(exc)], getattr(exc, "code", ""))
             return code
         out.write(dumps(answer) + "\n" if args.json else scrub("\n".join(lines)) + "\n")
@@ -1155,9 +1155,9 @@ def _private() -> str:
         return ""
 
 
-def refuse(lines: list[str], args, out, err) -> int:
+def refuse(lines: list[str], args, out, err, code: str = "") -> int:
     if getattr(args, "json", False):
-        out.write(dumps({"error": " ".join(lines), "lines": lines}) + "\n")
+        out.write(dumps({"error": " ".join(lines), "lines": lines, "code": code or "refused"}) + "\n")
     else:
         err.write(scrub("\n".join(lines)) + "\n")
     return 1

@@ -530,6 +530,7 @@ function thStickyText(v, id, text) {
   const now = thStickyClean(text);
   if (!n || n.text === now) return false;
   n.text = now;
+  delete n.agent_note;
   return true;
 }
 
@@ -537,6 +538,7 @@ function thStickyColour(v, id, colour) {
   const n = thLocked(v) ? null : thSticky(v, id);
   if (!n || !TH_STICKY_COLOURS.includes(colour) || n.colour === colour) return false;
   n.colour = colour;
+  delete n.agent_note;
   return true;
 }
 
@@ -625,7 +627,7 @@ function thCounts(v) {
 
 /* ── a theme's note: his own words on why it exists, what it holds, what it answers ── */
 
-const thNoteOf = (g) => String((g && g.note) || '').trim();
+const thNoteOf = (g) => String((g && g.note) || '').replace(/\r\n?/g, '\n').trim();
 
 /* A theme's note set, stripped, and gone when it is blank. True when it changed. */
 function thSetNote(v, gid, text) {
@@ -642,15 +644,17 @@ function thSetNote(v, gid, text) {
    board, in the Table view and on the printouts, so the ladder of abstraction shows. His own field, apart from
    the note: one line however it is typed, no limit on its length, "" for none, and a label with none carries
    none, so a board without descriptions reads and saves as it did. */
-const thDescOf = (g) => String((g && g.description) || '').replace(/\s+/g, ' ').trim();
+const thDescOf = (g) => String((g && g.description) || '').trim();
 
 /* A label's description set, on one line, and gone when it is blank. True when it changed. */
 function thSetDesc(v, gid, text) {
   if (thLocked(v)) return false;
   const g = thGroup(v, gid);
   if (!g) return false;
-  const now = String(text || '').replace(/\s+/g, ' ').trim();
-  if (now === thDescOf(g)) return false;
+  const typed = String(text || '').trim();
+  const now = typed.replace(/\s+/g, ' ');
+  const was = thDescOf(g);
+  if (typed === was || now === was) return false;
   if (now) g.description = now; else delete g.description;
   return true;
 }
@@ -996,16 +1000,20 @@ function thHomes(v, ids) {
 /* The last item out of a group takes the emptied group away with it, as one step (Adam, 12 December 2026: a group
    cannot exist with nothing in it, so taking the last one out is binning the group). A group is empty when it
    holds no member, a card or a sub-group, and no sticky note, as the table's and the server's own count has it.
-   `ids` are the groups something just left, `keep` what is moving. The ids of the groups taken away, in order. Every way a card
-   leaves a group runs it: a drop, Take out of PET, Backspace, Set aside and a stack. */
-function thEmptied(v, ids, keep = new Set()) {
+   `ids` are the groups something just left, `keep` what is moving. Returns the groups taken away, in order. */
+function thRemoveEmptyGroups(v, ids, keep = new Set()) {
   const gone = [];
   for (const gid of new Set(ids)) {
     const g = thGroup(v, gid);
     if (!g || keep.has(gid) || g.members.length || thStickies(v).some((n) => n.in === gid)) continue;
     if (thDelete(v, gid)) gone.push(gid);
   }
-  // a label gone is selected no more, and the Inspector no longer follows it
+  return gone;
+}
+
+/* An act that took the last item also clears the emptied label from the selection and Inspector. */
+function thEmptied(v, ids, keep) {
+  const gone = thRemoveEmptyGroups(v, ids, keep);
   if (gone.length && TH.sel && TH.sel.groups) for (const gid of gone) TH.sel.groups.delete(gid);
   if (gone.length && TH.lastPick && TH.lastPick.kind === 'group' && gone.includes(TH.lastPick.id)) TH.lastPick = null;
   return gone;
@@ -1800,21 +1808,21 @@ function thMakeWay(v, size, moving, home, alt = false, rounds = TH_PASSES, pins 
    its place, and nothing else is moved or laid out again. Let go clear of every member, nothing moves and it stays
    where it was let go. What is still in the way afterwards, a row below a taller card or a sub-PET beside the row,
    the drop's settle sends clear (see thSettle), and the frame grows to hold it all. Run on the board with every
-   neighbour back where it stood as the drag began. The ids it moved. */
-function thNudge(v, size, moving) {
+   neighbour back where it stood as the drag began. */
+function thNudgePlan(v, size, moving) {
   const parents = thParents(v);
   const top = [...moving].filter((id) => !moving.has(parents[id]));
-  if (!top.length || top.some((id) => thIsGroup(v, id))) return [];
+  if (!top.length || top.some((id) => thIsGroup(v, id))) return null;
   const home = parents[top[0]];
-  if (home === undefined || !thIsGroup(v, home) || top.some((id) => parents[id] !== home)) return [];
+  if (home === undefined || !thIsGroup(v, home) || top.some((id) => parents[id] !== home)) return null;
   const layout = thLayout(v, size, null);
   const boxes = top.map((id) => thSolid(v, size, layout, id)).filter(Boolean);
-  if (!boxes.length) return [];
+  if (!boxes.length) return null;
   const block = thUnion(boxes);
   const kids = (thNeighbours(v, parents).get(home) || []).filter((id) => !moving.has(id))
     .map((id) => ({ id, box: thSolid(v, size, layout, id) })).filter((k) => k.box);
   const hits = kids.filter((k) => boxes.some((b) => thMeets(b, k.box, TH_MARGIN)));
-  if (!hits.length) return [];
+  if (!hits.length) return null;
   const mid = (b) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
   const over = (b) => Math.max(0, Math.min(b.x + b.w, block.x + block.w) - Math.max(b.x, block.x))
     * Math.max(0, Math.min(b.y + b.h, block.y + block.h) - Math.max(b.y, block.y));
@@ -1822,7 +1830,6 @@ function thNudge(v, size, moving) {
   const anchor = hits.slice().sort((a, b) => over(b.box) - over(a.box) || far(a.box) - far(b.box))[0];
   const before = mid(block).x < mid(anchor.box).x;
   const x = before ? anchor.box.x : anchor.box.x + anchor.box.w + TH_MARGIN;
-  thShift(v, top.flatMap((id) => [...thBlock(v, [id])]), x - block.x, anchor.box.y - block.y);
   const row = kids.filter((k) => Math.abs(k.box.y - anchor.box.y) < TH_ROW
     && (before ? k.box.x >= anchor.box.x : k.box.x > anchor.box.x)).sort((a, b) => a.box.x - b.box.x);
   const moved = [];
@@ -1830,11 +1837,42 @@ function thNudge(v, size, moving) {
   for (const k of row) {
     if (k.box.x >= edge) break;
     const dx = edge - k.box.x;
-    thShift(v, thBlock(v, [k.id]), dx, 0);
-    moved.push(k.id);
+    moved.push({ id: k.id, dx });
     edge = k.box.x + dx + k.box.w + TH_MARGIN;
   }
-  return moved;
+  return { top, dx: x - block.x, dy: anchor.box.y - block.y, moved };
+}
+
+/* Applies the drop’s row plan and returns the neighbours it moved. */
+function thNudge(v, size, moving) {
+  const plan = thNudgePlan(v, size, moving);
+  if (!plan) return [];
+  thShift(v, plan.top.flatMap((id) => [...thBlock(v, [id])]), plan.dx, plan.dy);
+  for (const { id, dx } of plan.moved) thShift(v, thBlock(v, [id]), dx, 0);
+  return plan.moved.map(({ id }) => id);
+}
+
+/* Preview a single card or note's row using the same plan as its drop. Membership is only
+   changed on the preview copy, and child frames keep their drag positions. */
+function thPreviewNudge(v, size, drag, home) {
+  if (drag.alt || drag.moving.size !== 1) return null;
+  const [held] = drag.moving;
+  const at = v.cards[held] || thSticky(v, held);
+  if (!at) return null;
+  const future = thSeen(v, { [held]: { x: at.x, y: at.y } });
+  for (const g of future.groups) g.members = g.members.slice();
+  if (future.cards[held]) thJoin(future, [held], home);
+  else {
+    const joined = thStickiesJoin(future, [held], home);
+    // The last note out takes its empty source label out of the drop’s row too.
+    if (joined.length && at.in) thRemoveEmptyGroups(future, [at.in]);
+  }
+  const plan = thNudgePlan(future, size, drag.moving);
+  if (!plan || plan.moved.some(({ id }) => thIsGroup(v, id))) return null;
+  thShift(v, [held], plan.dx, plan.dy);
+  for (const { id, dx } of plan.moved) thShift(v, [id], dx, 0);
+  drag.nudgeOffset = { x: at.x - drag.starts[held].x - drag.dx, y: at.y - drag.starts[held].y - drag.dy };
+  return new Set(plan.moved.map(({ id }) => id));
 }
 
 /* The board as it stood when the drag began, `d.from`, a copy, each label a copy too, with what is
@@ -1900,14 +1938,14 @@ function thInsertMoves(v, d, home) {
 /* The canvas as it makes way for a drag, worked out afresh from where everything stood when the
    drag began, `drag.from` as thSpots took it, never from the last preview, so a neighbour the drag
    has moved away from is back on its own spot. What is dragged stands at its start moved by the
-   drag, and the neighbours in `home` are sent clear of it (see thMakeWay). With `home` null, over
+   drag, and the neighbours in `home` preview the row nudge or make way around it. With `home` null, over
    the bin or on Esc, everything that stays is back where it was. Returns what made way.
    Design A (Adam, 31 October, after the drag audit): no PET or sub-PET moves out of the way. Only the
    statements and notes inside the PET or sub-PET whose body is under the pointer, `drag.hitNow`, make room,
    and only when a drop there lands in it. Over a title nothing moves, the strip saying Merge into. Every
    label not dragged stays where it stood, so a title never runs from the pointer, and the frame of a PET a
    member is dragged out of stretches after it and pushes nothing. The drop settles the rest (see thDone). */
-function thPreview(v, size, drag, home) {
+function thPreview(v, size, drag, home, row = false) {
   const { moving, starts, from, dx, dy } = drag;
   // what is dragged going into another theme's body shows its leaving as Alt does (see thWay)
   const alt = !!(drag.alt || drag.out);
@@ -1920,7 +1958,10 @@ function thPreview(v, size, drag, home) {
     if (at && starts[id]) { at.x = Math.round(starts[id].x + dx); at.y = Math.round(starts[id].y + dy); }
   }
   const under = drag.hitNow && drag.hitNow.body && drag.hitNow.group;
-  const moved = thMakeWay(v, size, moving, under && under === home ? home : null, alt, TH_PASSES, from.groups);
+  const body = under && under === home ? home : null;
+  drag.nudgeOffset = null;
+  const moved = (row && body && thPreviewNudge(v, size, drag, body))
+    || thMakeWay(v, size, moving, body, alt, TH_PASSES, from.groups);
   // the board's layout as the drop would leave it, which the insertion line reads
   drag.layout = thDragLayout(v, size, moving, alt, from.groups);
   return moved;
@@ -1937,12 +1978,14 @@ function thSeen(v, shown) {
   });
 }
 
-/* A neighbour making way slides from where it showed to where it goes over about 160 ms, eased
-   out, and with reduced motion it is there at once. Where a slide has got to at `now`. */
+/* A neighbour making way slides from where it showed. A row slides a little longer and comes
+   gently back from a slight overshoot. With reduced motion every slide goes straight to its target. */
 const TH_WAY_MS = 160;
+const TH_WAY_ROW_MS = 240;
 function thWayAt(s, now, calm = false) {
-  const k = calm ? 1 : Math.max(0, Math.min(1, (now - s.t0) / TH_WAY_MS));
-  const e = 1 - (1 - k) ** 3;
+  const k = calm ? 1 : Math.max(0, Math.min(1, (now - s.t0) / (s.spring ? TH_WAY_ROW_MS : TH_WAY_MS)));
+  const rest = 1 - k;
+  const e = 1 - rest ** 3 + (s.spring ? 0.7 * k * rest ** 2 : 0);
   return { x: s.from.x + (s.to.x - s.from.x) * e, y: s.from.y + (s.to.y - s.from.y) * e, done: k >= 1 };
 }
 
@@ -1980,6 +2023,7 @@ function thPut(v, snap) {
     cards[key] = now
       ? Object.assign({}, now, { x: was.x, y: was.y, stored: was.stored, changed: was.changed }, 'wait' in was ? { wait: was.wait } : {})
       : Object.assign({}, was);
+    if (now?.kind === 'pn') Object.assign(cards[key], { text: was.text, agent_note: was.agent_note });
   }
   for (const [key, card] of Object.entries(v.cards)) {
     if (!(key in cards) && !snap.removed.includes(key)) cards[key] = card;
@@ -2026,6 +2070,7 @@ function thBody(v, meta) {
     const c = Object.assign({}, c0, base.cards[key] ? { x: base.cards[key].x, y: base.cards[key].y } : {});
     const card = { x: Math.round(c.x), y: Math.round(c.y), text: c.changed ? c.stored : c.text };
     if (c.changed) card.live = c.text;
+    if (c.agent_note) card.agent_note = true;
     // a card he put on the canvas in no PET yet, which the file keeps as `loose` (20 October)
     if ((thWaits(v) || v.canvasAll) && !c.wait) card.loose = true;
     cards[key] = card;
@@ -2039,6 +2084,7 @@ function thBody(v, meta) {
     discarded: v.discarded.slice(),
     picks: JSON.parse(JSON.stringify(v.picks || {})),
   };
+  if (meta.raw_spacing === true) out.raw_spacing = true;
   if (meta.placed_once) out.placed_once = true;
   // the stacks, even none, so a stack taken apart goes from the file too. A server from before them
   // keeps none, and the page sends none to it
@@ -2053,8 +2099,10 @@ function thBody(v, meta) {
   // his sticky notes go as the file's `notes`, even none, so a note deleted goes from the file too.
   // A board from a server before them has none to send, and that server keeps none
   if (Array.isArray(v.stickies)) {
-    out.notes = base.stickies.map((n) => Object.assign({ id: n.id, text: thStickyClean(n.text), colour: n.colour,
-      x: Math.round(n.x), y: Math.round(n.y) }, n.in && thIsGroup(v, n.in) ? { in: n.in } : {}));
+    out.notes = base.stickies.map((n) => ({
+      id: n.id, text: thStickyClean(n.text), colour: n.colour, x: Math.round(n.x), y: Math.round(n.y),
+      ...(n.in && thIsGroup(v, n.in) ? { in: n.in } : {}), ...(n.agent_note ? { agent_note: true } : {}),
+    }));
   }
   // why a statement was left out goes back as it came, for the pile
   if (v.ai && v.ai.discarded && Object.keys(v.ai.discarded).length) out.ai = JSON.parse(JSON.stringify(v.ai));
@@ -2591,6 +2639,7 @@ function thLoad(data, opts = {}) {
   if (!TH.meta || TH.meta.id !== (data.version || {}).id) TH.opened = new Set();
   TH.shifts = [];
   TH.meta = Object.assign({}, data.version);
+  TH.meta.raw_spacing = data.raw_spacing === true;
   TH.boards = (data.versions || [data.version]).map((x) => Object.assign({}, x));
   // the boards as the file holds them now, which a change made outside is told from, and the short
   // ids, which a server from before them does not send
@@ -2783,6 +2832,12 @@ function thStackEdges(held) {
   return { edges: Math.min(TH_EDGES_MAX, held), more: held > TH_EDGES_MAX };
 }
 
+function thAgentNoteMark(note) {
+  return note.agent_note
+    ? `<span class="th-mark th-agent-note" title="${escAttr(t('themes.card.agent_note_tip'))}">${esc(t('themes.card.agent_note'))}</span>`
+    : '';
+}
+
 /* Every card and label is drawn afresh after an act, which is a hundred elements at most, and a
    drag moves them without drawing anything. */
 function thRender() {
@@ -2859,7 +2914,7 @@ function thRender() {
     el.className = `th-sticky sticky-${TH_STICKY_COLOURS.includes(n.colour) ? n.colour : TH_STICKY_COLOURS[0]}`;
     el.dataset.sticky = n.id;
     el.title = t('themes.sticky.tip');
-    el.innerHTML = `<p class="th-sticky-text">${esc(n.text)}</p>`
+    el.innerHTML = `<p class="th-sticky-text">${esc(n.text)}</p>` + thAgentNoteMark(n)
       + `<button type="button" class="th-sticky-del del-bin" tabindex="-1" title="${escAttr(t('themes.sticky.delete_tip'))}" aria-label="${escAttr(t('themes.sticky.delete_label'))}">${TH_DEL_ICON}</button>`
       + (thLocked(v) ? '' : thStripHtml(n));
     stickyBox.appendChild(el);
@@ -4118,7 +4173,12 @@ function thPlace(drag) {
     if (off) el.classList.remove('ease-from', 'easing', 'nudging', 'landing', 'sent');
     // what came along with a label trails it, eased frame by frame (see thTrail)
     const trails = carried && drag.trail && !drag.grabbed.has(id);
-    el.style.translate = trails ? `${drag.trail.x}px ${drag.trail.y}px` : carried ? `${drag.dx}px ${drag.dy}px` : off;
+    // the room's final placement must keep the starting translate of a drop that is about to ease
+    if (drag || !el.classList.contains('ease-from')) {
+      const snap = carried && drag.shownOffset;
+      el.style.translate = trails ? `${drag.trail.x}px ${drag.trail.y}px`
+        : carried ? `${drag.dx + (snap ? snap.x : 0)}px ${drag.dy + (snap ? snap.y : 0)}px` : off;
+    }
     el.classList.toggle('leaving', leaving.has(id));
   };
   for (const [key, el] of Object.entries(TH.els.cards)) put(el, key, live.cards[key], v.cards[key]);
@@ -6610,11 +6670,13 @@ function thPruneSel() {
 
 /* ── acts, undo and saving ── */
 
-/* a card he moves or acts on takes the line as it reads now, and its changed mark goes */
+/* A card he moves or acts on takes the line as it reads now, and a note he handles loses its agent mark. */
 function thAck(keys) {
   for (const key of keys) {
     const c = TH.v.cards[key];
     if (c && c.changed && !c.missing) { c.changed = false; delete c.stored; }
+    const note = c || thSticky(TH.v, key);
+    if (note?.agent_note) delete note.agent_note;
   }
 }
 
@@ -7109,6 +7171,11 @@ async function thSaveOnce() {
     }
     // and the version it wrote, which the next save carries
     if (data.version && data.version.v && TH.meta && TH.path === path && data.version.id === TH.meta.id) TH.meta.v = data.version.v;
+    if (data.version?.metadata && TH.path === path && data.version.id === TH.meta?.id) {
+      TH.meta.metadata = data.version.metadata;
+      const dates = $('th-history-dates');
+      if (dates && TH.boardOpen && TH.tab === 'history' && !Array.isArray(data.history)) dates.innerHTML = thBoardDates(TH.meta.metadata);
+    }
     // a card whose old words the page still held, from before an edit in another window, kept its new ones (cardsync2)
     if (data.followed && TH.path === path && TH.meta && data.version && data.version.id === TH.meta.id) thFollowedTake(data.followed);
     // its own save is never a change made outside
@@ -8018,6 +8085,7 @@ async function thStatementWrite(key, from, to, step) {
   const copy = TH.mode === 'gets' ? ((data.copies || {})[TH.lpets ? 'lpets' : TH.lgets ? 'lgets' : 'gets'] || {}) : null;
   const mine = TH.live && TH.meta && ((copy ? copy.versions : data.versions) || []).find((b) => b.id === TH.meta.id);
   if (mine && mine.v) TH.meta.v = mine.v;
+  if (mine?.metadata) TH.meta.metadata = mine.metadata;
   // the edit's line in the board's History (histreplace, 30 October), for the tab when it shows
   const lines = TH.live && TH.meta && ((copy ? copy.histories : data.histories) || {})[TH.meta.id];
   if (Array.isArray(lines)) {
@@ -8216,6 +8284,7 @@ function thStickyEditDone(keep) {
   }
   const changed = n.text !== text;
   n.text = text;
+  if (changed || ed.moved) delete n.agent_note;
   if (ed.fresh) { thDone(ed.before, t('themes.step.made_sticky'), { settle: [ed.id], was: ed.boxes }); return; }
   // words that moved the note as they grew are kept with its place, though they come back to what they were
   if (changed || ed.moved) { thDone(ed.before, t('themes.step.edited_sticky'), { settle: [ed.id], was: ed.boxes }); return; }
@@ -9344,8 +9413,10 @@ function thTakeBoards(data) {
   if (Object.prototype.hasOwnProperty.call(data, 'chosen')) TH.chosen = data.chosen || null;
   if (Object.prototype.hasOwnProperty.call(data, 'complete')) TH.done = data.complete || null;
   const mine = TH.boards.find((x) => x.id === TH.meta.id);
-  if (mine) Object.assign(TH.meta, { name: mine.name, note: mine.note, updated: mine.updated, archived: mine.archived || null }, mine.v ? { v: mine.v } : {});
+  if (mine) Object.assign(TH.meta, { name: mine.name, note: mine.note, updated: mine.updated,
+    archived: mine.archived || null, metadata: mine.metadata }, mine.v ? { v: mine.v } : {});
   thDrawBoard();
+  if (mine?.metadata && TH.boardOpen && TH.tab === 'history') thBoardDraw();
 }
 
 async function thVSave() {
@@ -9596,7 +9667,48 @@ async function thSaveRevision(name) {
   }
 }
 
-/* The History tab of the sidebar, under the board's name: the board's revisions newest first,
+function thHistoryActor(actor) {
+  if (!actor) return '';
+  return actor.by === 'agent'
+    ? (actor.name ? t('themes.history.agent_named', { name: actor.name }) : t('themes.history.agent'))
+    : actor.name || '';
+}
+
+function thBoardDates(metadata) {
+  const rows = [];
+  for (const kind of ['created', 'updated']) {
+    const value = metadata?.[kind];
+    if (!value?.at) continue;
+    const d = new Date(value.at);
+    const when = Number.isNaN(d.getTime()) ? value.at : t('themes.history.when', { day: tDate(d, TH_DAY_YEAR), time: thClockOf(d) });
+    const actor = thHistoryActor(value.actor);
+    rows.push(`<dt>${esc((kind === 'created' ? t('themes.history.created') : t('themes.history.updated')))}</dt><dd><time datetime="${escAttr(value.at)}">${esc(when)}</time>`
+      + (actor ? `<span class="th-history-actor">${esc(actor)}</span>` : '') + '</dd>');
+  }
+  if (metadata?.from) rows.push(`<dt>${esc(t('themes.history.from'))}</dt><dd>${esc(metadata.from)}</dd>`);
+  return rows.length ? `<dl class="th-board-dates">${rows.join('')}</dl>` : '';
+}
+
+function thHistoryList(revisions) {
+  let html = '';
+  const seen = TH.viewing ? TH.viewing.rev.id : null;
+  for (const day of thHistoryDays(revisions)) {
+    html += `<h4 class="section-label th-rev-day">${esc(day.day)}</h4><ul class="th-revs">`;
+    for (const r of day.items) {
+      const said = thRevisionSaid(r) || (r.auto ? t('themes.revision.automatic') : '');
+      const actor = thHistoryActor(r.actor);
+      html += `<li class="th-rev${r.id === seen ? ' on' : ''}${r.auto ? ' auto' : ''}">`
+        + `<button type="button" class="th-rev-view" tabindex="-1" data-rev-view="${escAttr(r.id)}" title="${escAttr(t('themes.revision.show_tip'))}">`
+        + `<span class="th-time">${esc(r.time)}</span><span class="th-rev-said">${esc(said)}`
+        + (actor ? `<span class="th-history-actor">${esc(actor)}</span>` : '') + '</span></button>'
+        + `<button type="button" class="ghost small" tabindex="-1" data-rev-restore="${escAttr(r.id)}" title="${escAttr(t('themes.revision.restore_tip'))}">${esc(t('themes.revision.restore'))}</button></li>`;
+    }
+    html += '</ul>';
+  }
+  return html;
+}
+
+/* The History tab of the sidebar, under the board's name: the board's dates and revisions newest first,
    by day, each with its time, its name or Automatic, and Restore. A click on one shows it on the
    canvas. Save a revision sits at the top, with a box for its name. A name being typed survives the
    list being drawn again. */
@@ -9604,7 +9716,8 @@ function thHistoryDraw() {
   const body = $('th-bpanel-body');
   const typed = $('th-rev-name');
   const keep = typed ? { value: typed.value, focus: document.activeElement === typed } : null;
-  let html = '';
+  const sourcesOpen = body.querySelector('.th-history-sources')?.open;
+  let html = `<div id="th-history-dates">${thBoardDates(TH.meta?.metadata)}</div>`;
   if (TH.history === null) {
     html += `<p class="fineprint th-restart">${esc(RESTART_LINE)}</p>`;
   } else if (TH.historyAway) {
@@ -9612,21 +9725,15 @@ function thHistoryDraw() {
   } else {
     html += `<div class="th-rev-save"><input type="text" class="th-vedit th-rev-name" id="th-rev-name" placeholder="${escAttr(t('themes.revision.name_placeholder'))}" spellcheck="true" aria-label="${escAttr(t('themes.revision.name_label'))}">`
       + `<button type="button" class="ghost small" tabindex="-1" data-rev-save="1">${esc(t('themes.revision.keep'))}</button></div>`;
-    if (!TH.history.length) {
+    const board = TH.history.filter((r) => r.scope !== 'source');
+    const sources = TH.history.filter((r) => r.scope === 'source');
+    html += `<h3 class="section-label">${esc(t('themes.history.board_revisions'))}</h3>`;
+    if (!board.length) {
       html += `<p class="th-qnone">${esc(t('themes.revision.none'))}</p>`;
     }
-    const seen = TH.viewing ? TH.viewing.rev.id : null;
-    for (const day of thHistoryDays(TH.history)) {
-      html += `<h3 class="section-label th-rev-day">${esc(day.day)}</h3><ul class="th-revs">`;
-      for (const r of day.items) {
-        const said = thRevisionSaid(r) || (r.auto ? t('themes.revision.automatic') : '');
-        html += `<li class="th-rev${r.id === seen ? ' on' : ''}${r.auto ? ' auto' : ''}">`
-          + `<button type="button" class="th-rev-view" tabindex="-1" data-rev-view="${escAttr(r.id)}" title="${escAttr(t('themes.revision.show_tip'))}">`
-          + `<span class="th-time">${esc(r.time)}</span><span class="th-rev-said">${esc(said)}</span></button>`
-          + `<button type="button" class="ghost small" tabindex="-1" data-rev-restore="${escAttr(r.id)}" title="${escAttr(t('themes.revision.restore_tip'))}">${esc(t('themes.revision.restore'))}</button></li>`;
-      }
-      html += '</ul>';
-    }
+    html += thHistoryList(board);
+    if (sources.length) html += `<details class="th-history-sources"${sourcesOpen || sources.some((r) => r.id === TH.viewing?.rev.id) ? ' open' : ''}>`
+      + `<summary>${esc(t('themes.history.source_changes'))}</summary>${thHistoryList(sources)}</details>`;
   }
   body.className = 'th-panel-body th-history';
   body.innerHTML = html;
@@ -9790,9 +9897,10 @@ async function thExport(word = false) {
     // participant's folder holds them and never by the folder's own name (Working/<file>, or a Word document's name)
     const dir = String(TH.path || '').replace(/[^/\\]*$/, '');
     // where an earlier file of the same name went, the Bin or the participant's _Archive folder (filesafe)
-    const gone = [...new Set((data.trashed || []).map((x) => x.where))];
+    const gone = [...(data.trashed || [])];
+    if (notes && notes.notes_trashed) gone.push({ ...notes.notes_trashed, file: fileOf(notes.notes_path) });
     thExported({ shown, name: (data.version && data.version.name) || TH.meta.name, path: dir && shown.length ? dir + shown[0] : '',
-      word: word && TH.mode === 'pets', kept: gone.length ? t('themes.export_earlier', { where: gone.join(', ') }) : '' });
+      word: word && TH.mode === 'pets', kept: gone.map((x) => t('themes.export_earlier', { file: x.file, where: x.where })).join(' ') });
   } catch (err) {
     exportFailed(err);
   }
@@ -10870,11 +10978,12 @@ function thTableTitleDone(keep) {
   const ed = TH.tedit;
   if (!ed) return;
   const box = $('tb-title-box');
-  const text = thLabelKept(String(box ? box.value : ed.value).replace(/\s+/g, ' ').trim());
+  const typed = String(box ? box.value : ed.value).trim();
   TH.tedit = null;
   TH.tfocus = { id: ed.id, grip: false };
   const v = TH.v;
   const g = v && thGroup(v, ed.id);
+  const text = g && typed === thLabelShown(g.label) ? g.label : thLabelKept(typed.replace(/\s+/g, ' '));
   if (ed.fresh && g && ed.before && !thLocked(v)) {
     if (keep) g.label = text;
     thDone(ed.before, t('themes.step.made_theme'), { settle: [], was: ed.was || undefined, labels: [ed.id] });
@@ -12440,14 +12549,13 @@ function thWay(d, hit) {
   // a sub-PET or a group the same since 31 October
   d.out = !!(hit && hit.body) && thMergeInto(TH.v, d.moving, hit.group);
   thNearRest(d, d.home);
-  thPreview(TH.v, thSize, d, d.home);
+  thPreview(TH.v, thSize, d, d.home, true);
   thWayShow(d);
 }
 
-/* What makes way slides over about 160 ms from where it shows to where the preview puts it, and a
-   slide turned partway starts again from where it has got to, so nothing jumps. One back on its
-   own spot is done with. With reduced motion each is there at once. Sets `d.seen`, the board as it
-   shows, and asks for the next animation frame while anything is still sliding. */
+/* A slide turned partway starts again from where it has got to. The held card follows the pointer
+   plus an eased offset into or out of the row. Sets `d.seen` to the board as it shows, for the frame
+   and for a drop while a slide is still going. */
 function thWayShow(d, now = performance.now()) {
   const v = TH.v;
   const calm = thCalm();
@@ -12459,7 +12567,8 @@ function thWayShow(d, now = performance.now()) {
     const last = s ? s.to : start;
     if (at.x !== last.x || at.y !== last.y) {
       const was = s ? thWayAt(s, now, calm) : start;
-      s = { from: { x: was.x, y: was.y }, to: { x: at.x, y: at.y }, t0: now };
+      s = { from: { x: was.x, y: was.y }, to: { x: at.x, y: at.y }, t0: now,
+        spring: !!d.nudgeOffset || !!s?.spring };
       d.slides.set(id, s);
     }
     if (!s) return;
@@ -12473,7 +12582,23 @@ function thWayShow(d, now = performance.now()) {
   for (const g of v.groups) {
     if (!g.members.some((m) => thExists(v, m)) && !thStickies(v).some((n) => n.in === g.id)) slide(g.id, g, d.from.groups[g.id]);
   }
-  d.seen = busy ? thSeen(v, shown) : null;
+  if (d.nudgeOffset || d.snapSlide) {
+    const rest = { x: 0, y: 0 };
+    const to = d.nudgeOffset || rest;
+    const last = d.snapSlide?.to || rest;
+    if (!d.snapSlide || to.x !== last.x || to.y !== last.y) {
+      d.snapSlide = { from: d.snapSlide ? thWayAt(d.snapSlide, now, calm) : rest, to, t0: now };
+    }
+    const p = thWayAt(d.snapSlide, now, calm);
+    d.shownOffset = p;
+    if (d.moving.size === 1) {
+      const [held] = d.moving;
+      shown[held] = { x: d.starts[held].x + d.dx + p.x, y: d.starts[held].y + d.dy + p.y };
+    }
+    if (!p.done) busy = true;
+    else if (!d.nudgeOffset) { d.snapSlide = null; d.shownOffset = null; }
+  }
+  d.seen = Object.keys(shown).length ? thSeen(v, shown) : null;
   if (busy && !d.raf) d.raf = requestAnimationFrame(thWayTick);
   return busy;
 }
@@ -12878,7 +13003,8 @@ function thDragEnd(e) {
     hit && hit.frame ? hit.group : null, alt);
   const moved = Math.abs(d.dx) > 0 || Math.abs(d.dy) > 0;
   if (!moved && !joined.length && !left.length) { thRender(); thEase(shown, lifted); return; }
-  thAck(handled.concat(left.filter((it) => !thIsGroup(v, it))));
+  const heldNotes = [...TH.sel.stickies].filter((id) => d.moving.has(id));
+  thAck([...handled, ...heldNotes, ...left.filter((it) => !thIsGroup(v, it))]);
   const n = d.moving.size;
   let what = t('themes.step.moved', { n });
   if (joined.length) what = t('themes.step.joined', { label: thGroup(v, dest).label });
@@ -14707,7 +14833,7 @@ function gtCardHtml(v, key, c, parents) {
     + (from ? `<p class="gt-from">${esc(from)}</p>` : '')
     + (also ? `<p class="gt-from gt-also">${esc(also)}</p>` : '')
     + thKqHtml(v, key) + thEnHtml(v, key)
-    + `<div class="th-foot">${foot}${gtMarks(c).map((m) => `<span class="gt-mark">${esc(m)}</span>`).join('')}</div>`
+    + `<div class="th-foot">${foot}${gtMarks(c).map((m) => `<span class="gt-mark">${esc(m)}</span>`).join('')}${thAgentNoteMark(c)}</div>`
     + (open ? gtUnfoldHtml(key, c) : '') + why
     // and the "⋯" a selected card carries on the PETs canvas, which opens its menu under it, since dressing
     // the card for GETs wrote over the one thRender gave it (17 October)
@@ -15308,6 +15434,7 @@ function gtPnDone(keep) {
     if (now !== (c.text || '')) {
       const before = thSnap(v, TH.removed);
       c.text = now;
+      delete c.agent_note;
       thDone(before, t('themes.step.participant_note_written'));
       return;
     }

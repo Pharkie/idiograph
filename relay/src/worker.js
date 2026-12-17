@@ -22,8 +22,8 @@
      POST /relay/v1/invites/:invite          a sealed join answer, unsigned, limited by IP
      GET  /relay/v1/invites/:invite?after=K  the answers after the K-th
      GET  /relay/v1/operator/usage           the operator's: each project's bytes, the ceilings, today's counts
-     DELETE /relay/v1/operator/p/:id         the operator's: a project and its files deleted, a record of its lead
-                                             and its last number kept, so its lead can start it again
+     DELETE /relay/v1/operator/p/:id         the operator's: a project and its files deleted. With ?final=1 no
+                                             restart record is kept
      POST /relay/v1/requests                 a request to start projects, signed by the asking computer (only used
                                              where APPROVAL is on)
      GET  /relay/v1/requests/:id             the request's state, waiting, approved or declined, signed by the same
@@ -76,11 +76,13 @@ export const LIMITS = {
   projectsPerDay: 20,            // new projects the relay makes in a UTC day, unless the operator sets the day's
   projectsMost: 200,             // the most the operator may allow in a day
   projectsPerIp: 3,              // and from one address (an IPv6 /56) in that day
+  startsPerDevice: 2,            // new projects and restarts per approved computer in a UTC day
+  projectsPerDevice: 5,          // projects already on the relay per approved computer
   invitesPerProject: 10,         // invite mailboxes a project's computers open in a day
   report: 600,                   // seconds a project's last report to the counter stands for its messages
   staleAfter: 3 * 86400,         // seconds after which the counter lets go of a project's last report
   totalsEvery: 86400,            // seconds after which the counter works its totals out from the rows again
-  orphanDays: 1,                 // days a file no message names is kept, in a project made open
+  orphanDays: 1,                 // days a file no message names is kept
   idleDays: 90,                  // days with nothing posted, nothing held, after which a project's alarm stops
   alarmEvery: 86400,             // seconds between a project's alarms
   page: 200,                     // envelopes one GET answers with at most
@@ -94,14 +96,16 @@ export const LIMITS = {
   invitePosts: 10,               // answers one invite holds
   inviteDays: 7,                 // days an invite lives from its first answer
   requestsPerIp: 5,              // requests to start projects from one address (an IPv6 /56) in a UTC day
+  requestsPerIpv6Block: 5,       // requests across an IPv6 /48 in a UTC day
   requestsWaiting: 200,          // requests waiting for the operator, the most
   requestKeepDays: 90,           // days a request is kept after it is declined, revoked, or its computer has no project left
   emailKeepDays: 30,             // days the reply email is kept after a request is decided, so the operator can write back
+  restartKeepDays: 90,           // days to restart after a recoverable deletion
   nameMost: 120, institutionMost: 160, purposeMost: 1000, emailMost: 200, // characters in each field of a request
 };
 // a project made before the relay was open keeps these, and the ceilings never refuse it
 export const OLD_LIMITS = { blob: 200 * MB, dayBytes: 2 * 1024 ** 3, dayFiles: 2 * 1024 ** 3, dayMessages: 5000,
-  filesPerDay: Infinity, devices: 64 };
+  devices: 64 };
 
 /* The limits in force: LIMITS, or for the suite's run on one computer, LIMITS with TEST_LIMITS laid over them
    (JSON in a var that wrangler.jsonc never sets), so a check reaches 250 MB with a few hundred kilobytes, or a
@@ -117,11 +121,15 @@ function limitsFor(env) {
   return laid.limits;
 }
 
+function starterLimit(value, fallback) {
+  const limit = Number(value);
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : fallback;
+}
+
 /* Whether starting a new project needs the operator's approval: the var APPROVAL is "on", "1" or "true". Off in the
    code, and wrangler.jsonc does not set it, so only the operator of idiograph.app turns it on. */
-export function approvalOn(env) {
-  return ['on', '1', 'true'].includes(String((env && env.APPROVAL) || '').trim().toLowerCase());
-}
+const enabled = (value) => ['on', '1', 'true'].includes(String(value || '').trim().toLowerCase());
+export const approvalOn = (env) => enabled(env?.APPROVAL);
 
 const PREFIX = '/relay/v1';
 // live sockets one device keeps open on a project: two or three Idiographs on one computer share its key
@@ -130,6 +138,8 @@ const HEX32 = /^[0-9a-f]{32}$/;
 const BLOB = /^[A-Za-z0-9_-]{16,64}$/;
 const DAY = 86400;
 const enc = new TextEncoder();
+const EMPTY_HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const APPLICANT_CONTROLS = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -147,7 +157,7 @@ function b64url(bytes) {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 function unb64url(text) {
-  if (typeof text !== 'string' || !/^[A-Za-z0-9_-]*$/.test(text)) return null;
+  if (typeof text !== 'string' || text.length % 4 === 1 || !/^[A-Za-z0-9_-]*$/.test(text)) return null;
   const s = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4));
   return Uint8Array.from(s, (c) => c.charCodeAt(0));
 }
@@ -210,7 +220,7 @@ function namespaceIn(env, binding) {
 
 /* The address a new project is counted by: an IPv4 address as it is, an IPv6 one by its /56, its first three
    groups and half the fourth, the block most hosts and providers hand one customer, so it counts once. */
-export function ipKey(ip) {
+export function ipKey(ip, prefix = 56) {
   const text = String(ip || '').trim().toLowerCase();
   if (!text.includes(':')) return text || 'none';
   const [head, tail] = text.split('::');
@@ -219,7 +229,9 @@ export function ipKey(ip) {
   const groups = tail === undefined ? a : [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b];
   const full = groups.slice(0, 4).map((g) => (g || '0').padStart(4, '0'));
   while (full.length < 4) full.push('0000');
-  return [...full.slice(0, 3), full[3].slice(0, 2) + '00'].map((g) => g.replace(/^0+(?=.)/, '')).join(':') + '::/56';
+  const block = full.slice(0, 3);
+  if (prefix === 56) block.push(full[3].slice(0, 2) + '00');
+  return block.map((g) => g.replace(/^0+(?=.)/, '')).join(':') + `::/${prefix}`;
 }
 
 // the one counter for the whole relay, in the same jurisdiction as the projects
@@ -229,10 +241,10 @@ function counter(env) {
 }
 
 // a rate binding's verdict for this address, true when it lets the call through or is not bound
-async function within(env, binding, request) {
+async function within(env, binding, request, key = request.headers.get('CF-Connecting-IP') || 'local') {
   const limit = env[binding];
   if (!limit || typeof limit.limit !== 'function') return true;
-  const { success } = await limit.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' });
+  const { success } = await limit.limit({ key });
   return success;
 }
 
@@ -264,29 +276,20 @@ async function makeProject(request, env) {
   if ((request.headers.get('X-Device') || '') !== await deviceId(key)) return refuse(401, 'device');
   const bad = await checkSignature(request, key, await sha256(body));
   if (bad) return bad;
-  const limits = limitsFor(env);
-  // a new project, with approval on, only for a computer the operator has approved (a restart is of a project the
-  // relay made before, by the key that led it, and is decided in its own object)
-  const device = request.headers.get('X-Device') || '';
-  const approving = approvalOn(env);
-  // a restart is a start too: a computer the operator has not approved, or has revoked, starts none again
-  if (approving && !(await counter(env).mayStart(device)).ok) return refuse(403, 'approval needed');
+  const device = approvalOn(env) ? request.headers.get('X-Device') : null;
+  const ip = ipKey(request.headers.get('CF-Connecting-IP'));
+  const nonce = request.headers.get('X-Nonce') || '';
   if (again !== null) {
+    // Keep a restart's former lead and record private until the caller is approved.
+    if (device && !(await counter(env).mayStart(device)).ok) return refuse(403, 'approval needed');
     const box = projects(env).get(projects(env).idFromName(again));
-    const said = await box.again(again, b64url(key), ipKey(request.headers.get('CF-Connecting-IP')),
-      limits.projectsPerDay, limits.projectsPerIp, request.headers.get('X-Nonce') || '');
-    if (approving && said.status < 300) await counter(env).started(again, device);
-    return answer(said);
+    return answer(await box.again(again, b64url(key), ip, nonce, device));
   }
-  // the call's nonce kept by the counter, so one signed request sent again makes no second project (review2's L4)
-  const counted = await counter(env).admit(ipKey(request.headers.get('CF-Connecting-IP')), limits.projectsPerDay,
-    limits.projectsPerIp, request.headers.get('X-Nonce') || '');
-  if (!counted.ok) return refuse(counted.error === 'sent before' ? 409 : 429, counted.error);
   const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const counted = await counter(env).admit(id, ip, nonce, device);
+  if (!counted.ok) return refuse(counted.status, counted.error);
   const box = projects(env).get(projects(env).idFromName(id));
   await box.init(id, b64url(key));
-  // who started it is recorded only where approval is on: a relay that asks nothing keeps what it kept before
-  if (approving) await counter(env).started(id, device);
   return json({ ok: true, project: id }, 201);
 }
 
@@ -307,20 +310,27 @@ async function makeRequest(request, env) {
   const bad = await checkSignature(request, key, await sha256(got.body));
   if (bad) return bad;
   const limits = limitsFor(env);
-  const field = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
-  const fields = {
-    name: field(ask.name), institution: field(ask.institution), purpose: field(ask.purpose), email: field(ask.email),
-  };
+  const fields = applicantFields(ask);
   for (const [k, most] of [['name', limits.nameMost], ['institution', limits.institutionMost], ['purpose', limits.purposeMost], ['email', limits.emailMost]]) {
     if (fields[k].length > most) return refuse(400, `${k} too long`);
   }
   if (!fields.name) return refuse(400, 'name');
   if (!fields.purpose) return refuse(400, 'purpose');
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fields.email)) return refuse(400, 'email');
-  const said = await counter(env).ask(device, b64url(key), fields, ipKey(request.headers.get('CF-Connecting-IP')),
-    limits.requestsPerIp, limits.requestsWaiting);
+  if (!/^[^@\s<>"\x00-\x1f]+@[^@\s<>"\x00-\x1f]+\.[^@\s<>"\x00-\x1f]+$/.test(fields.email)
+      || fields.email !== String(ask.email || '').trim().normalize('NFC')) return refuse(400, 'email');
+  const ip = request.headers.get('CF-Connecting-IP');
+  const said = await counter(env).ask(device, b64url(key), fields, ipKey(ip),
+    ip?.includes(':') ? ipKey(ip, 48) : null, limits);
   if (!said.ok) return refuse(429, said.error);
   return json({ ok: true, request: said.request, state: said.state }, said.fresh ? 201 : 200);
+}
+
+function applicantFields(row) {
+  // These are the applicant's claims. Use the same display cleanup for older stored rows.
+  const field = (value) => typeof value === 'string'
+    ? value.replace(/[\r\n\t]/g, ' ').replace(APPLICANT_CONTROLS, '').normalize('NFC').replace(/\s+/g, ' ').trim()
+    : '';
+  return { name: field(row.name), institution: field(row.institution), purpose: field(row.purpose), email: field(row.email) };
 }
 
 // a request's state, to the computer that made it and no other
@@ -328,9 +338,22 @@ async function requestState(request, env, id) {
   if (!approvalOn(env)) return refuse(409, 'not needed');
   const shape = unsigned(request);
   if (shape) return shape;
-  const row = await counter(env).asked(id);
-  if (!row || row.device !== (request.headers.get('X-Device') || '')) return refuse(404, 'no request');
-  const bad = await checkSignature(request, unb64url(row.key), await sha256(new Uint8Array(0)));
+  const ip = ipKey(request.headers.get('CF-Connecting-IP'));
+  const binding = env.REQUEST_STATE_LIMIT ? 'REQUEST_STATE_LIMIT' : 'PROJECT_LIMIT';
+  if (!await within(env, binding, request, ip)) return refuse(429, 'slow down');
+  const device = request.headers.get('X-Device');
+  const given = request.headers.get('X-Key');
+  const key = unb64url(given);
+  if ((given !== null || enabled(env.REQUIRE_REQUEST_KEY)) && (!key || key.length !== 32)) return refuse(400, 'key');
+  if (key) {
+    if (device !== await deviceId(key)) return refuse(401, 'device');
+    const bad = await checkSignature(request, key, EMPTY_HASH);
+    if (bad) return bad;
+  }
+  // A relay that already has approval clients can keep the rate-limited legacy path until they update.
+  const row = await counter(env).asked(id, device);
+  if (!row) return refuse(404, 'no request');
+  const bad = key ? null : await checkSignature(request, unb64url(row.key), EMPTY_HASH);
   if (bad) return bad;
   return json({ ok: true, request: id, state: row.state === 'revoked' ? 'declined' : row.state });
 }
@@ -357,7 +380,14 @@ async function operator(request, env, parts) {
   if (parts.length === 2 && parts[1] === 'requests' && request.method === 'GET') {
     const state = new URL(request.url).searchParams.get('state') || '';
     if (state && !['waiting', 'approved', 'declined', 'revoked'].includes(state)) return refuse(400, 'state');
-    return json({ ok: true, approval: approvalOn(env), requests: await counter(env).requests(state) });
+    return json({ ok: true, approval: approvalOn(env), fields_source: 'applicant', requests: await counter(env).requests(state) });
+  }
+  if (parts.length === 3 && parts[1] === 'requests' && parts[2] === 'decline-waiting' && request.method === 'POST') {
+    const day = new URL(request.url).searchParams.get('day') || '';
+    const stamp = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : NaN;
+    if (!Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0, 10) !== day) return refuse(400, 'day');
+    const done = await counter(env).declineWaiting(stamp / 1000);
+    return json({ ok: true, day, declined: done.declined });
   }
   if (parts.length === 4 && parts[1] === 'requests' && HEX32.test(parts[2]) && request.method === 'POST'
       && ['approve', 'decline'].includes(parts[3])) {
@@ -365,7 +395,7 @@ async function operator(request, env, parts) {
     return done.ok ? json({ ok: true, request: parts[2], state: done.state }) : refuse(404, 'no request');
   }
   if (parts.length === 2 && parts[1] === 'starters' && request.method === 'GET') {
-    return json({ ok: true, approval: approvalOn(env), starters: await counter(env).starters() });
+    return json({ ok: true, approval: approvalOn(env), fields_source: 'applicant', starters: await counter(env).starters() });
   }
   if (parts.length === 4 && parts[1] === 'starters' && HEX32.test(parts[2]) && parts[3] === 'revoke' && request.method === 'POST') {
     const done = await counter(env).revoke(parts[2]);
@@ -373,10 +403,10 @@ async function operator(request, env, parts) {
   }
   if (parts.length === 3 && parts[1] === 'p' && HEX32.test(parts[2]) && request.method === 'DELETE') {
     const box = projects(env).get(projects(env).idFromName(parts[2]));
-    const gone = await box.erase();
-    await counter(env).forget(parts[2], limitsFor(env));
-    await counter(env).unstart(parts[2]);
-    return json({ ok: true, project: parts[2], files: gone.files, messages: gone.messages });
+    const final = new URL(request.url).searchParams.get('final');
+    if (final !== null && final !== '1') return refuse(400, 'final');
+    const gone = await box.erase(parts[2], final === '1');
+    return gone.busy ? refuse(409, 'project busy') : json({ ok: true, project: parts[2], files: gone.files, messages: gone.messages });
   }
   return refuse(404, 'not here');
 }
@@ -455,6 +485,7 @@ async function blob(request, env, box, id, name) {
     const size = Number(request.headers.get('content-length') || NaN);
     const hash = (request.headers.get('X-Content-SHA256') || '').toLowerCase();
     if (!Number.isInteger(size) || size < 0) return refuse(411, 'length');
+    if (size === 0) return refuse(400, 'empty');
     if (size > Math.max(OLD_LIMITS.blob, limitsFor(env).blob)) return refuse(413, 'too large');
     if (!/^[0-9a-f]{64}$/.test(hash)) return refuse(400, 'hash');
     const allowed = await box.allowBlob(serial(request), name, size, hash);
@@ -525,6 +556,7 @@ export class Project extends DurableObject {
     // a mailbox the old relay made gains the new tables once
     if (this.ready && !hasTable(this.sql, 'invites_day')) this.sql.exec(TABLES);
     this.cache = null;
+    this.reports = new Set();
     // the sums row is made now, so a project the old relay made is not added up in the middle of its first call
     // (a message just inserted would be counted twice)
     if (this.ready) this.sums();
@@ -546,7 +578,7 @@ export class Project extends DurableObject {
     return this.meta('open') === '1';
   }
   get most() {
-    return this.open ? this.limits : OLD_LIMITS;
+    return this.open ? this.limits : { ...this.limits, ...OLD_LIMITS };
   }
   // a project made open with one computer on its list has nobody to send a file or a larger message to
   alone() {
@@ -623,21 +655,22 @@ export class Project extends DurableObject {
      that led it at the delete. Then counted as one of the day's new projects, refused as a new one is, and checked
      once more, since the counter's answer is awaited. Made, it is open, its lead alone on its list, its numbering
      carried on from the record, and the record let go. `this.making` keeps a second call out while one is under way. */
-  async again(id, leadKey, ip, perDay, perIp, nonce) {
-    if (this.making) return no(409, 'project there');
+  async again(id, leadKey, ip, nonce, device) {
+    if (this.making || this.erasing) return no(409, 'project there');
     this.making = true;
     try {
       const verdict = async () => {
         if (this.ready && this.meta('id')) return { refusal: no(409, 'project there') };
         const was = await this.ctx.storage.get('was');
         if (!was || was.id !== id) return { refusal: no(404, 'no record') };
+        if (was.until && was.until <= Date.now()) return { refusal: no(404, 'no record') };
         if (!sameText(b64url(unb64url(String(was.key)) || []), leadKey)) return { refusal: no(403, 'not the lead') };
         return { was };
       };
       const first = await verdict();
       if (first.refusal) return first.refusal;
-      const counted = await counter(this.env).admit(ip, perDay, perIp, nonce);
-      if (!counted.ok) return no(counted.error === 'sent before' ? 409 : 429, counted.error);
+      const counted = await counter(this.env).admit(id, ip, nonce, device);
+      if (!counted.ok) return no(counted.status, counted.error);
       const then = await verdict();
       if (then.refusal) return then.refusal;
       const top = Number.isInteger(then.was.top) && then.was.top > 0 ? then.was.top : 0;
@@ -656,19 +689,28 @@ export class Project extends DurableObject {
   async report(force = false, blobsAfter = null) {
     const id = this.meta('id');
     if (!id) return { ok: true };
+    if (this.erasing) return { ok: false, error: 'project busy' };
     const s = this.sums();
     if (!force && blobsAfter === null && now() - Number(s.r || 0) < this.limits.report) {
       return { ok: true, messagesFull: !!s.full };
     }
-    const said = await counter(this.env).report(id, blobsAfter === null ? s.b : blobsAfter, s.m, !this.open,
-      this.limits, blobsAfter !== null);
-    this.keep({ ...this.sums(), r: now(), full: !!said.messagesFull });
-    return said;
+    const finished = Promise.withResolvers();
+    this.reports.add(finished.promise);
+    try {
+      const said = await counter(this.env).report(id, Number(this.meta('made')) || null,
+        blobsAfter === null ? s.b : blobsAfter, s.m, !this.open, this.limits, blobsAfter !== null);
+      this.keep({ ...this.sums(), r: now(), full: !!said.messagesFull });
+      return said;
+    } finally {
+      this.reports.delete(finished.promise);
+      finished.resolve();
+    }
   }
 
   /* The device behind a request with its signature checked, or the refusal. It writes nothing: `once` writes the
      nonce, after the caller has decided its refusals. */
   async signed(s, bodyHash) {
+    if (this.erasing) return { refusal: no(409, 'project busy') };
     if (!this.ready || !this.meta('id')) return { refusal: no(404, 'no project') };
     const request = new Request(s.url, { method: s.method, headers: s.headers });
     const device = request.headers.get('X-Device') || '';
@@ -677,6 +719,8 @@ export class Project extends DurableObject {
     if (row.removed) return { refusal: no(403, 'removed') };
     const bad = await checkSignature(request, unb64url(row.key), bodyHash);
     if (bad) return { refusal: { status: bad.status, data: await bad.json() } };
+    if (this.erasing) return { refusal: no(409, 'project busy') };
+    if (!this.ready) return { refusal: no(404, 'no project') };
     return { device, nonce: request.headers.get('X-Nonce') || '' };
   }
   /* A nonce is good once: the copy of a request sent again inside the five minutes is refused "sent before".
@@ -757,9 +801,10 @@ export class Project extends DurableObject {
     // the file's row and its bytes taken before the counter is asked, so a second upload at once sees them
     this.take(size, 0, size, 1);
     this.sql.exec('INSERT OR REPLACE INTO blobs(id, bytes, at) VALUES (?, ?, ?)', name, size, now());
-    if (this.open) this.sql.exec('INSERT OR REPLACE INTO pending(blob, at) VALUES (?, ?)', name, now());
+    this.sql.exec('INSERT OR REPLACE INTO pending(blob, at) VALUES (?, ?)', name, now());
     const wake = this.move(size, 0, 0, true);
     const said = await this.report(true, this.sums().b);
+    if (this.erasing || !this.ready) return no(409, 'project busy');
     if (!said.ok) {
       this.sql.exec('DELETE FROM blobs WHERE id = ?', name);
       this.sql.exec('DELETE FROM pending WHERE blob = ?', name);
@@ -775,6 +820,7 @@ export class Project extends DurableObject {
      nothing, so a fetch that finds no file costs the computer nothing. The ten are checked again here, in the one
      step that adds the count, so fetches begun together do not pass it. The nonce of a GET is never written. */
   async countFetch(name, device) {
+    if (this.erasing) return no(409, 'project busy');
     if (!this.ready) return no(404, 'no project');
     if (!this.open) return ok();
     // a file let go since the check (the alarm, every computer having read it) leaves no row of fetches behind
@@ -787,7 +833,7 @@ export class Project extends DurableObject {
 
   // a blob R2 did not take, its hash not the one signed or its upload broken off: its bytes handed back, its number not
   async forgetBlob(name) {
-    if (!this.ready) return;
+    if (this.erasing || !this.ready) return;
     const row = this.sql.exec('SELECT bytes FROM blobs WHERE id = ?', name).toArray()[0];
     if (!row) return;
     this.sql.exec('DELETE FROM blobs WHERE id = ?', name);
@@ -851,6 +897,7 @@ export class Project extends DurableObject {
         : s.b + s.w + body.length > this.limits.waiting || s.w + body.length > this.limits.waitingMessages;
       if (over) return no(429, 'project full', { behind: this.behind() });
       const said = await this.report();
+      if (this.erasing || !this.ready) return no(409, 'project busy');
       if (said.messagesFull) return no(503, 'relay full');
     }
     const counted = this.open && small ? 0 : body.length;
@@ -998,6 +1045,7 @@ export class Project extends DurableObject {
     const before = filesOf();
     if (!sumsOf().c && !before.length) return 0;
     await this.deleteFiles(before.map((f) => f.id));
+    if (this.erasing || !this.ready) return 0;
     // read again after the await, so a drop that ran meanwhile and took some of these is not subtracted twice
     // (review2's L3): what is left is a part of what was read, its files already gone from R2
     const files = filesOf();
@@ -1036,12 +1084,29 @@ export class Project extends DurableObject {
      that holds nothing and has taken nothing for idleDays stops its alarm, and its next message or file sets it
      again. */
   async alarm() {
-    if (!this.ready || !this.meta('id')) return;
+    if (this.erasing) return;
+    this.alarming = true;
+    try {
+      await this.clean();
+    } finally {
+      this.alarming = false;
+    }
+  }
+
+  async clean() {
+    if (!this.ready || !this.meta('id')) {
+      const was = await this.ctx.storage.get('was');
+      if (was?.until && !this.making && !this.erasing) {
+        if (was.until > Date.now()) await this.ctx.storage.setAlarm(was.until);
+        else await this.ctx.storage.delete('was');
+      }
+      return;
+    }
     await this.ctx.storage.setAlarm(Date.now() + this.limits.alarmEvery * 1000);
     const cut = now() - this.limits.keepDays * DAY;
     await this.forgetMessages('at < ?', cut);
     const old = this.sql.exec('SELECT id, bytes FROM blobs WHERE at < ?', cut).toArray();
-    const orphans = this.open ? this.sql.exec('SELECT b.id, b.bytes FROM pending p JOIN blobs b ON b.id = p.blob WHERE p.at < ?', now() - this.limits.orphanDays * DAY).toArray() : [];
+    const orphans = this.sql.exec('SELECT b.id, b.bytes FROM pending p JOIN blobs b ON b.id = p.blob WHERE p.at < ?', now() - this.limits.orphanDays * DAY).toArray();
     const files = [...old, ...orphans.filter((o) => !old.some((x) => x.id === o.id))];
     await this.deleteFiles(files.map((f) => f.id));
     for (const f of files) {
@@ -1062,15 +1127,32 @@ export class Project extends DurableObject {
      content (relayrestart): the project's id, its lead's device id and key, and the last number it gave out, so its
      lead can start it again under the same id (`again`). Every call but that one still answers 404 "no project",
      since no table is left. Answers what went. */
-  async erase() {
-    if (!this.ready) return { files: 0, messages: 0 };
+  async erase(id, final) {
+    if (this.making || this.erasing || this.alarming) return { busy: true };
+    this.erasing = true;
+    try {
+      // A report that began before the delete must reach the counter before its inventory row is removed.
+      await Promise.allSettled(this.reports);
+      const gone = this.ready ? await this.eraseProject(id, final) : { files: 0, messages: 0 };
+      if (final) {
+        await this.ctx.storage.delete('was');
+        await this.ctx.storage.deleteAlarm();
+      }
+      await counter(this.env).removeProject(id);
+      return gone;
+    } finally {
+      this.erasing = false;
+    }
+  }
+
+  async eraseProject(id, final) {
     const files = this.sql.exec('SELECT id FROM blobs').toArray().map((r) => r.id);
     const messages = this.sql.exec('SELECT COUNT(*) AS c FROM messages').one().c;
-    const id = this.meta('id');
     const lead = this.meta('lead');
     const row = lead ? this.sql.exec('SELECT key FROM devices WHERE id = ?', lead).toArray()[0] : null;
     const seq = this.sql.exec("SELECT seq AS n FROM sqlite_sequence WHERE name = 'messages'").toArray()[0];
-    const was = id && row ? { id, lead, key: row.key, top: seq ? Number(seq.n) : 0, at: now() } : null;
+    const was = !final && row ? { id, lead, key: row.key, top: seq ? Number(seq.n) : 0,
+      at: now(), until: Date.now() + this.limits.restartKeepDays * DAY * 1000 } : null;
     await this.deleteFiles(files);
     for (const ws of this.ctx.getWebSockets()) {
       try { ws.close(4004, 'deleted'); } catch (err) { /* gone already */ }
@@ -1079,7 +1161,10 @@ export class Project extends DurableObject {
     await this.ctx.storage.deleteAll();
     this.ready = false;
     this.cache = null;
-    if (was) await this.ctx.storage.put('was', was);
+    if (was) {
+      await this.ctx.storage.put('was', was);
+      await this.ctx.storage.setAlarm(was.until);
+    }
     return { files: files.length, messages };
   }
 }
@@ -1133,8 +1218,12 @@ export class Counter extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.keepDays = limitsFor(env).requestKeepDays;
-    this.emailKeepDays = limitsFor(env).emailKeepDays;
+    this.limits = limitsFor(env);
+    this.keepDays = this.limits.requestKeepDays;
+    this.emailKeepDays = this.limits.emailKeepDays;
+    this.startsPerDevice = starterLimit(env.APPROVED_STARTS_PER_DAY, this.limits.startsPerDevice);
+    this.projectsPerDevice = starterLimit(env.APPROVED_PROJECTS_PER_DEVICE, this.limits.projectsPerDevice);
+    const hadInventory = hasTable(this.sql, 'projects');
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS made(day INTEGER PRIMARY KEY, n INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS made_from(day INTEGER NOT NULL, ip TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, ip));
@@ -1147,7 +1236,16 @@ export class Counter extends DurableObject {
       CREATE INDEX IF NOT EXISTS requests_device ON requests(device);
       CREATE TABLE IF NOT EXISTS asked_from(day INTEGER NOT NULL, ip TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, ip));
       CREATE TABLE IF NOT EXISTS starts(project TEXT PRIMARY KEY, device TEXT NOT NULL, request TEXT, name TEXT NOT NULL, institution TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS starts_device ON starts(device);
+      CREATE TABLE IF NOT EXISTS projects(project TEXT PRIMARY KEY, made INTEGER);
+      CREATE TABLE IF NOT EXISTS starting(project TEXT PRIMARY KEY, device TEXT NOT NULL, request TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS starting_device ON starting(device);
+      CREATE TABLE IF NOT EXISTS starter_days(day INTEGER NOT NULL, device TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(day, device));
     `);
+    if (!hadInventory) {
+      this.sql.exec('INSERT OR IGNORE INTO projects SELECT project, at FROM starts');
+      this.sql.exec('INSERT OR IGNORE INTO projects SELECT project, NULL FROM sizes');
+    }
   }
 
   /* The sums of every project's last report, kept as one row (L5 of the relay's lows) so a report reads one row
@@ -1202,6 +1300,8 @@ export class Counter extends DurableObject {
     this.sql.exec("UPDATE requests SET email = '' WHERE state != 'waiting' AND email != '' AND COALESCE(decided, at) < ?", now() - this.emailKeepDays * DAY);
     // a new project's nonce is kept as long as its signed time can stand
     this.sql.exec('DELETE FROM made_nonces WHERE at < ?', now() - 2 * LIMITS.clockSkew);
+    this.sql.exec('DELETE FROM starting WHERE at < ?', now() - 2 * LIMITS.clockSkew);
+    this.sql.exec('DELETE FROM starter_days WHERE day < ?', day);
   }
   day() {
     return this.sql.exec('SELECT files, opened, allow FROM days WHERE day = ?', today()).toArray()[0] || { files: 0, opened: 0, allow: null };
@@ -1212,63 +1312,100 @@ export class Counter extends DurableObject {
 
   /* one more new project today, from `ip`, or the refusal's word. The operator's allowance stands for the day's.
      A nonce seen before is refused, and one is kept only when the project is let in. */
-  admit(ip, perDay, perIp, nonce = '') {
+  admit(project, ip, nonce, device) {
     const day = today();
     this.tidy();
     if (nonce && this.sql.exec('SELECT 1 FROM made_nonces WHERE nonce = ?', nonce).toArray().length) {
-      return { ok: false, error: 'sent before' };
+      return { ok: false, status: 409, error: 'sent before' };
+    }
+    const approval = device ? this.approval(device) : null;
+    if (device && !approval) return { ok: false, status: 403, error: 'approval needed' };
+    let admitted = 0;
+    if (approval) {
+      admitted = (this.sql.exec('SELECT n FROM starter_days WHERE day = ? AND device = ?', day, device).toArray()[0] || { n: 0 }).n;
+      const active = this.sql.exec('SELECT COUNT(*) AS n FROM starts WHERE device = ?', device).one().n;
+      const starting = this.sql.exec('SELECT COUNT(*) AS n FROM starting WHERE device = ?', device).one().n;
+      if (admitted >= this.startsPerDevice || active + starting >= this.projectsPerDevice) {
+        return { ok: false, status: 429, error: 'starter limit' };
+      }
     }
     const allow = this.day().allow;
-    const most = allow === null || allow === undefined ? perDay : allow;
+    const most = allow ?? this.limits.projectsPerDay;
     const all = (this.sql.exec('SELECT n FROM made WHERE day = ?', day).toArray()[0] || { n: 0 }).n;
-    if (all >= most) return { ok: false, error: 'projects today' };
+    if (all >= most) return { ok: false, status: 429, error: 'projects today' };
     const here = (this.sql.exec('SELECT n FROM made_from WHERE day = ? AND ip = ?', day, ip).toArray()[0] || { n: 0 }).n;
-    if (here >= perIp) return { ok: false, error: 'projects from here' };
+    if (here >= this.limits.projectsPerIp) return { ok: false, status: 429, error: 'projects from here' };
     this.sql.exec('INSERT OR REPLACE INTO made(day, n) VALUES (?, ?)', day, all + 1);
     this.sql.exec('INSERT OR REPLACE INTO made_from(day, ip, n) VALUES (?, ?, ?)', day, ip, here + 1);
     if (nonce) this.sql.exec('INSERT INTO made_nonces(nonce, at) VALUES (?, ?)', nonce, now());
+    if (approval) {
+      this.sql.exec('INSERT OR REPLACE INTO starting(project, device, request, at) VALUES (?, ?, ?, ?)', project, device, approval.id, now());
+      this.sql.exec('INSERT OR REPLACE INTO starter_days(day, device, n) VALUES (?, ?, ?)', day, device, admitted + 1);
+    }
     return { ok: true };
   }
 
   /* A request to start projects, from `device` (its key `key`, base64url). The one a computer already has is answered
      as it stands, so asking again changes nothing. A new one is refused when `perIp` have come from this address
      today or `waiting` wait for the operator. The address is kept for the day only. */
-  ask(device, key, fields, ip, perIp, waiting) {
+  ask(device, key, fields, ip, block, limits) {
     this.tidy();
     const had = this.sql.exec('SELECT id, state FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];
     if (had) return { ok: true, request: had.id, state: had.state === 'revoked' ? 'declined' : had.state, fresh: false };
     const day = today();
-    const here = (this.sql.exec('SELECT n FROM asked_from WHERE day = ? AND ip = ?', day, ip).toArray()[0] || { n: 0 }).n;
-    if (here >= perIp) return { ok: false, error: 'requests from here' };
-    if (this.sql.exec("SELECT COUNT(*) AS c FROM requests WHERE state = 'waiting'").one().c >= waiting) return { ok: false, error: 'requests waiting' };
-    this.sql.exec('INSERT OR REPLACE INTO asked_from(day, ip, n) VALUES (?, ?, ?)', day, ip, here + 1);
+    const prefixes = [[ip, limits.requestsPerIp]];
+    if (block) prefixes.push([block, limits.requestsPerIpv6Block]);
+    const counts = prefixes.map(([prefix, limit]) => ({
+      prefix, limit, n: (this.sql.exec('SELECT n FROM asked_from WHERE day = ? AND ip = ?', day, prefix).toArray()[0] || { n: 0 }).n,
+    }));
+    if (counts.some(({ n, limit }) => n >= limit)) return { ok: false, error: 'requests from here' };
+    if (this.sql.exec("SELECT COUNT(*) AS c FROM requests WHERE state = 'waiting'").one().c >= limits.requestsWaiting) return { ok: false, error: 'requests waiting' };
+    for (const { prefix, n } of counts) {
+      this.sql.exec('INSERT OR REPLACE INTO asked_from(day, ip, n) VALUES (?, ?, ?)', day, prefix, n + 1);
+    }
     const id = hex(crypto.getRandomValues(new Uint8Array(16)));
     this.sql.exec('INSERT INTO requests(id, device, key, name, institution, purpose, email, at, state, decided) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)',
       id, device, key, fields.name, fields.institution, fields.purpose, fields.email, now(), 'waiting');
     return { ok: true, request: id, state: 'waiting', fresh: true };
   }
   // one request with its key, for the signed look at its state
-  asked(id) {
-    return this.sql.exec('SELECT id, device, key, state FROM requests WHERE id = ?', id).toArray()[0] || null;
+  asked(id, device) {
+    return this.sql.exec('SELECT key, state FROM requests WHERE id = ? AND device = ?', id, device).toArray()[0] || null;
   }
   // whether `device` holds an approval to start projects: its newest request is approved
   mayStart(device) {
-    const row = this.sql.exec('SELECT state FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];
-    return { ok: !!row && row.state === 'approved' };
+    this.tidy();
+    return { ok: !!this.approval(device) };
   }
-  // the record of who started a project: its id, the computer, the request it came with, the name and institution then given, the time
-  started(project, device) {
-    this.sql.exec('UPDATE requests SET idle = NULL WHERE device = ?', device);
-    const row = this.sql.exec('SELECT id, name, institution FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];
-    this.sql.exec('INSERT OR REPLACE INTO starts(project, device, request, name, institution, at) VALUES (?, ?, ?, ?, ?, ?)',
-      project, device, row ? row.id : null, row ? row.name : '', row ? row.institution : '', now());
+  approval(device) {
+    const row = this.sql.exec('SELECT id, state FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];
+    return row?.state === 'approved' ? row : null;
+  }
+  // A mailbox reports only once it exists. Keep its identity separately from the expiring usage totals.
+  recordProject(project, made) {
+    this.sql.exec('INSERT INTO projects(project, made) VALUES (?, ?) ON CONFLICT(project) DO UPDATE SET made = excluded.made WHERE projects.made IS NULL AND excluded.made IS NOT NULL',
+      project, made);
+    const start = this.sql.exec('SELECT device, request, at FROM starting WHERE project = ?', project).toArray()[0];
+    if (start) {
+      this.sql.exec('INSERT OR IGNORE INTO starts(project, device, request, name, institution, at) VALUES (?, ?, ?, ?, ?, ?)',
+        project, start.device, start.request, '', '', made ?? start.at);
+      this.sql.exec('UPDATE requests SET idle = NULL WHERE id = ?', start.request);
+      this.sql.exec('DELETE FROM starting WHERE project = ?', project);
+    }
   }
   // the operator's list of requests, newest first, those in `state` alone when one is given
   requests(state) {
     this.tidy();
     const sql = 'SELECT id, device, name, institution, purpose, email, at, state, decided FROM requests'
       + (state ? ' WHERE state = ?' : '') + ' ORDER BY at DESC';
-    return (state ? this.sql.exec(sql, state) : this.sql.exec(sql)).toArray();
+    return (state ? this.sql.exec(sql, state) : this.sql.exec(sql)).toArray()
+      .map((row) => ({ ...row, ...applicantFields(row) }));
+  }
+  declineWaiting(from) {
+    this.tidy();
+    const declined = this.sql.exec("UPDATE requests SET state = 'declined', decided = ? WHERE state = 'waiting' AND at >= ? AND at < ?",
+      now(), from, from + DAY).rowsWritten;
+    return { declined };
   }
   // the operator's answer to a request
   decide(id, state) {
@@ -1286,15 +1423,16 @@ export class Counter extends DurableObject {
   starters() {
     this.tidy();
     const rows = this.sql.exec("SELECT id, device, name, institution, state, decided FROM requests WHERE state IN ('approved', 'revoked') ORDER BY decided DESC").toArray();
-    const mine = this.sql.exec('SELECT project, device, request, at FROM starts ORDER BY at DESC').toArray();
-    const out = rows.map((r) => ({ device: r.device, request: r.id, name: r.name, institution: r.institution, state: r.state,
-      approved: r.decided, projects: mine.filter((m) => m.device === r.device).map((m) => ({ project: m.project, at: m.at })) }));
-    const known = new Set(rows.map((r) => r.device));
-    for (const device of [...new Set(mine.map((m) => m.device))].filter((d) => !known.has(d))) {
-      out.push({ device, request: null, name: '', institution: '', state: 'none', approved: null,
-        projects: mine.filter((m) => m.device === device).map((m) => ({ project: m.project, at: m.at })) });
+    const mine = this.sql.exec('SELECT p.project, p.made AS at, s.device FROM projects p LEFT JOIN starts s USING (project) ORDER BY p.made DESC').toArray();
+    const out = new Map(rows.map((r) => {
+      const { name, institution } = applicantFields(r);
+      return [r.device, { device: r.device, request: r.id, name, institution, state: r.state, approved: r.decided, projects: [] }];
+    }));
+    for (const { device, project, at } of mine) {
+      if (!out.has(device)) out.set(device, { device, request: null, name: '', institution: '', state: 'none', approved: null, projects: [] });
+      out.get(device).projects.push({ project, at });
     }
-    return out;
+    return [...out.values()];
   }
   // a computer may start no more projects: its requests marked revoked. The projects it started stay until the operator deletes them
   revoke(device) {
@@ -1322,15 +1460,16 @@ export class Counter extends DurableObject {
   /* A project's sums. With `asking` (a file's PUT), its files' sum is what it would be with one more file, refused
      when that passes the ceiling for a project made open, or when the relay has taken its files of the day, and
      then not recorded. Answers whether the messages are over theirs. */
-  report(project, blobs, messages, old, limits, asking) {
+  report(project, made, blobs, messages, old, limits, asking) {
+    this.recordProject(project, made);
     this.tidy();
     this.stale(limits);
     const was = this.sql.exec('SELECT blobs, messages FROM sizes WHERE project = ?', project).toArray()[0] || { blobs: 0, messages: 0 };
     const total = this.totals(limits);
     const others = { b: total.blobs - was.blobs, m: total.messages - was.messages };
     const messagesFull = !old && others.m + messages > limits.ceilingMessages;
-    if (asking && !old) {
-      if (others.b + blobs > limits.ceilingBlobs) return { ok: false, error: 'relay full', messagesFull };
+    if (asking) {
+      if (!old && others.b + blobs > limits.ceilingBlobs) return { ok: false, error: 'relay full', messagesFull };
       const d = this.day();
       if (d.files >= limits.relayFilesPerDay) return { ok: false, error: 'files today', messagesFull };
       this.setDay({ ...d, files: d.files + 1 });
@@ -1341,7 +1480,10 @@ export class Counter extends DurableObject {
   }
 
   // a project the operator deleted leaves the record of who started it, and a computer with none left starts its idle time
-  unstart(project) {
+  removeProject(project) {
+    this.forget(project, this.limits);
+    this.sql.exec('DELETE FROM projects WHERE project = ?', project);
+    this.sql.exec('DELETE FROM starting WHERE project = ?', project);
     const row = this.sql.exec('SELECT device FROM starts WHERE project = ?', project).toArray()[0];
     if (!row) return;
     this.sql.exec('DELETE FROM starts WHERE project = ?', project);
@@ -1378,6 +1520,7 @@ export class Counter extends DurableObject {
       files_today: d.files, files_per_day: limits.relayFilesPerDay, invites_opened_today: d.opened,
       kept_files: kept.blobs, kept_messages: kept.messages,
       requests_waiting: this.sql.exec("SELECT COUNT(*) AS c FROM requests WHERE state = 'waiting'").one().c,
+      requests_waiting_limit: limits.requestsWaiting,
     };
   }
 }

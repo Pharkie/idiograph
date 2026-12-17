@@ -564,6 +564,9 @@
   transition: box-shadow .14s, scale .12s ease-out, rotate .16s ease-out;
 }
 .th-sticky-text { margin: 0; min-height: 1.3em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.th-sticky > .th-agent-note {
+  position: absolute; right: 8px; bottom: 3px; font: 600 8px/1 var(--sans); color: var(--th-sticky-ink);
+}
 .th-sticky.sel { box-shadow: 0 0 0 2px var(--accent), var(--th-sticky-shadow); }
 /* A note selected alone carries its four colours in a small strip just under its bottom edge, its
    own ringed, one click to recolour it, clear of the cross on its top corner. The strip zooms with
@@ -649,15 +652,17 @@
 }
 /* The grip on a frame's bottom-right corner (idg-731): dragged, it lays what the frame holds out wider or narrower, the
    cards re-flowing in their order as it goes. Two short strokes in the tint, inside the frame's padding, so it never covers
-   a card; it takes the pointer though the frames do not, and shows only where the board can be changed. */
+   a card; it takes the pointer though the frames do not, and shows only where the board can be changed. Fade the stroke
+   colour to keep WebKit from repainting the zoomed board in a new layer on each hover (idg-8bhj, as on the labels). */
 .th-grip {
+  --th-grip-ink: color-mix(in srgb, var(--hue) 80%, var(--ink));
   position: absolute; right: 1px; bottom: 1px; width: 13px; height: 13px; pointer-events: auto; cursor: nwse-resize;
-  border-bottom-right-radius: calc(var(--th-frame-r) - 2px); opacity: .55; transition: opacity .14s;
+  border-bottom-right-radius: calc(var(--th-frame-r) - 2px);
+  color: color-mix(in srgb, var(--th-grip-ink) 55%, transparent); transition: color .14s;
   background:
-    linear-gradient(135deg, transparent 0 46%, color-mix(in srgb, var(--hue) 80%, var(--ink)) 46% 54%, transparent 54% 66%,
-      color-mix(in srgb, var(--hue) 80%, var(--ink)) 66% 74%, transparent 74%);
+    linear-gradient(135deg, transparent 0 46%, currentColor 46% 54%, transparent 54% 66%, currentColor 66% 74%, transparent 74%);
 }
-.th-frame:hover > .th-grip, .th-grip:hover, .th-gripping .th-grip { opacity: 1; }
+.th-frame:hover > .th-grip, .th-grip:hover, .th-gripping .th-grip { color: var(--th-grip-ink); }
 .th-stage.th-gripping, .th-stage.th-gripping * { cursor: nwse-resize !important; }
 .carrying .th-grip, .th-stage.th-viewing .th-grip { display: none; }
 
@@ -1328,6 +1333,15 @@ textarea.th-vedit { resize: vertical; min-height: 4.4em; margin-top: 4px; }
 /* The History tab: Save a revision at the top with a box for its name, then the revisions newest
    first under the day they were made, each its time, its name or Automatic, and Restore. The one
    on view is marked. */
+.th-board-dates {
+  display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 7px 12px;
+  margin: 0 0 15px; padding-bottom: 12px; border-bottom: 1px solid var(--rule); font-size: 12px;
+}
+.th-board-dates dt, .th-history-actor { color: var(--ink-soft); }
+.th-board-dates dd { margin: 0; overflow-wrap: anywhere; }
+.th-history-actor { display: block; font-size: 11px; }
+.th-history-sources { margin-top: 16px; border-top: 1px solid var(--rule); padding-top: 9px; }
+.th-history-sources > summary { cursor: pointer; font-size: 13px; color: var(--ink-soft); }
 .th-rev-save { display: flex; align-items: center; gap: 8px; margin: 4px 0 18px; }
 .th-rev-save .th-vedit { flex: 1 1 auto; min-width: 0; font-size: 13px; }
 .th-rev-day { margin: 14px 0 4px; }

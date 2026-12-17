@@ -33,6 +33,7 @@ def test_spaces(scratch: Path):
     import agent_log
     import cli
     import codes
+    import gets
     import idiograph_routes as routes
     import mcp_server
     import server as server_mod
@@ -194,8 +195,8 @@ def test_spaces(scratch: Path):
               and board_labels(two)["g3"] == spaced["g3"], board_labels(two))
         themes.board_op(book, "restore", {"id": two, "revision": made_rev}, "Rowan")
         restored = board_labels(two)
-        check("468: a board restored keeps the spacing of a label it held the same words in before, and the revision's own for the rest",
-              restored["g2"] == spaced["g2"] and restored["g3"] == spaced["g3"] and restored[fid] == "Giving her up, and not knowing", restored)
+        check("468: a restore returns the spacing the revision kept, including a label since retitled",
+              restored["g2"] == spaced["g2"] and restored["g3"] == spaced["g3"] and restored[fid] == spaced["g1"], restored)
         ops_file.write_text(json.dumps({"request": "Mend the spacing", "operations": [{"op": "retitle", "label": "g2", "title": "Still holding on"}]}), encoding="utf-8")
         code, out, err = run("board", "apply", "Rowan", two, "--ops", str(ops_file))
         held_now = board_labels(two)
@@ -207,7 +208,7 @@ def test_spaces(scratch: Path):
                                                            "operations": [{"op": "retitle", "label": "g3", "title": "The best company he has had"}]})
         held_now = board_labels(two)
         check("468: the same through the MCP server, and the label it left alone stays",
-              held_now["g3"] == "The best company he has had" and held_now[fid] == "Giving her up, and not knowing" and held_now["g2"] == "Still holding on", (held_now, str(said_again)[:200]))
+              held_now["g3"] == "The best company he has had" and held_now[fid] == spaced["g1"] and held_now["g2"] == "Still holding on", (held_now, str(said_again)[:200]))
         # a sticky note's spacing alone, in a change with another operation, stands and the answer is true to it
         raw = json.loads(themes_file.read_text(encoding="utf-8"))
         target = next(b for b in raw["boards"] if b["id"] == two)
@@ -240,6 +241,32 @@ def test_spaces(scratch: Path):
         code, out, err = run("board", "apply", "Rowan", two, "--ops", str(ops_file))
         check("468: a retitle that reads as the file already does still says nothing to change",
               code == 0 and json.loads(out).get("changed") is False, (err, out[:200]))
+        ops_file.write_text(json.dumps({"request": "Rename twice", "operations": [
+            {"op": "retitle", "label": fid, "title": "Another title"},
+            {"op": "retitle", "label": fid, "title": spaces.one(spaced["g1"])},
+        ]}), encoding="utf-8")
+        code, out, err = run("board", "apply", "Rowan", two, "--ops", str(ops_file))
+        words = json.loads(out)["said"]["untrusted_text"] if code == 0 else err
+        check("468: changing a title and then changing it back describes two retitles",
+              code == 0 and words.lower().count("retitled") == 2 and "closed up the spacing" not in words.lower(), words)
+
+        gets_file = gets.gets_path(root)
+        raw_gets = json.loads(gets_file.read_text(encoding="utf-8"))
+        get_board = gets.boards_of(raw_gets)[0]
+        get_board["groups"].extend([
+            {"id": "G70", "label": "First  group", "members": [], "x": 40, "y": 40},
+            {"id": "G71", "label": "Second  group", "note": "Note  untouched", "members": [], "x": 450, "y": 40},
+        ])
+        gets_file.write_text(json.dumps(raw_gets), encoding="utf-8")
+        ops_file.write_text(json.dumps({"request": "Mend GET spacing", "operations": [
+            {"op": "retitle", "label": "G70", "title": "First group"},
+        ]}), encoding="utf-8")
+        code, out, err = run("gets", "apply", get_board["id"], "--ops", str(ops_file))
+        landed_gets = themes.find_version(gets.load(root), get_board["id"])
+        labels = {g["id"]: g for g in landed_gets["groups"]}
+        check("468: gets apply closes the spacing of the named GET alone",
+              code == 0 and labels["G70"]["label"] == "First group" and labels["G71"]["label"] == "Second  group"
+              and labels["G71"]["note"] == "Note  untouched", (err, out[:200], labels))
     finally:
         server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = held_server
         agent_changes.ALL_OPS = kept[0]
@@ -261,6 +288,14 @@ def test_spaces(scratch: Path):
     port = free_port()
     url = f"http://127.0.0.1:{port}/"
     book = next((root / "Rowan").glob("*.xlsx"))
+    themes_file = themes.themes_path(book)
+    seeded = json.loads(themes_file.read_text(encoding="utf-8"))
+    target = themes.find_version(seeded, "v1")
+    by_id = {g["id"]: g for g in target["groups"]}
+    by_id["g1"].update(label="Spacing  here", note="Old  note", description="Old  description")
+    by_id["g2"]["label"] = "Another  label"
+    target.setdefault("notes", []).append({"id": "n77", "text": "A  sticky note", "x": 40, "y": 40, "colour": "yellow"})
+    themes_file.write_text(json.dumps(seeded), encoding="utf-8")
     with (web / "server.log").open("w", encoding="utf-8") as logf:
         server = subprocess.Popen([support.sys.executable, str(support.source("server.py")),
                                    "--port", str(port), "--no-browser", "--root", str(root), "--config", str(cfg)],
@@ -294,3 +329,10 @@ def test_spaces(scratch: Path):
           str(report.get("step") or report.get("failure") or report.get("errors"))[:1000])
     for item in report.get("checks", []):
         check("468: " + item["name"], item["ok"], str(item["seen"])[:700])
+    saved = themes.find_version(themes.load(book), "v1")
+    by_id = {g["id"]: g for g in saved["groups"]}
+    sticky = next(n for n in saved["notes"] if n["id"] == "n77")
+    check("468: editing spacing alone in the browser keeps just those edits in the board file",
+          by_id["g1"]["label"] == "Spacing here" and by_id["g1"]["note"] == "Old note"
+          and by_id["g1"]["description"] == "Old description" and sticky["text"] == "A sticky note"
+          and by_id["g2"]["label"] == "Another  label", (by_id["g1"], by_id["g2"]["label"], sticky["text"]))

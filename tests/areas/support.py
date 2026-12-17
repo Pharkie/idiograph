@@ -1425,6 +1425,10 @@ const out = {};
   const mid = thWayAt(s, 1080);
   out.slide = [thWayAt(s, 1000).x, mid.x > 50 && mid.x < 100 && !mid.done, thWayAt(s, 1160).x, thWayAt(s, 1160).done,
     thWayAt(s, 1000, true).x, thWayAt(s, 1000, true).done];
+  const row = { ...s, spring: true };
+  const over = thWayAt(row, 1192);
+  out.spring = [thWayAt(row, 1000).x, over.x > 100 && over.x < 103 && !over.done,
+    thWayAt(row, 1240).x, thWayAt(row, 1240).done, thWayAt(row, 1000, true).x, thWayAt(row, 1000, true).done];
   // a locked revision makes no way
   const w = board({ 'a:1:0': [0, 0], 'b:1:0': [900, 0] });
   const e = start(w, ['b:1:0']);
@@ -1432,8 +1436,44 @@ const out = {};
   e.dx = -900;
   out.locked = thMakeWay(w, size, e.moving, '', false).size;
 }
+// A note close to its former title and a card's edge. The title would win the row plan
+// if the preview counted the last note's now-empty source.
+{
+  const v = board({ 'a:1:0': [350, 145], 'b:1:0': [560, 145] },
+    [{ id: 'n1', in: 'g2', text: 'Last note', x: 170, y: 185 }]);
+  v.groups = [{ id: 'g1', label: 'Parent', members: ['g2', 'a:1:0', 'b:1:0'], x: 0, y: 0 },
+    { id: 'g2', label: 'Child', members: [], x: 0, y: 0 }];
+  const d = start(v, [], [], ['n1']);
+  const read = () => ['n1', 'a:1:0', 'b:1:0'].map((id) => at(v, id));
+  const oldSelection = TH.sel;
+  const oldPick = TH.lastPick;
+  TH.sel = { groups: new Set(['g2']) };
+  TH.lastPick = { kind: 'group', id: 'g2' };
+  try {
+    // A real pointer in the parent’s body, outside the child’s starting frame.
+    d.dx = 95; d.dy = -40;
+    d.hitNow = hitAt(v, d, { x: 325, y: 165 });
+    const target = thWayHome(v, d.moving, d.nest, d.hitNow, d.alt);
+    d.out = thMergeInto(v, d.moving, target);
+    const moved = [...thPreview(v, size, d, target, true)];
+    const preview = read();
+    const held = { parent: thSticky(v, 'n1').in, child: !!thGroup(v, 'g2'),
+      selected: TH.sel.groups.has('g2'), inspected: TH.lastPick.id };
+    thPreview(v, size, d, target);
+    const { gone } = thDrop(v, d.moving, null, target);
+    for (const [id, c] of Object.entries(v.cards)) Object.assign(c, d.from.cards[id]);
+    const nudged = thNudge(v, size, d.moving);
+    thSettle(v, size, new Set([...d.moving, ...nudged]), d.was, [], TH_PASSES, true);
+    out.lastNotePreview = { target, moved, preview, held, gone, final: read(),
+      parent: thSticky(v, 'n1').in, selected: TH.sel.groups.has('g2'), inspected: TH.lastPick, clashes: thClashes(v, size).length };
+  } finally {
+    TH.sel = oldSelection;
+    TH.lastPick = oldPick;
+  }
+}
 console.log(JSON.stringify(out));
 """
+
 
 
 def line_of_js(js: str, start: str) -> str:

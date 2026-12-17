@@ -1309,7 +1309,7 @@ def entry_for(p, args, run: dict, answer, changed: list, made: list) -> dict:
     # a progress file moved aside: its copy is in the participant's _Archive, which no undo touches, so the line says so
     # and names it (filesafe, idg-gmxt)
     if key_of(args) == ("participant", "progress-aside") and isinstance(answer, dict) and answer.get("kept"):
-        entry["kept_copy"] = str(answer["kept"])
+        entry["kept_copy"] = agent_log.hidden_words(str(answer["kept"]), getattr(args, "secret_words", ()))
         entry["what_changed"] = f"{entry['what_changed']} " + i18n.t("agentchanges.progress_aside_kept", kept=entry["kept_copy"])
     # turn shift-times's shift in counts alone, the seconds, the rows and how many it moved (timeshift, 16 November 2026)
     if (args.command, getattr(args, "act", None)) == ("turn", "shift-times") and isinstance(answer, dict):

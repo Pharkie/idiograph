@@ -126,6 +126,15 @@ try {
   const prev = async (n) => { await p.evaluate(() => document.getElementById('search-prev').click()); await until('back', (w) => TH.find.at === w, n); const a = await at(); ats.push(a.at); follows.push(await rowNow()); return a; };
   await prev(0);
   await prev(total - 1);
+  out.absent = await p.evaluate(() => {
+    const saved = SEARCH.at;
+    searchListTo(() => false);
+    const cleared = SEARCH.at === -1 && !document.querySelector('#search-list .search-hit.on')
+      && !document.getElementById('search-text').getAttribute('aria-activedescendant');
+    SEARCH.at = saved;
+    searchMarkAt();
+    return cleared;
+  });
   // a redraw of the board does not move the list's row back from where the person put it (review, 17 December)
   out.redraw = await p.evaluate(() => {
     const ns = [...document.querySelectorAll('#search-list .search-hit')].map((e) => Number(e.dataset.n));

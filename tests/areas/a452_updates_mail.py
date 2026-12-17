@@ -262,8 +262,15 @@ def test_updates_mail(scratch):
     for step in (0.0, 0.1, 0.3, 0.0):
         now[0] += step
         pace.wait()
+        pace.completed()
     check("452: the pace keeps a quarter of a second between emails at 4 a second, and waits no more than it must",
           slept == [0.15, 0.25], str(slept))
+
+    now[0] += 0.23
+    pace.completed()
+    pace.wait()
+    check("452: even a delayed response leaves a full interval before the next request",
+          slept == [0.15, 0.25, 0.25], str(slept))
 
     if os.name == "nt":
         return skip("452: the sender against the fakes", "the script runs on the maintainer's Mac alone")

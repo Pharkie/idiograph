@@ -202,6 +202,7 @@ def test_ai_switch(scratch):
         "TH_SPARK_ICON": "icon",
         # History's names of an agent's change, a record shown whatever the switch (sidebarcopy, 16 November 2026)
         "TH_REVISION_SAID": "provenance",
+        "thAgentNoteMark": "provenance", "thHistoryActor": "provenance",
         "thNamesHtml": "guard", "thSidHtml": "guard",
         "gtPanelDraw": "thNamesHtml",
     }
@@ -370,6 +371,8 @@ const screen = () => {
   o.sid = thSidHtml('S:1:0');
   thGuidanceDraw(); o.guide = $('th-bpanel-body').innerHTML;
   thVmenuDraw(); o.menu = $('th-vmenu').innerHTML;
+  o.noteMark = thAgentNoteMark({ agent_note: true });
+  o.boardActor = thHistoryActor({ by: 'agent', name: 'Claude Code' });
   return o;
 };
 TH.ai = { on: false, model_name: '' }; out.off = screen();
@@ -403,6 +406,10 @@ console.log(JSON.stringify(out));
           str({k: off[k] for k in ("tabs", "getsTabs", "names", "sid")}))
     check("100: in node, Guidance shows its lines and no foot naming a file, with the switch off",
           "Group by meaning." in off["guide"] and ".md" not in off["guide"], off["guide"])
+    check("100: in node, existing agent note marks and Board History's agent attribution survive either switch setting",
+          ">Agent<" in off["noteMark"] and off["noteMark"] == on["noteMark"]
+          and off["boardActor"] == on["boardActor"] == "Claude Code (agent)",
+          str((off["noteMark"], on["noteMark"], off["boardActor"], on["boardActor"])))
     check("100: in node, with it on the titles and the ES id show, the titles with the sparkles, and no AI tab or AI "
           "board since aiout",
           on["tabs"] == ["inspector", "guidance", "history"]

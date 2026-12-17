@@ -9,17 +9,26 @@
 
    The app's own server calls it, never a browser, so it allows no CORS and answers no preflight.
    It keeps no raw IP: a row carries the SHA-256 of the IP and the IP_SALT secret, and the hourly
-   limit counts those. `at` is the collector's own clock, so the limit cannot be dated around. No
+   limit counts those. A daily limit caps stored notes across all addresses. Both use the collector's clock. No
    cookies, no analytics. ADMIN_TOKEN and IP_SALT are Worker secrets, set with `wrangler secret
    put`, and never written in any file. */
 
 const MAX_BODY = 8192;        // bytes, the whole JSON body
 const HOURLY = 30;            // notes an hour from one hashed IP
+const DAILY = 200;            // notes the collector accepts in a UTC day
+const DAY_MS = 86400 * 1000;
 const LIST = 200;             // notes GET /v1/notes answers with, newest first
 // the screens a note may name, the same short words as FEEDBACK_SCREENS in the app's server.py
 const SCREENS = ['home', 'project', 'statements', 'pets', 'gets', 'sift', 'searches', 'trace'];
 const LIMITS = { contact: 200, version: 40, platform: 160, agent: 400 };
 const COLUMNS = ['id', 'at', 'text', 'contact', 'version', 'platform', 'screen', 'agent'];
+const HOURLY_CAP = 'SELECT 1 FROM notes WHERE ip_hash = ? AND at > ? LIMIT 1 OFFSET ?';
+const INSERT_NOTE = `
+  INSERT INTO notes (at, text, contact, version, platform, screen, agent, ip_hash)
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?
+  WHERE NOT EXISTS (${HOURLY_CAP})
+    AND NOT EXISTS (SELECT 1 FROM notes WHERE at >= ? AND at < ? LIMIT 1 OFFSET ?)
+`;
 
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
   status,
@@ -83,15 +92,20 @@ async function postNote(request, env) {
   const ipHash = await sha256(`${env.IP_SALT}:${request.headers.get('cf-connecting-ip') || ''}`);
   const now = new Date();
   const since = new Date(now.getTime() - 3600 * 1000).toISOString();
+  const today = now.toISOString().slice(0, 10) + 'T00:00:00.000Z';
+  const nextDay = Date.parse(today) + DAY_MS;
+  const tomorrow = new Date(nextDay).toISOString();
   try {
-    const sent = await env.DB.prepare('SELECT COUNT(*) AS n FROM notes WHERE ip_hash = ? AND at > ?')
-      .bind(ipHash, since).first();
-    if (sent && Number(sent.n) >= HOURLY) return refuse(429, 'Too many notes from here in the last hour.');
     const row = noteRow(body, now.toISOString(), ipHash);
-    const done = await env.DB.prepare(
-      'INSERT INTO notes (at, text, contact, version, platform, screen, agent, ip_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).bind(row.at, row.text, row.contact, row.version, row.platform, row.screen, row.agent, row.ip_hash).run();
-    return json({ ok: true, id: done.meta.last_row_id });
+    // Keep both quota checks and the write in one SQLite statement so concurrent calls share the same allowance.
+    const done = await env.DB.prepare(INSERT_NOTE)
+      .bind(row.at, row.text, row.contact, row.version, row.platform, row.screen, row.agent, row.ip_hash,
+        ipHash, since, HOURLY - 1, today, tomorrow, DAILY - 1).run();
+    if (done.meta.changes === 1) return json({ ok: true, id: done.meta.last_row_id });
+    const senderFull = await env.DB.prepare(HOURLY_CAP).bind(ipHash, since, HOURLY - 1).first();
+    if (senderFull) return refuse(429, 'Too many notes from here in the last hour.', { 'retry-after': '3600' });
+    const wait = Math.max(1, Math.ceil((nextDay - Date.now()) / 1000));
+    return refuse(429, 'The collector has reached its daily note limit.', { 'retry-after': String(wait) });
   } catch {
     return refuse(500, 'The note could not be stored.');
   }

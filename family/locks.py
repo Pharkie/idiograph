@@ -169,7 +169,17 @@ def replace(source: Path, target: Path, wait: float = 2.0) -> None:
             time.sleep(0.1)
 
 
-def write_over(target: Path, data: bytes, wait: float = 2.0, guard=None, *, before_write=None) -> None:
+def _flush_file(stream, full: bool) -> None:
+    """A workbook also asks macOS to flush the drive cache before its recovery copy goes."""
+    stream.flush()
+    os.fsync(stream.fileno())
+    if full:
+        with contextlib.suppress(ImportError, AttributeError, OSError):
+            import fcntl
+            fcntl.fcntl(stream.fileno(), fcntl.F_FULLFSYNC)
+
+
+def write_over(target: Path, data: bytes, wait: float = 2.0, guard=None, *, before_write=None, full: bool = False) -> None:
     """`data` written into `target` in place, the same file kept, its bytes made whole before a byte of the file
     changes, then flushed to the disk, so a folder a sync app keeps sees the file it knows changed and never one
     taken away and another put at its name. A file put at a name while the sync app still holds the old one is
@@ -200,8 +210,7 @@ def write_over(target: Path, data: bytes, wait: float = 2.0, guard=None, *, befo
         try:
             with open(tmp, "wb") as out:
                 out.write(data)
-                out.flush()
-                os.fsync(out.fileno())
+                _flush_file(out, full)
             replace(tmp, target, wait)
         finally:
             with contextlib.suppress(OSError):
@@ -217,14 +226,13 @@ def write_over(target: Path, data: bytes, wait: float = 2.0, guard=None, *, befo
             fh.seek(0)
             fh.write(data)
             fh.truncate()
-            fh.flush()
-            os.fsync(fh.fileno())
+            _flush_file(fh, full)
         except BaseException:
             with contextlib.suppress(OSError):
                 fh.seek(0)
                 fh.write(old)
                 fh.truncate()
-                fh.flush()
+                _flush_file(fh, full)
             raise
 
 

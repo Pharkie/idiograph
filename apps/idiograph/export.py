@@ -40,6 +40,7 @@ import formats
 import i18n
 import themes as themes_mod
 import trash
+import locks
 from workbook import checked, detect_columns, guard_lock, hhmmss, quote_entries, split_entries, ts_seconds
 
 def header() -> list[str]:
@@ -202,8 +203,17 @@ def export_notes(workbook: Path, case: str, out: Path | None = None, today: dt.d
     if dry_run:
         return {"path": str(out), "notes": count}
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(text), encoding="utf-8", newline="\n")
-    return {"path": str(out), "notes": count}
+    part = locks.new_tmp(out)
+    try:
+        with part.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write("\n".join(text))
+            stream.flush()
+            os.fsync(stream.fileno())
+        old = trash.replace_with(part, out, keep_in=Path(workbook).parent / "_Archive")
+    finally:
+        part.unlink(missing_ok=True)
+    done = {"path": str(out), "notes": count}
+    return dict(done, trashed=trash.trashed(old)) if old else done
 
 
 if __name__ == "__main__":

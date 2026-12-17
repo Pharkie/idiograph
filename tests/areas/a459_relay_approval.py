@@ -101,13 +101,16 @@ def test_relay_approval(scratch: Path):
     if not node or not folder:
         return skip("459: the relay's approval", "no node or no Miniflare on this machine")
     on = start(scratch, node, folder, "--approval", "on")
-    off = start(scratch, node, folder)
+    off = start(scratch, node, folder, staleAfter=0, restartKeepDays=0.00001)
     # retention in seconds: a request is kept 0.00005 of a day, about four seconds, after it is let go of
     short = start(scratch, node, folder, "--approval", "on", requestKeepDays=0.00005)
     # the reply email is kept 30 days after a decision, then blanked: here about three seconds
     mail = start(scratch, node, folder, "--approval", "on", emailKeepDays=0.00004)
+    guarded = start(scratch, node, folder, "--approval", "on", "--require-request-key", "on",
+                    "--starts-per-device", "2", "--projects-per-device", "1", "--request-state-limit", "3",
+                    requestsWaiting=2, requestsPerIpv6Block=1)
     try:
-        for child, said, ready, _url in (on, off, short, mail):
+        for child, said, ready, _url in (on, off, short, mail, guarded):
             if not ready.wait(60):
                 return check("459: the relay starts on this computer", False, " | ".join(said[-10:]))
         relay_side(on[3])
@@ -115,11 +118,13 @@ def test_relay_approval(scratch: Path):
         open_side(off[3])
         keeping(short[3])
         email_kept(mail[3])
+        request_and_start_guards(guarded[3])
     finally:
         stop(on[0])
         stop(off[0])
         stop(short[0])
         stop(mail[0])
+        stop(guarded[0])
 
 
 def relay_side(url: str) -> None:
@@ -142,6 +147,8 @@ def relay_side(url: str) -> None:
     check("459: its state reads waiting, and a new project is still refused",
           ada.approval_state(asked["request"]) == "waiting" and refused(ada.make_project) == (403, "approval needed"))
     check("459: another computer cannot read its state", refused(lambda: bo.approval_state(asked["request"])) == (404, "no request"))
+    check("459: a relay in compatibility mode still accepts an older app's signed status check",
+          ada._call("GET", f"/requests/{asked['request']}")["state"] == "waiting")
     check("459: a bad email and an empty name are refused, nothing kept",
           refused(lambda: bo.request_approval("Bo Bell", "", "Why", "not an address")) == (400, "email")
           and refused(lambda: bo.request_approval("  ", "", "Why", "bo@example.org")) == (400, "name")
@@ -150,7 +157,7 @@ def relay_side(url: str) -> None:
     status, listed = operator_call(url, "GET", "/operator/requests?state=waiting")
     row = (listed.get("requests") or [{}])[0]
     check("459: the operator's key lists the request with its four fields, and no other key does",
-          status == 200 and listed.get("approval") is True and row.get("name") == "Ada Ames"
+          status == 200 and listed.get("approval") is True and listed.get("fields_source") == "applicant" and row.get("name") == "Ada Ames"
           and row.get("institution") == "Hive University" and row.get("email") == "ada@example.org"
           and row.get("state") == "waiting" and row.get("id") == asked["request"]
           and operator_call(url, "GET", "/operator/requests", key="wrong-key-0123456789abcdef")[0] == 403
@@ -278,6 +285,7 @@ def email_kept(url: str) -> None:
 
 
 def open_side(url: str) -> None:
+    import time
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     import relay_transport as rt
     from .a342_relay import operator_call, refused
@@ -287,9 +295,73 @@ def open_side(url: str) -> None:
     check("459: it answers a request `not needed`",
           refused(lambda: dev.request_approval("Ada Ames", "", "Why", "ada@example.org")) == (409, "not needed"))
     listed = operator_call(url, "GET", "/operator/starters")[1].get("starters") or []
-    check("459: it records nothing new about who started the project, keeping what it kept before", listed == [], listed)
+    check("459: an open project's inventory row has no starter device or request",
+          len(listed) == 1 and listed[0]["state"] == "none" and listed[0]["device"] is None
+          and listed[0]["request"] is None and listed[0]["projects"][0]["project"] == project, listed)
+    time.sleep(1.1)
+    second = dev.make_project()
     usage = operator_call(url, "GET", "/operator/usage")[1]
-    check("459: its usage says approval is off", usage.get("approval") is False, usage)
+    in_usage = [p["project"] for p in usage["projects"]]
+    listed = operator_call(url, "GET", "/operator/starters")[1]["starters"]
+    check("459: an open project remains in the inventory after its usage row goes stale",
+          usage.get("approval") is False and project not in in_usage and second in in_usage
+          and {p["project"] for p in listed[0]["projects"]} == {project, second}, listed)
+    final = operator_call(url, "DELETE", f"/operator/p/{project}?final=1")
+    check("459: a final deletion removes a project from the inventory and its lead cannot restart it",
+          final[0] == 200 and refused(lambda: dev.make_project(project=project)) == (404, "no record")
+          and [p["project"] for p in operator_call(url, "GET", "/operator/starters")[1]["starters"][0]["projects"]] == [second], final)
+    operator_call(url, "DELETE", f"/operator/p/{second}")
+    time.sleep(1.1)
+    check("459: a new recoverable deletion has a time limit on its restart record",
+          refused(lambda: dev.make_project(project=second)) == (404, "no record"))
+
+
+def request_and_start_guards(url: str) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import relay_transport as rt
+    from .a342_relay import operator_call, refused
+
+    ada, bo, cy = (rt.RelayTransport(Ed25519PrivateKey.generate(), url) for _ in range(3))
+
+    def ask(dev, ip):
+        fields = {"name": "Andr\u0065\u0301\u202e", "institution": "Research\u200b group",
+                  "purpose": "Analysis\nnotes", "email": "research@example.org", "key": rt.b64url(dev.public_key)}
+        return dev._call("POST", "/requests", json.dumps(fields).encode(), headers={"CF-Connecting-IP": ip})
+
+    request = ask(ada, "2001:db8:1234:100::1")["request"]
+    call = f"/requests/{request}"
+    check("459: protected status checks require the signing device's public key and accept its signed look",
+          refused(lambda: ada._call("GET", call)) == (400, "key")
+          and refused(lambda: ada._call("GET", call, headers={"X-Key": rt.b64url(bo.public_key)})) == (401, "device")
+          and ada.approval_state(request) == "waiting"
+          and refused(lambda: ada.approval_state(request)) == (429, "slow down"))
+    check("459: a second IPv6 subnet within the same /48 shares that block's quota",
+          refused(lambda: ask(bo, "2001:db8:1234:200::1")) == (429, "requests from here"))
+    row = operator_call(url, "GET", "/operator/requests?state=waiting")[1]["requests"][0]
+    check("459: applicant text is normalized and control characters removed before display",
+          row["name"] == "André" and row["institution"] == "Research group" and row["purpose"] == "Analysis notes", row)
+    operator_post(url, f"/operator/requests/{request}/approve")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: refused(ada.make_project), range(2)))
+    check("459: concurrent approved starts share the device's attributed-project cap",
+          sorted(results) == [(0, "taken"), (429, "starter limit")], results)
+    project = next(p["project"] for s in operator_call(url, "GET", "/operator/starters")[1]["starters"]
+                   for p in s["projects"])
+    operator_call(url, "DELETE", f"/operator/p/{project}")
+    check("459: deleting a project releases its attributed-project place but a restart uses a daily start",
+          ada.make_project(project=project) == project and refused(ada.make_project) == (429, "starter limit"))
+    ask(bo, "2001:db8:1235::1")
+    ask(cy, "2001:db8:1236::1")
+    new = rt.RelayTransport(Ed25519PrivateKey.generate(), url)
+    day = datetime.now(timezone.utc).date().isoformat()
+    route = f"/operator/requests/decline-waiting?day={day}"
+    check("459: an authorized, day-specific bulk decline frees the full inbox without discarding requests",
+          refused(lambda: ask(new, "2001:db8:1237::1")) == (429, "requests waiting")
+          and operator_post(url, route, key="wrong-key-0123456789abcdef")[0] == 403
+          and operator_post(url, route)[1].get("declined") == 2
+          and ask(new, "2001:db8:1237::1")["state"] == "waiting")
 
 
 def app_side(scratch: Path, url: str, off_url: str) -> None:
@@ -342,7 +414,7 @@ def app_side(scratch: Path, url: str, off_url: str) -> None:
               and any(r["email"] == "dee@example.org" and r["name"] == "Dee Dunn" and r["id"] == request
                       for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]), sent)
         check("459: asked about again it still reads waiting, the request kept on this computer",
-              routes.api_team({"op": "request_state", "relay_url": url})["approval"] == {"state": "waiting", "request": request})
+              routes.api_team({"op": "request_state", "relay_url": url})["approval"] == sent["approval"])
         operator_post(url, f"/operator/requests/{request}/approve")
         check("459: once approved the state reads approved",
               routes.api_team({"op": "request_state", "relay_url": url})["approval"]["state"] == "approved")

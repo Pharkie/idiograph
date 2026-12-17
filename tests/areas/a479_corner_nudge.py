@@ -265,6 +265,9 @@ def _corner_nudge(scratch: Path):
           and all(af["spots"][k][1] == b4["spots"][k][1] and af["spots"][k][0] > b4["spots"][k][0] for k in after_it)
           and af["order"][:2] == [b4["order"][0], n["other"]] and not af["clashes"],
           [n["parent"], af["spots"].get(n["other"]), b4["spots"][n["second"]], moved, after_it, af["order"], af["clashes"]])
+    check("479: the hand shows the final row while held and joins the target only on release",
+          all(n["during"]["displayed"][key] == af["spots"][key] for key in [*b4["order"], n["other"]])
+          and n["during"]["parent"] != n["parent"], n["during"])
     check("479: Undo puts the nudge back, every card where it stood",
           all(s["nudgeUndo"]["spots"][k] == b4["spots"][k] for k in b4["spots"]), "")
     c = s["clear"]

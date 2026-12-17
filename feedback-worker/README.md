@@ -8,7 +8,9 @@ A row holds the note, the reply address the tester chose to give, the app's vers
 plain words, the screen the note came from as one word of a fixed list, `home`, `project`,
 `statements`, `pets`, `gets`, `sift`, `searches` or `trace`, and empty for anything else, the
 browser's user agent, the time the Worker received it, and a hash of the sender's IP with a salt, so no raw IP is kept. The
-hash also counts the notes from one sender, at most 30 an hour. No cookies, no analytics.
+hash also counts the notes from one sender, at most 30 an hour. The collector stores at most 200
+notes per UTC day across all senders. It returns 429 when either allowance fills. Both checks and
+the insert run in a single database statement, and successful responses still include the note ID.
 
 ## Setting it up, once
 
@@ -48,6 +50,13 @@ curl -s -X POST https://idiograph-feedback.<your-subdomain>.workers.dev/v1/feedb
 It answers `{"ok":true,"id":1}`. A body that is not JSON, or has no `text`, or runs over 8 KB, is
 refused with a short JSON error, and so is any method but POST and GET.
 
+## Moving the hosted endpoint
+
+1. Apply the additive `notes_by_date` index in `schema.sql` to the existing database before deploying the quota change. Keep the same database binding and Worker secrets. The existing `workers.dev` address continues to serve installed apps.
+2. Add an exact [Workers route](https://developers.cloudflare.com/workers/configuration/routing/routes/) for `idiograph.app/v1/feedback` on the same Worker. Scope the zone's WAF and rate limit to that hostname, path and POST method. Confirm the zone route and the legacy address accept the same request and use the same daily allowance. Verify the site's other routes still work.
+3. After the zone route has been verified, change `FEEDBACK_URL` in `family/server.py` to `https://idiograph.app/v1/feedback` for the next app release. A local `feedback_url` override can exercise that endpoint before the release. Keep both addresses available while supported installed versions use the legacy one.
+4. Once the legacy cutoff has been agreed, switch off [`workers.dev`](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) and preview URLs. Continue to read notes with `./notes.sh`, or set up and verify a separate exact route for the bearer-protected admin page before losing web access through the old hostname. To restore compatibility, re-enable the legacy hostname on the same Worker and database.
+
 ## Reading the notes
 
 `./notes.sh` prints the newest 200 as a table in the terminal, `./notes.sh --since 7` only the last
@@ -75,7 +84,7 @@ wrong token, both answer 401.
 |---|---|
 | `worker.js` | The Worker: `POST /v1/feedback` stores a note, `GET /v1/notes` lists them for the token. |
 | `wrangler.toml` | Names the Worker `idiograph-feedback` and binds the D1 database as `DB`. |
-| `schema.sql` | The `notes` table and the index the hourly limit reads. |
+| `schema.sql` | The `notes` table and indexes for the hourly and daily quotas. |
 | `notes.sh` | The newest notes in the terminal, or as a Markdown file, through wrangler. |
 
 Idiograph's suite checks `worker.js` with node and a stand-in for D1, and never reaches Cloudflare.

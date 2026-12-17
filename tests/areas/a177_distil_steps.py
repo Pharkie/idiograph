@@ -45,7 +45,8 @@ const S = { data: { path: 'walks/P1 Ada/P1 Ada - EN & ES.xlsx', name: 'P1 Ada - 
 const current = () => S.flat[S.stops[S.at]];
 const tpList = () => null, tpHere = () => null;
 let FAIL = false;
-let NO_API = false;
+let NO_API = false, torn = false, consent = false;
+const askSure = async () => { calls.push(['confirm']); return consent; };
 let GETS_BACK = null;
 const commit = async () => { calls.push(['commit']); S.dirty = FAIL; };
 const toLibrary = () => calls.push(['back']);
@@ -58,9 +59,12 @@ const measureBand = noop, centreCurrent = noop;
 const focusEntry = () => calls.push(['focus']);
 const say = noop, unsay = noop, needsRestart = () => false;
 const OPENING_LINE = 'Opening.', RESTART_LINE = 'Restart.';
-const api = async (route, body) => { calls.push(['api', route, body.path]); if (NO_API) throw new Error('gone'); return { path: body.path }; };
+const api = async (route, body) => { calls.push(['api', route, body.path || body.workbook]);
+  if (route === '/api/progress-aside') { torn = false; return { kept: 'archive' }; }
+  if (torn) throw Object.assign(new Error('torn'), { code: 'progress_unreadable' });
+  if (NO_API) throw new Error('gone'); return { path: body.path }; };
 const startCase = (data, opts) => calls.push(['case', data.path, opts.at || null]);
-""" + "\n".join(whole(app, n) for n in ("esStep", "esToGets", "openStatements")) + r"""
+""" + "\n".join(whole(app, n) for n in ("esStep", "esToGets", "openParticipantData", "openStatements")) + r"""
 (async () => {
   const out = {};
   const take = () => calls.splice(0);
@@ -76,6 +80,10 @@ const startCase = (data, opts) => calls.push(['case', data.path, opts.at || null
   out.other = [await openStatements('walks/P2 Bo/P2 Bo - EN & ES.xlsx', how('gets')), take(), S.backTo.to];
   S.backTo = null; NO_API = true;
   out.refused = [await openStatements('walks/P3 Cy/P3 Cy - EN & ES.xlsx', how('pets')), take(), S.backTo];
+  NO_API = false; torn = true;
+  out.cancel = [await openStatements(S.data.path, how('gets')), take(), S.backTo];
+  consent = true;
+  out.retry = [await openStatements(S.data.path, how('gets')), take(), S.backTo.to];
   NO_API = false; const kept = S.data; S.data = null; esStep('pets'); out.none = take(); S.data = kept;
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(String(e && e.stack || e)); process.exit(1); });
@@ -106,6 +114,11 @@ const startCase = (data, opts) => calls.push(['case', data.path, opts.at || null
               and o.get("refused") == [False, [["api", "/api/open", "walks/P3 Cy/P3 Cy - EN & ES.xlsx"]], None]
               and o.get("none") == [], str([o.get("same"), o.get("other"), o.get("refused")]))
 
+        check("177: refusing recovery keeps the board open, accepting archives once and returns to the same passage",
+              o.get("cancel") == [False, [["api", "/api/open", book], ["confirm"]], None]
+              and o.get("retry") == [True, [["api", "/api/open", book], ["confirm"], ["api", "/api/progress-aside", book],
+                                            ["api", "/api/open", book], ["leave"], ["case", book, {"sheet": "Initial", "row": 7}]], "gets"],
+              str([o.get("cancel"), o.get("retry")]))
         # ── H. the boards' steps, the way back's tooltip and New sticky note in node
         harness = r"""
 const calls = [];

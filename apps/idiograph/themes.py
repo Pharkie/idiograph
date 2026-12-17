@@ -1946,6 +1946,8 @@ def normalise(version: dict, live: set[str] | None = None) -> dict:
         # waits in the sidebar's Not placed (see `LOOSE`)
         if card.get(LOOSE) is True:
             kept[LOOSE] = True
+        if "/pn/" in str(key) and card.get("agent_note") is True:
+            kept["agent_note"] = True
         cards[str(key)] = kept
 
     stacks, under = stacks_kept(version.get("stacks"), cards)
@@ -2106,6 +2108,8 @@ def notes_of(version: dict, groups: set[str], cards=frozenset()) -> list[dict]:
         where = str(note.get("in") or "")
         if where in groups:
             kept["in"] = where
+        if note.get("agent_note") is True:
+            kept["agent_note"] = True
         out.append(kept)
     return out
 
@@ -3131,6 +3135,7 @@ def summary(version: dict, raw: dict | None = None) -> dict:
     is a normalised copy, and none when `raw` is empty, a board the file does not hold yet."""
     out = {k: version.get(k) for k in ("id", "name", "note", "created", "updated")}
     held = version if raw is None else raw
+    out["metadata"] = board_metadata(held)
     if held and held.get("placed_once") is True:
         out["placed_once"] = True
     if held:
@@ -3144,6 +3149,31 @@ def summary(version: dict, raw: dict | None = None) -> dict:
     # a reviewer's own board of a participant someone else works on (see `OWN_FILE`)
     if version.get(OWN) or (raw or {}).get(OWN):
         out[OWN] = True
+    return out
+
+
+def history_actor(raw) -> dict | None:
+    """The recorded actor, without the request or internal hash."""
+    mark = agent_mark(raw)
+    if not mark:
+        return None
+    name = (mark.get("member") or mark["tool"]) if mark["by"] == "member" else mark["tool"]
+    return {"by": mark["by"], "name": name}
+
+
+def board_metadata(board: dict) -> dict:
+    """Dates held with the board, its recorded maker, and the updater when its mark names that write."""
+    made, changed = made_mark(board.get("made")), agent_mark(board.get("changed"))
+    out = {field: {"at": board[field]} for field in ("created", "updated") if iso_time(board.get(field)) is not None}
+    if "created" in out and made:
+        out["created"]["actor"] = history_actor(made)
+    if "updated" in out:
+        stamp = iso_time(board["updated"])
+        match = next((mark for mark in (changed, made) if mark and iso_time(mark["at"]) == stamp), None)
+        if match:
+            out["updated"]["actor"] = history_actor(match)
+    if made and made.get("from"):
+        out["from"] = made["from"]
     return out
 
 
@@ -3170,11 +3200,15 @@ def state(workbook: Path, case: str, read: dict | None = None, board: str | None
     if version is None:
         version = blank_version(read["cards"])
     merged = merge(read["cards"], version, read["quotes"])
+    spaces_untouched({"groups": merged["groups"], "notes": merged["stickies"]}, version)
     versions = [summary(v) for v in boards_of(data)]
+    on_canvas = summary(normalise(version), version)
+    if not saved:
+        on_canvas["metadata"] = {}
     return {"schema": SCHEMA, "case": case, "workbook": workbook.name, "sheets": read["sheets"],
             "current": version.get("id") or FIRST_VERSION, "chosen": chosen_of(data) or FIRST_VERSION,
-            "complete": complete_of(data), "versions": versions or [summary(version)],
-            "version": summary(normalise(version), version), "saved": saved, "quotes": read["quotes"],
+            "complete": complete_of(data), "versions": versions or [dict(summary(version), metadata={})],
+            "version": on_canvas, "saved": saved, "quotes": read["quotes"], "raw_spacing": True,
             "history": history_list(version), "history_away": history_away(version),
             "sids": short_ids(read["cards"]), **merged}
 
@@ -3335,7 +3369,7 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
         kept = fields_kept(kept, sent.get("groups"), was.get("groups"))
         # a label, note or sticky note this save does not change keeps the spacing the file holds (idg-nb7): only
         # the words a save changes are closed up
-        kept = spaces_untouched(kept, was)
+        kept = spaces_untouched(kept, was, sent=sent)
         # a card the file keeps in step with the workbook keeps its words, whatever old ones the page held (cardsync2)
         followed = words_kept(kept, was, workbook, read)
         kept.update(created=str(was.get("created") or kept["created"]),
@@ -3391,13 +3425,18 @@ def save(workbook: Path, version: dict, case: str, revision=None) -> dict:
     return out
 
 
-def spaces_untouched(kept: dict, was: dict, changed=()) -> dict:
+def spaces_untouched(kept: dict, was: dict, changed=(), *, sent: dict | None = None, exact: bool = False) -> dict:
     """`kept` as `normalise` left it, each label's title, note and description and each sticky note's text put back as
     `was`, the board as the file holds it, has it where the two differ only in runs of spaces, so a save never rewrites
     what it did not change. `changed` names what the caller changed on purpose, each `(id, key)` with `key` one of
     `label`, `note`, `description` or, for a sticky note, `text`: that one stays as `kept` has it, so a change of
-    spacing alone, which an agent's `retitle` can be, stands (idg-2dz)."""
+    spacing alone, which an agent's `retitle` can be, stands (idg-2dz). A canvas that read the file's spacing sends
+    `raw_spacing` and its whole board, so a field it sent with different spacing also stands. A revision keeps
+    the file's text exactly where it folds to the same field."""
     held = {str(g.get("id")): g for g in was.get("groups") or [] if isinstance(g, dict)}
+    from_canvas = sent if sent and sent.get("raw_spacing") is True else {}
+    canvas_groups = from_canvas.get("groups")
+    shown = {str(g.get("id")): g for g in canvas_groups if isinstance(g, dict)} if isinstance(canvas_groups, list) else {}
     for g in kept.get("groups") or []:
         old = held.get(g["id"])
         if not old:
@@ -3407,17 +3446,31 @@ def spaces_untouched(kept: dict, was: dict, changed=()) -> dict:
                 continue
             raw = old.get(key)
             one_line_key = key != "note"
-            if isinstance(raw, str) and key in g and raw.strip() != g[key] and fold(raw) == g[key] \
+            value = shown.get(g["id"], {}).get(key, raw)
+            if isinstance(raw, str) and isinstance(value, str) and pn_words(value) == pn_words(raw) \
+                    and key in g and raw != g[key] and fold(pn_words(raw)) == pn_words(g[key]) \
                     and not (one_line_key and "\n" in raw.strip()):
-                g[key] = raw.strip()
+                g[key] = raw if exact else raw.strip()
     texts = {str(n.get("id")): n.get("text") for n in was.get("notes") or [] if isinstance(n, dict)}
+    canvas_notes = from_canvas.get("notes")
+    submitted = {str(n.get("id")): n.get("text") for n in canvas_notes if isinstance(n, dict)} if isinstance(canvas_notes, list) else {}
     for n in kept.get("notes") or []:
         raw = texts.get(n["id"])
         if (n["id"], "text") in changed:
             continue
-        if isinstance(raw, str) and raw != n["text"] and spaces.lines(raw.replace("\r\n", "\n").replace("\r", "\n")) == n["text"]:
-            n["text"] = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if isinstance(raw, str) and raw != n["text"] and sticky_words(raw) == n["text"]:
+            text = pn_words(raw)
+            value = submitted.get(n["id"], text)
+            if isinstance(value, str) and pn_words(value) == text:
+                n["text"] = raw if exact else text
     return kept
+
+
+def restore_spacing(board: dict, revision: dict, file_spacing: dict) -> None:
+    """Use the revision's text. A revision kept before this rule may have stored its text folded."""
+    spaces_untouched(board, revision["state"], exact=True)
+    if revision.get("raw_spacing") is not True:
+        spaces_untouched(board, file_spacing)
 
 
 def words_kept(kept: dict, was: dict, workbook: Path, read: dict | None = None) -> dict[str, str]:
@@ -3479,7 +3532,10 @@ def board_state(board: dict, table: bool = True) -> dict:
     2026, Adam's yes by dialog), so History shows and Restore puts back the table with the board, and a tick or a
     row's note is a change the timer keeps. `table` false leaves the rows out, for a caller that compares the board
     alone. A revision from before holds no rows, and Restore keeps the table as it stands for it."""
-    state = state_of(normalise(board))
+    kept = normalise(board)
+    if isinstance(board, dict):
+        spaces_untouched(kept, board, exact=True)
+    state = state_of(kept)
     if table and isinstance(board, dict) and isinstance(board.get(TABLE_ROWS), dict):
         state[TABLE_ROWS] = json.loads(json.dumps(board[TABLE_ROWS]))
     return state
@@ -3558,7 +3614,16 @@ def revision_summary(revision: dict, hashed: bool = True) -> dict:
     kind, slots = revision_mark(revision)
     if kind:
         out.update(kind=kind, slots=slots)
+    if kind in SOURCE_REVISIONS:
+        out["scope"] = "source"
+    if actor := history_actor(revision.get("made")):
+        out["actor"] = actor
     return out
+
+
+SOURCE_REVISIONS = frozenset(("before_changes", "statement_edited", "statement_edited_bare",
+                             "code_added", "code_taken_off", "codes_edited", "codes_changed",
+                             "codes_listed", "codes_listed_moved"))
 
 
 # The revisions the app names itself (i18nleft2, 1 November 2026). Each carries a mark of what it is, `kind`, and
@@ -3710,7 +3775,7 @@ def auto_revision(board: dict, at: str | None = None) -> dict | None:
     one. The head's hash answers that without reading a chunk. With part of History away it still goes on the end and
     prunes nothing, up to twice AUTO_KEEP automatic revisions, past which it takes none until History is back."""
     try:
-        return add_revision(board, auto=True, at=at, state=board_state(board))
+        return add_revision(board, auto=True, at=at)
     except board_history.HistoryAway:
         return None
 
@@ -3815,7 +3880,8 @@ def add_revision(board: dict, name: str = "", auto: bool = False, at: str | None
     by hand or before a restore or a copy, is kept. One the app names keeps its `kind` and `slots`, given here or
     carried by a `revision_name`. The revision made, or None when none was.
     """
-    state = board_state(board) if state is None else state
+    file_spacing = state is None
+    state = board_state(board) if file_spacing else state
     head = board_history.head_of(board)
     # the head's hash of the last state answers an automatic one's check without reading a chunk
     if auto and head is not None and not isinstance(board.get("history"), list) \
@@ -3848,6 +3914,8 @@ def add_revision(board: dict, name: str = "", auto: bool = False, at: str | None
     made = {"id": f"r{board_history.next_number(board, history)}", "at": at or now_iso(),
             "name": " ".join(str(name or "").split()), "auto": bool(auto),
             "state": json.loads(json.dumps(state))}
+    if file_spacing:
+        made["raw_spacing"] = True
     # a revision the app names keeps its mark, given or carried by its name (see `revision_name`)
     kind = kind or getattr(name, "kind", "")
     if kind in REVISION_SAID:
@@ -4967,7 +5035,7 @@ def canvas_boxes(version: dict, height=None) -> tuple[dict, dict]:
     return boxes, homes
 
 
-def settle_change(before: dict, after: dict, height=None, lead=()) -> list[str]:
+def settle_change(before: dict, after: dict, height=None, returned=()) -> list[str]:
     """A board a change left, made clear by the canvas's own rules for a drop (agentoverlap, 31 October 2026,
     Adam: a card an agent reworded stood over the card under it until he dragged it, and an unstack, an
     order of the PETs or a longer title could leave a frame over its neighbour). What the change touched,
@@ -4983,16 +5051,29 @@ def settle_change(before: dict, after: dict, height=None, lead=()) -> list[str]:
     `after`. Answers what a push moved, in the order it first moved, and nothing when the change left
     everything clear.
 
-    `lead` names labels that count as touched whether or not their box changed (idg-mbx): one an agent put back stands
-    where it was when it was set aside, a place the page did not draw while it was away, so a card may have taken
-    the spot, and the page's Put back (`thAsideReturn`, `thDone` with `settle`) makes the neighbours give way."""
+    A label in `returned` counts as touched even if its box is unchanged. As in the page's Put back, returned labels
+    at the top of the canvas yield as a block to what already stands there. A sub-theme returned inside its parent
+    leads, the same as when it moves inside the parent on the page."""
     was, _ = canvas_boxes(before, height)
     boxes, homes = canvas_boxes(after, height)
-    touched = [i for i, box in boxes.items() if was.get(i) != box or i in lead]
+    hidden, hidden_cards = aside_members(after) if returned else (set(), set())
+    returned = {i for i in returned if i in boxes and i not in hidden}
+    touched = [i for i, box in boxes.items() if was.get(i) != box or i in returned]
     if not touched:
         return []
     by_id = {g["id"]: g for g in after.get("groups") or []}
     parents = parents_of(after.get("groups") or [])
+    pushed: list[str] = []
+    yielding = [i for i in boxes if i in returned and homes[i] is None]
+    if yielding:
+        rest = [box for i, box in boxes.items() if homes[i] is None and i not in returned
+                and i not in hidden and i not in hidden_cards]
+        dx, dy = free_offset([boxes[i] for i in yielding], rest, MARGIN)
+        if dx or dy:
+            for i in yielding:
+                _shift(by_id, after, i, dx, dy)
+            pushed.extend(yielding)
+            boxes, homes = canvas_boxes(after, height)
     firm = {i: FIRM_LEADS - n for n, i in enumerate(read_order({i: boxes[i][:2] for i in touched}))}
 
     def grew(item: str, box: tuple) -> bool:
@@ -5000,14 +5081,13 @@ def settle_change(before: dict, after: dict, height=None, lead=()) -> list[str]:
         return (item in by_id and old is not None and (box[0] < old[0] - 0.5 or box[1] < old[1] - 0.5
                 or box[0] + box[2] > old[0] + old[2] + 0.5 or box[1] + box[3] > old[1] + old[3] + 0.5))
 
-    pushed: list[str] = []
     for turn in range(SETTLE_PASSES):
         shifted = False
         places = sorted(set(homes.values()), key=lambda h: -1 if h is None else -(depth_of(parents, h) + 1))
         for place in places:
             # a frame follows what a push inside it moved
             boxes, homes = canvas_boxes(after, height)
-            items = [i for i in boxes if homes[i] == place]
+            items = [i for i in boxes if homes[i] == place and i not in hidden and i not in hidden_cards and place not in hidden]
             index = {i: n for n, i in enumerate(items)}
             level = {i: firm.get(i, FIRM_GREW if grew(i, boxes[i]) else -1) for i in items}
             standing = {i for i in items if level[i] >= 0}
@@ -5416,10 +5496,7 @@ def board_op(workbook: Path, op: str, body: dict, case: str, dry_run: bool = Fal
         for key in STATE_OPTIONAL:
             board.pop(key, None)
         board.update({key: restored[key] for key in STATE_KEYS if key in restored}, updated=when)
-        # each label and sticky note keeps the spacing it has in the revision, and one the revision holds folded, as it
-        # keeps its words, keeps the spacing the board had (idg-2dz)
-        spaces_untouched(board, revision["state"])
-        spaces_untouched(board, file_spacing)
+        restore_spacing(board, revision, file_spacing)
         extra = {"revision": revision_summary(made), "restored": revision_summary(revision)}
     else:
         to = str(body.get("to") or "")

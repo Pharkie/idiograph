@@ -457,9 +457,19 @@ echo "Your keypair was generated successfully"
         security = stubs / "security"
         security.write_text(f'#!/bin/sh\necho "$@" >> "{stubs}/security-calls"\nexit 1\n', encoding="utf-8")
         security.chmod(0o755)
+        no_scrypt = stubs / "python3"
+        no_scrypt.write_text("#!/bin/sh\necho 'ImportError: scrypt is unavailable' >&2\nexit 1\n", encoding="utf-8")
+        no_scrypt.chmod(0o755)
         env = dict(os.environ, IDIOGRAPH_KEYCHAIN_STUB=str(kc), IDIOGRAPH_TAURI_CLI=str(cli), TMPDIR=str(tmp),
-                   PATH=f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")
+                   IDIOGRAPH_KEY_PYTHON=sys.executable, PATH=f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")
         script = str(support.source("packaging/make_update_key.sh"))
+        unsupported = subprocess.run(["sh", script], env=dict(env, IDIOGRAPH_KEY_PYTHON=str(no_scrypt)),
+                                     capture_output=True, text=True, encoding="utf-8", timeout=10)
+        check("173: Python without scrypt is refused with setup instructions before asking Tauri for a key",
+              unsupported.returncode == 1 and "requires Python with hashlib.scrypt" in unsupported.stderr
+              and "IDIOGRAPH_KEY_PYTHON" in unsupported.stderr and "ImportError" not in unsupported.stderr
+              and not (stubs / "cli-calls").exists() and not list(kc.iterdir()) and not list(tmp.iterdir()),
+              unsupported.stderr)
         first = subprocess.run(["sh", script], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
         given = (stubs / "password-given").read_text(encoding="utf-8") if (stubs / "password-given").exists() else ""
         kept_key = (kc / "idiograph-update-key").read_text(encoding="utf-8") if (kc / "idiograph-update-key").exists() else ""
@@ -477,15 +487,15 @@ echo "Your keypair was generated successfully"
               and kept_pw == given and modes == [0o600, 0o600] and list(tmp.iterdir()) == [], printed[-500:])
         check("173: it prints the public key alone, never the key or its password, names where it goes, and asks for both "
               "to be kept in 1Password",
-              made_pub in printed and made not in printed and given not in printed
+              bool(made_pub) and made_pub in printed and made not in printed and given not in printed
               and "tauri.conf.json" in printed and "1Password" in printed and "idiograph-update-key-password" in printed)
         again = subprocess.run(["sh", script], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
         check("173: a second run refuses and changes nothing, so a key in use is never replaced",
-              again.returncode == 1 and "already holds" in again.stderr
+              bool(made) and again.returncode == 1 and "already holds" in again.stderr
               and (kc / "idiograph-update-key").read_text(encoding="utf-8") == made
               and (stubs / "cli-calls").read_text(encoding="utf-8").count("called") == 1)
         for n in ("idiograph-update-key", "idiograph-update-key-password"):
-            (kc / n).unlink()
+            (kc / n).unlink(missing_ok=True)
         (stubs / "fail").write_text("", encoding="utf-8")
         failed = subprocess.run(["sh", script], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
         check("173: a CLI that fails stops it with the CLI's words, any key in them hidden, and nothing is kept",

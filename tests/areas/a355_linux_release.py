@@ -241,11 +241,11 @@ def test_linux_release(scratch: Path):
     # ── D. the workflow, read as text
     workflow = read(support.source(".github/workflows/windows-installer.yml"))
     server_job, app_job, release_job = (job_block(workflow, j) for j in ("linux-server", "linux-app", "release"))
-    steps = step_names(release_job)
+    steps = [re.sub(r"@[0-9a-f]{40}$", "", step) for step in step_names(release_job)]
     check("355: the release job's steps, in order: the code, which app, the Windows installer, the Mac files, the Linux "
           "files when the Linux job said ok, then the draft release",
-          steps == ["actions/checkout@v4", 'python3 packaging/release.py --which "$GITHUB_REF_NAME" >> "$GITHUB_ENV"',
-                    "actions/download-artifact@v4", "actions/download-artifact@v4", "actions/download-artifact@v4",
+          steps == ["actions/checkout", 'python3 packaging/release.py --which "$GITHUB_REF_NAME" >> "$GITHUB_ENV"',
+                    "actions/download-artifact", "actions/download-artifact", "actions/download-artifact",
                     "The draft release"], str(steps))
     check("355: the Linux files come from the artifact the Linux job kept, only when its ok output is true, and go on the "
           "draft release only when they are there",
@@ -260,7 +260,7 @@ def test_linux_release(scratch: Path):
     check("355: the Linux job stays allowed to fail, says ok only after its last real step, and keeps its files either way",
           "continue-on-error: true" in app_job and "ok: ${{ steps.done.outputs.ok }}" in app_job
           and 'echo "ok=true" >> "$GITHUB_OUTPUT"' in app_job and "id: done" in app_job
-          and app_job.index("drive_linux.py") < app_job.index("id: done") < app_job.index("actions/upload-artifact@v4")
+          and app_job.index("drive_linux.py") < app_job.index("id: done") < app_job.index("actions/upload-artifact@")
           and "!cancelled()" in app_job.split("id: done", 1)[1] and len(names_in_app) >= 8, str(names_in_app))
     check("355: linux-server runs for a dispatch that asks for it alone, no longer on a tag, since linux-app repeats its smoke",
           "github.ref_type" not in server_job and "inputs.linux_server" in server_job

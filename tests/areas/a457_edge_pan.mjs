@@ -12,16 +12,30 @@ const out = {};
 // every wait names the step it is in, and a step that takes over 25 s, or the whole run over 150 s, ends it at once saying where
 // (tests/areas/guard.mjs, which also ends node when the run is done)
 const G = guards(out);
-const b = await G.within(launch(), 'launching Chrome').catch((e) => G.hang(e.message));
+const b = await G.within(launch(), 'launching Chrome', 45000).catch((e) => G.hang(e.message));
 try {
   const p = G.guarded(await G.within(b.newPage({ width: 1280, height: 800 }), 'opening a page'));
   await p.goto(url);
-  await p.wait(1800);
-  await p.evaluate(() => [...document.querySelectorAll('a,button,[role=button]')].filter((e) => /^PETs/.test(e.textContent.trim()))[0].click());
-  await p.wait(2200);
+  const readyBy = Date.now() + 30000;
+  for (;;) {
+    const ready = await p.evaluate(() => {
+      if (typeof TH !== 'undefined' && TH.live && TH.v && document.querySelector('#th-world .th-card')) return true;
+      const library = document.getElementById('library');
+      if (library && !library.hidden) {
+        [...library.querySelectorAll('a,button,[role=button]')].find((e) => /^PETs/.test(e.textContent.trim()))?.click();
+      }
+      return false;
+    });
+    if (ready) break;
+    if (Date.now() >= readyBy) throw new Error('The PETs board did not draw');
+    await p.wait(200);
+  }
   // a new board with every statement on the canvas, in no PET, so each card stands on empty canvas
-  await p.evaluate(() => thMakeBoard('new-canvas'));
-  await p.wait(1800);
+  await p.evaluate(async () => {
+    const previous = TH.meta.id;
+    await thMakeBoard('new-canvas');
+    if (TH.meta.id === previous) throw new Error('The new canvas board did not open');
+  });
   await p.evaluate(() => { thClearSel(); thFit(); });
   await p.wait(900);
   const mouse = (type, x, y) => p.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });

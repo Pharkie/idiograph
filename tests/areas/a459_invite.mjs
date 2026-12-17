@@ -8,7 +8,8 @@ const source = readFileSync(new URL('../../apps/idiograph/static/team.js', impor
 const a = { id: 'A', name: 'Project A' }, b = { id: 'B', name: 'Project B' };
 
 async function first(existing = false) {
-  const timers = new Map(), nodes = new Map(), calls = [];
+  const timers = new Map(), timeouts = new Map(), listeners = new Map(), nodes = new Map(), calls = [];
+  let now = Date.now(), seq = 0;
   const element = () => ({
     hidden: true, value: '', dataset: {}, parentNode: {}, children: [], textContent: '',
     setAttribute() {}, focus() {}, addEventListener() {}, querySelectorAll() { return []; },
@@ -45,9 +46,13 @@ async function first(existing = false) {
     projectBody: p => ({ root: p.id }), t: key => key, saidIn() {}, say() {},
     needsRestart: () => false, refusedAs: (err, code) => err.message === code,
     show: id => { $(id).hidden = false; }, hide: id => { $(id).hidden = true; },
-    document: { createElement: element, addEventListener() {}, querySelectorAll: () => [],
+    document: { createElement: element, hidden: false, addEventListener: (type, cb) => listeners.set(type, cb), querySelectorAll: () => [],
       querySelector: () => ({ dataset: { route: 'relay' } }) },
+    window: { addEventListener: (type, cb) => listeners.set(type, cb) },
+    Date: class extends Date { static now() { return now; } },
     setInterval(fn, ms) { timers.set(ms, fn); return ms; }, clearInterval(ms) { timers.delete(ms); },
+    setTimeout(fn, ms) { const id = ++seq; timeouts.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { timeouts.delete(id); },
   });
   $('library').hidden = false;
   $('home-project').hidden = false;
@@ -65,14 +70,26 @@ async function first(existing = false) {
     assert.equal($('wt-appr-card').hidden, true);
   };
   const visit = p => { S.home = p.id; env.WT.p = p; env.wtPageDraw(null); };
-  return { $, relay, calls, done, request, visit, call: env.wtCall, invite: env.wtPageInvite, poll: () => timers.get(15000)(), timers };
+  const poll = async () => {
+    const [id, { fn, ms }] = timeouts.entries().next().value;
+    timeouts.delete(id);
+    now += ms;
+    fn();
+    await tick();
+  };
+  const visibility = hidden => { env.document.hidden = hidden; listeners.get('visibilitychange')(); };
+  return { $, relay, calls, done, request, visit, call: env.wtCall, invite: env.wtPageInvite, poll, timers, visibility,
+    advance: ms => { now += ms; }, focus: listeners.get('focus'),
+    next: () => timeouts.values().next().value?.ms };
 }
 
 for (const existing of [false, true]) {
   const x = await first(existing);
   await x.request();
+  assert.equal(x.next(), 30000);
   x.relay.offline = true;
   await x.poll();
+  assert.equal(x.next(), 60000);
   assert.equal(x.$('wt-appr-line').children[0], 'Offline');
   x.relay.offline = false;
   x.$('wt-appr-line').children[1].onclick();
@@ -80,22 +97,16 @@ for (const existing of [false, true]) {
   assert.equal(x.$('wt-appr-line').children[0], 'team.approval.waiting');
   x.$('wt-appr-close').onclick();
   x.visit(b);
-  x.relay.offline = true;
-  await x.poll();
-  x.relay.offline = false;
+  assert.equal(x.next(), undefined, 'a different project pauses approval checks');
   x.relay.state = 'approved';
-  await x.poll();
   assert.equal(x.relay.made, 0, 'do not invite while B is open');
+  x.advance(30000);
   x.visit(a);
-  const resume = x.$('wt-appr-line').children[1];
-  assert.equal(resume.textContent, 'team.approval.continue');
-  resume.onclick();
-  resume.onclick();
   await x.done;
   assert.equal(x.relay.made, 1);
   assert.equal(x.$('wt-link').textContent, 'demo');
   assert.ok(x.calls.every(([root, op]) => root === 'A' && op !== 'off'));
-  assert.equal(x.timers.has(15000), false);
+  assert.equal(x.next(), undefined);
   for (const cancel of [false, true]) {
     const y = await first(existing);
     if (cancel) y.$('wt-appr-cancel').onclick();
@@ -103,7 +114,7 @@ for (const existing of [false, true]) {
     await y.done;
     assert.equal(y.relay.on, existing);
     assert.equal(y.relay.made, 0);
-    assert.equal(y.timers.has(15000), false);
+    assert.equal(y.next(), undefined);
   }
 }
 for (const change of [{ op: 'off' }, { op: 'set', route: 'folder' }]) {
@@ -112,26 +123,48 @@ for (const change of [{ op: 'off' }, { op: 'set', route: 'folder' }]) {
   await changed.call(change);
   await changed.done;
   assert.equal(changed.calls.filter(([, op]) => op === 'off').length, change.op === 'off' ? 1 : 0);
-  assert.equal(changed.timers.has(15000), false);
+  assert.equal(changed.next(), undefined);
 }
 const board = await first();
 await board.request();
 board.$('library').hidden = true;
+board.visibility(true);
 board.relay.state = 'approved';
-await board.poll();
+assert.equal(board.next(), undefined, 'a hidden window clears its next check');
+board.advance(30000);
+const hiddenCalls = board.calls.length;
+board.focus();
+await tick();
+assert.equal(board.calls.length, hiddenCalls);
 assert.equal(board.relay.made, 0, 'a hidden Home must not open an invitation over a board');
 board.$('library').hidden = false;
 board.visit(a);
-board.$('wt-appr-line').children[1].onclick();
+board.visibility(false);
 await board.done;
 assert.equal(board.relay.made, 1);
 
 const here = await first();
 await here.request();
 here.relay.state = 'approved';
-await Promise.all([here.poll(), here.poll()]);
+await here.poll();
 await here.done;
 assert.equal(here.relay.made, 1);
+const paused = await first();
+await paused.request();
+for (const ms of [30000, 60000, 120000, 240000, 480000, 600000, 600000]) {
+  assert.equal(paused.next(), ms);
+  await paused.poll();
+}
+paused.advance(7 * 86400000);
+const beforePause = paused.calls.length;
+await paused.poll();
+assert.equal(paused.next(), undefined);
+assert.equal(paused.calls.length, beforePause);
+assert.equal(paused.$('wt-appr-line').children[0], 'team.approval.paused');
+paused.relay.state = 'approved';
+paused.$('wt-appr-line').children[1].onclick();
+await paused.done;
+assert.equal(paused.relay.made, 1);
 // A second project cannot replace the pending action, nor show a late result from A.
 const late = await first();
 await late.request();
@@ -139,7 +172,7 @@ late.visit(b);
 await late.invite(b);
 await late.$('wt-rs-go').onclick();
 assert.equal(late.relay.on, true);
-assert.equal(late.timers.has(15000), true);
+assert.equal(late.next(), undefined);
 assert.ok(!late.calls.some(([root, op]) => root === 'A' && op === 'off'));
 late.$('wt-rs-cancel').onclick();
 late.visit(a);

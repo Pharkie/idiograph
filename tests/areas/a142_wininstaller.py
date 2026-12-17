@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 import io
 import os
 import shutil
@@ -39,6 +40,10 @@ def test_wininstaller(scratch):
     folders_src = read(support.source("family/app_folders.py"))
     workflow_path = support.source(".github/workflows/windows-installer.yml")
     workflow = read(workflow_path) if workflow_path.exists() else ""
+    uses = [line.strip() for wf in (TOOL / ".github/workflows").iterdir() if wf.suffix in (".yml", ".yaml")
+            for line in read(wf).splitlines() if re.match(r"^\s*(?:-\s*)?uses:", line)]
+    check("142: third-party actions are pinned to full commits",
+          bool(uses) and all(re.fullmatch(r"(?:-\s*)?uses:\s+[^@\s]+@[0-9a-f]{40}(?:\s+#.*)?", u) for u in uses), str(uses))
     base = scratch / "wininstaller"
     shutil.rmtree(base, ignore_errors=True)
     home = base / "Kim Example"
@@ -554,7 +559,7 @@ def test_wininstaller(scratch):
           and 'TAURI_CLI_VERSION: "2.12.1"' in workflow, str(gated))
     check("142, updated 20 October (229): it needs no Inno Setup, and uploads the app's Setup as the run's artifact",
           "innosetup" not in workflow and "ISCC" not in workflow
-          and "uses: actions/upload-artifact@v4" in installer and "path: dist/${{ env.APP_NAME }}-Setup.exe" in installer
+          and "uses: actions/upload-artifact@" in installer and "path: dist/${{ env.APP_NAME }}-Setup.exe" in installer
           and "if-no-files-found: error" in installer)
     check("173, updated 9 November (relfix): the Mac app is built on a tag or by hand when asked, for Apple Silicon "
           "alone from python.org's Python, its disk image and update file the run's artifact",

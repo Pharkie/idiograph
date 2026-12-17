@@ -81,7 +81,8 @@ def test_table_toggles(scratch: Path):
         check("482: the driver reports its results", False, report["unreadable"])
         return
     check("482: the browser finished without errors",
-          report.get("finished") and not report.get("errors"), str(report.get("failure") or report.get("hung") or report.get("errors"))[:1000])
+          report.get("finished") and not report.get("errors"),
+          str(report.get("failure") or report.get("step") or report.get("errors") or report)[:1000])
     for item in report.get("checks", []):
         check("482: " + item["name"], item["ok"], str(item["seen"])[:700])
     # the keys are on by default, kept, and read back as the page sends them

@@ -77,6 +77,12 @@ out.pills = (() => {
   S.data.numbers['a:2'] = ['ES3']; BOXES = [BOXES[1]]; pairOrdinals(); drawStep();
   return { saved, added, deleted: shown() };
 })();
+out.pending = (() => {
+  const sent = [box('first'), box('survivor')];
+  BOXES = [sent[1], box('fresh')];
+  pairOrdinals(sent);
+  return BOXES.map((el) => el.dataset.ord);
+})();
 out.noStatements = (() => { mk([['a:2', []], ['a:3', []]]); return at(0); })();
 console.log(JSON.stringify(out));
 """
@@ -265,13 +271,31 @@ def test_es_ids(scratch):
         extended = change(passage(15), passage(17), a["pairs"] + b["pairs"])
         check("453: extending to the following passage keeps its reference", extended["numbers"] == original)
         first = passage(15)
-        changed = change(first, passage(17), [{"es": "new early entry", "kq": ""}] + first["pairs"])
+        changed = change(first, passage(17), [{"es": "new early entry", "kq": ""}] + first["pairs"],
+                         refs=[""] + original[f"{DEMO_SHEET}:15"])
         refs = changed["numbers"][f"{DEMO_SHEET}:15"]
         check("453: an earlier insert receives a new number and no old one changes",
               refs[1:] == original[f"{DEMO_SHEET}:15"] and refs[0] not in listed and ref in numbers()[1])
         change(passage(15), passage(17), first["pairs"], refs=refs[1:])
         undo = change(passage(15), passage(17), changed["pairs"], refs=refs)
         check("453: undo restores a retired number", undo["numbers"] == changed["numbers"])
+        key = f"{DEMO_SHEET}:15"
+        same = [{"es": "same words", "kq": "early words"}, {"es": "same words", "kq": "here"}]
+        change(passage(15), passage(17), same, refs=refs)
+        swapped = change(passage(15), passage(17), same[::-1], refs=refs[::-1], expectedRefs=refs)
+        check("453: two identical statements keep their numbers when their quotes trade places",
+              swapped["numbers"][key] == refs[::-1] and passage(15)["pairs"] == same[::-1])
+        fresh = change(passage(15), passage(17), same[::-1], refs=["", refs[0]], expectedRefs=refs[::-1])
+        new_ids = fresh["numbers"][key]
+        check("453: a fresh box with identical text and quote retires the old reference",
+              new_ids[0] not in refs and new_ids[1] == refs[0] and numbers()[0][key] == new_ids)
+        after = json.loads(pet_file.read_text(encoding="utf-8"))["boards"][0]
+        check("453: a replacement with identical words does not inherit the retired card’s PET",
+              all("Initial:15:0" not in g["members"] for g in after["groups"]))
+        prior = book.read_bytes()
+        stale = change(passage(15), passage(17), same, refs=refs, expectedRefs=refs[::-1])
+        check("453: a stale identity-only edit is refused even when cell text still agrees",
+              stale.get("status") == 409 and prior == book.read_bytes())
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY, locks.WAIT = kept
 
@@ -287,6 +311,8 @@ def test_es_ids(scratch):
         out = json.loads(run.stdout)
     except ValueError:
         out = None
+    check("453: deleting a box while saving never hands its reference to the next box",
+          out is not None and out.get("pending") == ["1", ""])
     check("453: the arrows' script ran", out is not None, run.stderr[-400:] + run.stdout[-200:])
     if out is None:
         return

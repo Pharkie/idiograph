@@ -138,7 +138,27 @@ try {
   await show('#find-text'); await clear('#find-text');
   await type('a  b');
   check('Find keeps a double space as typed', (await value('#find-text')) === 'a  b', await value('#find-text'));
-  // Settings: a project name
+  await p.evaluate((book) => openThemes(book, 'library', 'Rowan', { board: 'v1' }), bookPath);
+  await wait('the PETs board', () => TH.live && TH.v?.groups.some((g) => g.id === 'g1'));
+  const before = await p.evaluate(() => {
+    const g = thGroup(TH.v, 'g1');
+    return [g.label, g.description, g.note, thSticky(TH.v, 'n77').text];
+  });
+  check('the page starts with the old spacing available to edit', before.join('|') === 'Spacing  here|Old  description|Old  note|A  sticky note', before);
+  await p.evaluate(async () => {
+    thFace('canvas');
+    thTitleOpen('g1');
+    TH.editing.input.value = 'Spacing here';
+    TH.editing.desc.value = 'Old description';
+    thTitleDone(true);
+    thNoteOpen('g1');
+    document.getElementById('th-gnote').value = 'Old note';
+    thNoteDone(true);
+    thStickyEditOpen('n77');
+    TH.stickyEdit.box.value = 'A sticky note';
+    thStickyEditDone(true);
+    await thSave();
+  });
   out.finished = true;
 } catch (err) {
   out.step = String(err && err.message || err);

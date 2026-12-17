@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 from . import support
@@ -146,6 +147,9 @@ def test_sticky_agent(scratch: Path):
               and notes["n2"]["text"] == "check with supervisor" and notes["n2"]["colour"] == "pink" and "in" not in notes["n2"]
               and notes["n3"]["in"] == second and notes["n3"]["colour"] == "green"
               and notes["n4"]["colour"] == "blue" and "in" not in notes["n4"] and len(made) == 3, err + json.dumps([notes, theirs])[:600])
+        screen_notes = routes.api_themes({"workbook": str(book), "board": pets_id})["stickies"]
+        check("493: the PETs screen marks only the agent's sticky notes",
+              {n["id"] for n in screen_notes if n.get("agent_note")} == {"n2", "n3", "n4"}, json.dumps(screen_notes))
         check("493: a note made near a PET stands beside it, on its right, and no note, card, label or frame overlaps another",
               boxes["n2"][0] >= frame[0] + frame[2] and not over, json.dumps([boxes["n2"], frame, over]))
         check("493: the board is kept first in its History and marked as changed by the agent, the change recorded",
@@ -283,6 +287,10 @@ def test_sticky_agent(scratch: Path):
         check("493: the GETs board is kept first in its History, marked as changed by the agent and recorded",
               "kept first in its History" in gdone["said"] and agent_changes.read(root)[-1]["op"].startswith("gets apply"),
               gdone["said"][:200])
+        screen = routes.api_gets({"workbook": str(book), "board": gets_id})
+        check("493: the GETs screen marks the agent's sticky and participant notes",
+              {n["id"] for n in screen["stickies"] if n.get("agent_note")} == {"n1"}
+              and {c["key"] for c in screen["cards"] if c.get("agent_note")} == {"Juno/pn/1", "Mabel/pn/1"}, "")
 
 
         run_id = agent_changes.read(root)[-1]["run"]
@@ -352,6 +360,39 @@ def test_sticky_agent(scratch: Path):
               via["isError"] is False and any(n["key"] == "Rowan/pn/1" for n in
                                               mcp("gets_show")["structuredContent"]["participant_notes"]),
               support.unfenced(via["content"][0]["text"])[:300])
+        code, _, err = pets_apply([{"op": "sticky_text", "id": "n1", "text": "An agent edited the original note"}])
+        screen = routes.api_themes({"workbook": str(book), "board": pets_id})
+        note = next(n for n in screen["stickies"] if n["id"] == "n1")
+        check("493: an agent editing a person's note marks it on the next read",
+              code == 0 and note.get("agent_note") and note["text"] == "An agent edited the original note", err)
+        node = shutil.which("node")
+        if node:
+            js = scratch / "a493-note-marks.js"
+            js.write_text(support.i18n_js() + "\nglobalThis.esc = globalThis.escAttr = String;\n"
+                          + support.text("apps/idiograph/static/themes.js") + r"""
+const sticky = {id: 'n1', text: 'Sticky', x: 12, y: 24, colour: 'pink', agent_note: true};
+const pn = {key: 'P1/pn/1', kind: 'pn', text: 'Participant note', x: 230, y: 24, agent_note: true};
+const v = TH.v = {cards: {[pn.key]: pn}, groups: [], discarded: [], stickies: [sticky]};
+const before = thSnap(v);
+const shown = [thAgentNoteMark(sticky), thAgentNoteMark(pn)].every(html => html.includes('>Agent<'));
+const saved = thBody(v, {});
+thStickyText(v, sticky.id, sticky.text);
+const stayed = sticky.agent_note === true;
+thStickyColour(v, sticky.id, 'green');
+thAck([pn.key]);
+const cleared = !thAgentNoteMark(sticky) && !thAgentNoteMark(pn);
+const next = thBody(v, {});
+thPut(v, before);
+console.log(JSON.stringify({shown, stayed, cleared, saved, next, restored: thBody(v, {})}));
+""", encoding="utf-8")
+            ran = subprocess.run([node, str(js)], capture_output=True, text=True, encoding="utf-8", timeout=15)
+            marks = json.loads(ran.stdout) if ran.returncode == 0 else {}
+            def note_flags(view):
+                return [view["notes"][0].get("agent_note"), view["cards"]["P1/pn/1"].get("agent_note")]
+            check("493: the page draws and saves both marks, leaves them on a no-op, clears them when handled and restores them on Undo",
+                  ran.returncode == 0 and marks["shown"] and marks["stayed"] and marks["cleared"]
+                  and note_flags(marks["saved"]) == [True, True] and note_flags(marks["next"]) == [None, None]
+                  and note_flags(marks["restored"]) == [True, True], ran.stderr)
     finally:
         (agent_changes.ALL_OPS, old_place, server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY) = kept
         if old_place is None:

@@ -813,6 +813,8 @@ def relay_refusal(exc, made: bool = False) -> TeamError:
         return TeamError(i18n.t("team.refused.relay_gone"), "relay_gone")
     if status == 429 and said in ("projects today", "projects from here"):
         return TeamError(i18n.t("team.refused.relay_no_projects"), "relay_no_projects")
+    if status == 429 and said == "starter limit":
+        return TeamError(i18n.t("team.refused.relay_starter_limit"), "relay_starter_limit")
     if status == 403 and said == "approval needed":
         # the relay at idiograph.app starts a project only for a computer its operator has approved (relayprivate)
         return TeamError(i18n.t("team.refused.relay_needs_approval"), APPROVAL_CODE)
@@ -842,7 +844,7 @@ def relay_refusal(exc, made: bool = False) -> TeamError:
 APPROVAL = "approval"
 APPROVAL_CODE = "relay_needs_approval"
 APPROVAL_MOST = {"name": 120, "institution": 160, "purpose": 1000, "email": 200}
-EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+EMAIL = re.compile(r'^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$')
 
 
 def units(text: str) -> int:
@@ -854,7 +856,13 @@ def units(text: str) -> int:
 def approval_fields(body: dict) -> dict:
     """The four things of a request, on one line each, refused in plain words when one is missing, too long, or the
     email is not one. Nothing is sent before."""
-    out = {key: one_line((body or {}).get(key)) for key in APPROVAL_MOST}
+    def field(value: str) -> str:
+        text = "".join(" " if c in "\r\n\t" else c for c in value
+                       if c in "\r\n\t" or unicodedata.category(c) not in {"Cc", "Cf", "Co", "Cs"})
+        return one_line(unicodedata.normalize("NFC", text))
+
+    raw = {key: str((body or {}).get(key) or "") for key in APPROVAL_MOST}
+    out = {key: field(value) for key, value in raw.items()}
     for key, most in APPROVAL_MOST.items():
         if units(out[key]) > most:
             names = {"name": i18n.t("team.approval.field_name"), "institution": i18n.t("team.approval.field_institution"),
@@ -864,7 +872,7 @@ def approval_fields(body: dict) -> dict:
         raise TeamError(i18n.t("team.refused.approval_no_name"), "approval_no_name")
     if not out["purpose"]:
         raise TeamError(i18n.t("team.refused.approval_no_purpose"), "approval_no_purpose")
-    if not EMAIL.match(out["email"]):
+    if not EMAIL.fullmatch(out["email"]) or out["email"] != unicodedata.normalize("NFC", raw["email"].strip()):
         raise TeamError(i18n.t("team.refused.approval_bad_email"), "approval_bad_email")
     return out
 
@@ -917,8 +925,14 @@ def ask_approval(body: dict) -> dict:
         if getattr(exc, "status", None) == 409 and getattr(exc, "error", "") == "not needed":
             return {"approval": {"state": "allowed"}, "changes": [], "dry_run": False}
         raise relay_refusal(exc) from None
-    approval_keep(url, {"request": got["request"], "at": now_iso()})
-    return {"approval": {"state": got["state"], "request": got["request"]}, "changes": [], "dry_run": False}
+    held = approval_held(url)
+    at = held.get("at") if held.get("request") == got["request"] else None
+    at = at or now_iso()
+    approval_keep(url, {"request": got["request"], "at": at})
+    approval = {"state": got["state"], "request": got["request"]}
+    if got["state"] == "waiting":
+        approval["at"] = at
+    return {"approval": approval, "changes": [], "dry_run": False}
 
 
 def approval_look(body: dict | None = None) -> dict:
@@ -945,7 +959,10 @@ def approval_look(body: dict | None = None) -> dict:
         if status == 409 and said == "not needed":
             return {"approval": {"state": "allowed"}}
         raise relay_refusal(exc) from None
-    return {"approval": {"state": state, "request": str(held["request"])}}
+    approval = {"state": state, "request": str(held["request"])}
+    if state == "waiting" and held.get("at"):
+        approval["at"] = held["at"]
+    return {"approval": approval}
 
 
 def made_on_relay(data: dict, dev: dict) -> dict:

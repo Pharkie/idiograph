@@ -196,11 +196,20 @@ def save(wb, path: Path) -> int:
     wrote, in one pass (see the module's head): openpyxl's own writer, as `openpyxl.writer.excel.save_workbook`
     runs it, into memory with nothing packed, then `share` and `pack`. Returns the number of cells converted."""
     path = Path(path)
+    import workbook as wb_mod
     if wb.read_only or wb.write_only:
-        wb.save(path)
-        return convert(path)
-    data, converted = packed(wb)
-    path.write_bytes(data)
+        # Let the workbook writer refuse a read-only book before touching the destination.
+        buf = io.BytesIO()
+        wb.save(buf)
+        with zipfile.ZipFile(buf) as z:
+            parts = {n: z.read(n) for n in z.namelist()}
+        converted = share(parts)
+        out = io.BytesIO()
+        pack(parts, out)
+        data = out.getvalue()
+    else:
+        data, converted = packed(wb)
+    wb_mod.write_protected(path, data)
     return converted
 
 

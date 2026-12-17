@@ -33,6 +33,7 @@ import secrets
 import socket
 import ssl
 import struct
+import sys
 import threading
 import time
 from pathlib import Path
@@ -51,6 +52,7 @@ TIMEOUT = 30
 # how long a live socket stays quiet before it pings, and the longest wait between tries after a fault
 PING_EVERY = 25
 BACKOFF_MOST = 60
+CLOSE_WAIT = 1
 EMPTY = hashlib.sha256(b"").hexdigest()
 
 
@@ -232,7 +234,8 @@ class RelayTransport:
 
     def approval_state(self, request: str) -> str:
         """Where a request stands, `waiting`, `approved` or `declined`."""
-        return _request_state(self._call("GET", f"/requests/{request}").get("state"))
+        return _request_state(self._call("GET", f"/requests/{request}",
+                                         headers={"X-Key": b64url(self.public_key)}).get("state"))
 
     def set_devices(self, project_id: str, public_keys: list[bytes], lead: str | None = None) -> dict:
         """The lead's list of every device let in, as raw public keys, this one among them. A device on
@@ -344,6 +347,9 @@ class _Live(threading.Thread):
         self._halt = threading.Event()
         self._sock = None
         self._lock = threading.Lock()
+        self._close_sent = False
+        self._close_received: tuple[int, str] | None = None
+        self._connected_at = 0.0
         self.connects = 0
         # true while the socket is up, so the looks need not ask the relay every few seconds (team_sync.looks)
         self.connected = False
@@ -352,13 +358,29 @@ class _Live(threading.Thread):
         self._halt.set()
         with self._lock:
             sock = self._sock
-        if sock is not None:
+            if sock is not None:
+                try:
+                    if self.connected:
+                        self._send_close(sock, struct.pack(">H", 1001))
+                    else:
+                        sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        if threading.current_thread() is self:
+            return
+        self.join(timeout=CLOSE_WAIT)
+        if self.is_alive() and sock is not None:
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-        if threading.current_thread() is not self:
             self.join(timeout=5)
+
+    def _send_close(self, sock, payload: bytes) -> None:
+        """Called with `_lock` held so the ping, pong and close writes stay separate."""
+        if not self._close_sent:
+            self._close_sent = True
+            _send_frame(sock, 0x8, payload)
 
     def _tell(self) -> None:
         try:
@@ -383,6 +405,11 @@ class _Live(threading.Thread):
                     # oldest) or on the way, is waited on a minute, never tried again at once (review2's N3): the
                     # looks ask every 15 seconds meanwhile
                     wait = BACKOFF_MOST
+                    if os.environ.get("IDIOGRAPH_RELAY_LIVE_LOG"):
+                        code, reason = self._close_received or (1006, "no close frame")
+                        age = time.monotonic() - self._connected_at
+                        print(f"Relay live closed: code={code}, reason={reason}, seconds={age:.0f}",
+                              file=sys.stderr, flush=True)
                 self.connected = False
                 with self._lock:
                     if self._sock is not None:
@@ -408,6 +435,8 @@ class _Live(threading.Thread):
         sock = self._open()
         with self._lock:
             self._sock = sock
+            self._close_sent = False
+            self._close_received = None
         if self._halt.is_set():
             return
         nonce = base64.b64encode(os.urandom(16)).decode("ascii")
@@ -430,22 +459,45 @@ class _Live(threading.Thread):
         accept = base64.b64encode(hashlib.sha1((nonce + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
         if accept.encode() not in header:
             raise ValueError("handshake")
-        self.connects += 1
-        self.connected = True
-        self._tell()
         frames = _Frames(sock, rest)
         sock.settimeout(PING_EVERY)
-        while not self._halt.is_set():
+        with self._lock:
+            if self._halt.is_set():
+                return
+            self.connects += 1
+            self.connected = True
+            self._connected_at = time.monotonic()
+        self._tell()
+        while True:
             try:
                 op, payload = frames.next()
             except socket.timeout:
-                _send_frame(sock, 0x1, b"ping")
+                with self._lock:
+                    if self._halt.is_set():
+                        return
+                    _send_frame(sock, 0x1, b"ping")
                 continue
             if op == 0x8:
+                code = int.from_bytes(payload[:2], "big") if len(payload) >= 2 else 1005
+                try:
+                    reason = payload[2:].decode("utf-8")
+                except UnicodeError:
+                    payload = b"\x00"
+                    reason = ""
+                if len(payload) == 1 or len(payload) > 125:
+                    code, reason = 1002, "invalid close frame"
+                    payload = struct.pack(">H", code)
+                if reason not in ("", "deleted", "removed", "replaced", "listen only", "bye", "invalid close frame"):
+                    reason = "peer-supplied reason"
+                self._close_received = (code, reason or "no reason")
+                with self._lock:
+                    self._send_close(sock, payload)
                 return
             if op == 0x9:
-                _send_frame(sock, 0xA, payload)
-            elif op == 0x1 and payload.startswith(b"new "):
+                with self._lock:
+                    if not self._close_sent:
+                        _send_frame(sock, 0xA, payload)
+            elif op == 0x1 and not self._halt.is_set() and payload.startswith(b"new "):
                 self._tell()
 
 

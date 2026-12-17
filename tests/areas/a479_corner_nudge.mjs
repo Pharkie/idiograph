@@ -183,9 +183,20 @@ try {
   const second = before.order[1];
   const A = await box(other);
   const T = await box(second);
-  await drag({ x: A.x + A.w / 2, y: A.y + 12 }, { x: T.x + T.w * 0.12, y: T.y + T.h * 0.5 + 12 });
+  const ids = [...before.order, other];
+  const displayed = () => p.evaluate((ids) => Object.fromEntries(ids.map((id) => {
+    const el = TH.els.cards[id];
+    const off = el.style.translate.split(' ').map(parseFloat);
+    return [id, [parseFloat(el.style.left) + (off[0] || 0), parseFloat(el.style.top) + (off[1] || 0)]];
+  })), ids);
+  const during = await drag({ x: A.x + A.w / 2, y: A.y + 12 }, { x: T.x + T.w * 0.12, y: T.y + T.h * 0.5 + 12 },
+    async () => {
+      await until('the row’s slides finished before release', () => TH.drag?.nudgeOffset && TH.drag.shownOffset?.done
+        && [...TH.drag.slides.values()].every((s) => thWayAt(s, performance.now()).done));
+      return { displayed: await displayed(), parent: await p.evaluate((k) => thParents(TH.v)[k], other) };
+    });
   const after = await state(SUB);
-  out.nudge = { other, second, before, after, parent: await p.evaluate((k) => thParents(TH.v)[k], other) };
+  out.nudge = { other, second, before, during, after, parent: await p.evaluate((k) => thParents(TH.v)[k], other) };
   await p.evaluate(() => thUndo(true));
   await p.wait(300);
   out.nudgeUndo = await state(SUB);

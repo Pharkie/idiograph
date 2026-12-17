@@ -346,6 +346,17 @@ def test_sheet_rounds_and_confetti(scratch):
         return check("the confetti runs in node", False, run.stderr.strip()[:300])
     out = json.loads(run.stdout)
 
+    specs = [(1500, 250, 6), (2000, 400, 6), (3000, 600, 8)]
+    check("58: the three celebrations keep their cannons and use the approved short timing and piece counts",
+          [(p["ms"], p["pieces"], len(p["cannons"])) for p in out["plans"][1:4]] == specs
+          and out["plans"][0] == out["plans"][1] == out["plans"][4],
+          str([(p["ms"], p["pieces"], len(p["cannons"])) for p in out["plans"]]))
+    runs = [out[f"run{level}"] for level in range(1, 4)]
+    check("58: the canvas switches off at each planned finish",
+          all(run["off"] and run["most"] > 0 and abs(run["frames"] - ms * 60 / 1000) <= 1
+              for run, (ms, _, _) in zip(runs, specs)) and all(out[f"on{level}"] for level in range(1, 4)),
+          str(runs))
+
     check("141: reduced motion still draws nothing",
           out["reduced"] == {"touched": 0, "fills": 0, "frames": 0}
           and fn("confetti").index("prefers-reduced-motion: reduce") < fn("confetti").index("$('confetti')"),

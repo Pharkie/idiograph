@@ -18,9 +18,9 @@ export function guards(out, { whole = 150000, each = 25000 } = {}) {
   const timer = setTimeout(() => hang(`the whole run, at: ${step}`), whole);
   // the promise, or an error naming the step once `each` ms have passed; its own timer ends with it, so none is left
   // running after the work is done
-  const within = (promise, label) => {
+  const within = (promise, label, limit = each) => {
     let t;
-    const late = new Promise((_, no) => { t = setTimeout(() => no(new Error(`${label} took over ${each / 1000} s`)), each); });
+    const late = new Promise((_, no) => { t = setTimeout(() => no(new Error(`${label} took over ${limit / 1000} s`)), limit); });
     return Promise.race([promise, late]).finally(() => clearTimeout(t));
   };
   // a page whose evaluate, goto and DevTools calls each name their step and give up after `each` ms

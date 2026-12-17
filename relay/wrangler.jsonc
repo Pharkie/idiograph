@@ -44,7 +44,8 @@
   "ratelimits": [
     { "name": "INVITE_LIMIT", "namespace_id": "4201", "simple": { "limit": 30, "period": 60 } },
     // and new projects, 6 a minute from one address, before the counter is asked
-    { "name": "PROJECT_LIMIT", "namespace_id": "4202", "simple": { "limit": 6, "period": 60 } }
+    { "name": "PROJECT_LIMIT", "namespace_id": "4202", "simple": { "limit": 6, "period": 60 } },
+    { "name": "REQUEST_STATE_LIMIT", "namespace_id": "4203", "simple": { "limit": 30, "period": 60 } }
   ],
   "observability": { "enabled": false }
 }

@@ -17,13 +17,59 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
+import time
+import urllib.request
 from pathlib import Path
 
 from . import support
-from .a465_archive import make_project
-from .support import check
+from .a465_archive import free_port, make_project
+from .support import check, skip
 
 REQUEST = "Leave the off-question PETs out of the report"
+
+
+def compare_returns_in_browser(base: Path, root: Path, cfg: Path, node: str, chrome: Path, book: Path,
+                               card_key: str, agent_returns: dict) -> None:
+    home = base / "home"
+    (home / "Documents").mkdir(parents=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), IDIOGRAPH_STAY_OPEN="1")
+    port = free_port()
+    url = f"http://127.0.0.1:{port}/"
+    with (base / "server.log").open("w", encoding="utf-8") as log:
+        server = subprocess.Popen([support.sys.executable, str(support.source("server.py")), "--root", str(root),
+                                   "--config", str(cfg), "--port", str(port), "--no-browser"],
+                                  env=env, stdout=log, stderr=log)
+        try:
+            for _ in range(60):
+                try:
+                    with urllib.request.urlopen(url, timeout=2):
+                        break
+                except OSError:
+                    if server.poll() is not None:
+                        raise RuntimeError("Put back fixture server quit before opening")
+                    time.sleep(0.5)
+            else:
+                raise RuntimeError("Put back fixture server did not open")
+            driver = support.source("tests/areas/a495_return_positions.mjs")
+            ran = support.run_browser([node, str(driver), url, str(book), card_key], timeout=105, chrome=chrome)
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+    try:
+        results = json.loads(ran.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        results = {"failure": (ran.stdout + ran.stderr)[-700:]}
+    for board in ("pets", "gets"):
+        positions = results.get(board)
+        moved = bool(positions and positions["before"]["label"] != positions["after"]["label"]
+                     and positions["before"]["obstacle"] == positions["after"]["obstacle"] and not positions["after"]["aside"])
+        check(f"495: agent and page both move the returning label on {board.upper()} and keep its neighbour still",
+              ran.returncode == 0 and agent_returns[board] and moved, json.dumps(positions or results)[:700])
 
 
 def test_aside_groups(scratch: Path):
@@ -44,11 +90,20 @@ def test_aside_groups(scratch: Path):
     shutil.rmtree(base, ignore_errors=True)
     root, cfg = make_project(base / "agent", server_mod)
     screen_root, screen_cfg = make_project(base / "screen", server_mod)
+    node, chrome = shutil.which("node"), support.browser()
+    browser_seed = make_project(base / "browser", server_mod) if node and chrome else None
     book = root / "Juno" / "Juno - EN & ES.xlsx"
     screen_book = screen_root / "Juno" / "Juno - EN & ES.xlsx"
     kept = (agent_changes.ALL_OPS, os.environ.get(agent_log.PLACE), server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE,
             server_mod.STATE_MEMORY)
     spec_file = base / "ops.json"
+    browser_positions = {}
+
+    def seed_browser(source: Path, target: Path):
+        data = json.loads(source.read_text(encoding="utf-8"))
+        for board in themes_mod.boards_of(data):
+            themes_mod.drop_history(board)
+        target.write_text(json.dumps(data), encoding="utf-8")
 
     def digest(where: Path = root) -> dict:
         out = {}
@@ -317,12 +372,19 @@ def test_aside_groups(scratch: Path):
         v["cards"][card["key"]].update({"x": g2_box[0] + 30, "y": g2_box[1] + 30, themes_mod.LOOSE: True})
         saved = routes.api_themes_save({"workbook": str(book), "version": v})
         stood_on = overlaps(themes_mod.normalise(pets_board()))
+        pet_before = themes_mod.normalise(pets_board())
+        if browser_seed:
+            browser_book = browser_seed[0] / "Juno" / book.name
+            seed_browser(themes_mod.themes_path(book), themes_mod.themes_path(browser_book))
         code, put, err = pets_apply([{"op": "put_back", "items": ["g2"]}])
         after = themes_mod.normalise(pets_board())
+        pet_placed = (after["cards"][card["key"]]["x"], after["cards"][card["key"]]["y"])
+        pet_moved = any(groups_of(after)["g2"][a] != groups_of(pet_before)["g2"][a] for a in ("x", "y"))
+        browser_positions["pets"] = pet_moved and pet_placed == (g2_box[0] + 30, g2_box[1] + 30)
         check("495: a PET put back where a card took its empty spot while it was set aside is clear of it afterwards, as the page's "
-              "Put back makes room: no two cards or labels overlap and the card is the one that moved",
-              saved.get("saved") and g2_box is not None and stood_on and code == 0 and overlaps(after) == [] and after["cards"][card["key"]].get("loose")
-              and (after["cards"][card["key"]]["x"], after["cards"][card["key"]]["y"]) != (g2_box[0] + 30, g2_box[1] + 30),
+              "Put back makes room: the returning PET moves and the card stays put",
+              saved.get("saved") and stood_on and code == 0 and overlaps(after) == []
+              and after["cards"][card["key"]].get("loose") and browser_positions["pets"],
               err + json.dumps([saved.get("saved"), overlaps(after), g2_box]))
         pets_apply([{"op": "set_aside", "items": ["g3"]}])
         code, mixed, err = pets_apply([{"op": "set_aside", "items": ["g1", "g3"]}])
@@ -463,13 +525,23 @@ def test_aside_groups(scratch: Path):
         body["notes"] = [{"id": "n1", "text": "Waiting", "colour": "yellow", "x": g3_box[0] + 30, "y": g3_box[1] + 30}]
         saved = routes.api_gets_save({"workbook": str(book), "version": body})
         stood_on = overlaps(gets_mod.normal(gets_board(), gets_mod.load(root), hide=False), gets_mod.card_height)
+        get_before = gets_mod.normal(gets_board(), gets_mod.load(root), hide=False)
+        if browser_seed:
+            seed_browser(gets_mod.gets_path(root), gets_mod.gets_path(browser_seed[0]))
         code, gput, err = gets_apply([{"op": "put_back", "items": ["G3"]}])
         after = gets_mod.normal(gets_board(), gets_mod.load(root), hide=False)
+        get_moved = any(groups_of(after)["G3"][a] != groups_of(get_before)["G3"][a] for a in ("x", "y"))
+        browser_positions["gets"] = get_moved and [(n["x"], n["y"]) for n in after["notes"]] == [(g3_box[0] + 30, g3_box[1] + 30)]
         check("495: a GET put back where a card took its empty spot while it was set aside is clear of it afterwards, as the page's "
-              "Put back makes room: nothing overlaps and the sticky note is the one that moved",
-              saved.get("saved") and g3_box is not None and stood_on and code == 0 and overlaps(after, gets_mod.card_height) == []
-              and [(n["x"], n["y"]) for n in after["notes"]] != [(g3_box[0] + 30, g3_box[1] + 30)],
+              "Put back makes room: the returning GET moves and the sticky note stays put",
+              saved.get("saved") and stood_on and code == 0 and overlaps(after, gets_mod.card_height) == []
+              and browser_positions["gets"],
               err + json.dumps([saved.get("saved"), stood_on, overlaps(after, gets_mod.card_height), g3_box]))
+        if browser_seed:
+            compare_returns_in_browser(base / "browser", *browser_seed, node, chrome, browser_book,
+                                       card["key"], browser_positions)
+        else:
+            skip("495: agent and page positions agree on what moves during Put back", "no Node or Chromium browser")
         gets_apply([{"op": "set_aside", "items": ["G1"]}])
         gets_apply([{"op": "set_aside", "items": ["G4"]}])
         stand = digest()

@@ -1406,6 +1406,8 @@ def cards_shown(board: dict, data: dict) -> list[dict]:
                 item["copy"] = k["copy"]
         else:
             item["kind"] = "pn"
+            if c.get("agent_note") is True:
+                item["agent_note"] = True
         out.append(item)
     return out
 
@@ -1586,6 +1588,7 @@ def answer(data: dict, cases: list[dict], disk: dict | None, board: str | None =
     folded = None
     if ta_now():
         kept, folded = codes_mod().fold(kept, data)
+    themes.spaces_untouched(kept, shown)
     study = study_of(data, [e["case"] for e in cases] + list((data.get("cases") or {}).keys()))
     inside = {c for c, s in study.items() if s["in"] and c in {e["case"] for e in cases}}
     settings = settings_of(data)
@@ -1593,7 +1596,7 @@ def answer(data: dict, cases: list[dict], disk: dict | None, board: str | None =
     look = looks([e["case"] for e in cases], data)
     return {**themes.aside_fields(kept), "gets": True, "schema": SCHEMA, "current": kept["id"], "chosen": themes.chosen_of(data),
             "complete": themes.complete_of(data), "versions": [themes.summary(b, on_disk(disk, b)) for b in boards],
-            "version": themes.summary(kept, on_disk(disk, shown)), "saved": disk is not None,
+            "version": themes.summary(kept, on_disk(disk, shown)), "saved": disk is not None, "raw_spacing": True,
             "cards": cards_shown(kept, data), "groups": kept["groups"], "discarded": kept["discarded"],
             "picks": {}, "discard_reasons": (kept.get("ai") or {}).get("discarded") or {},
             "why": kept.get(themes.WHY) or {},
@@ -1685,6 +1688,7 @@ def save(root: Path, books: list[dict], version: dict, revision=None) -> dict:
             kept[key] = mark
     if "notes" not in version and was.get("notes"):
         kept["notes"] = themes.notes_of(was, {g["id"] for g in kept["groups"]}, set(kept["cards"]))
+    themes.spaces_untouched(kept, was, sent=version)
     # the page sends the rows of the GET table with the board, and a page from before them sends
     # none, which keeps the rows the file holds
     if "rows" not in version and was.get("rows"):
@@ -2120,9 +2124,11 @@ def board_op(root: Path, books: list[dict], op: str, body: dict, dry_run: bool =
                                                                                when_at=revision["at"]), at=when), data)
         restored = json.loads(json.dumps(themes.state_of(themes.normalise(followed(revision["state"], data)))))
         table = table_followed(revision, data, restored["groups"])
+        file_spacing = {"groups": board.get("groups") or [], "notes": board.get("notes") or []}
         for key in ("notes", "ai", "quoted", "cut", themes.WHY):
             board.pop(key, None)
         board.update({key: restored[key] for key in themes.STATE_KEYS if key in restored}, updated=when)
+        themes.restore_spacing(board, revision, file_spacing)
         # the revision's table with its board; a revision from before holds none, and the table stays as it stands
         if table is not None:
             board["rows"] = table

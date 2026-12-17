@@ -667,9 +667,11 @@ async function wtCopy(from) {
 /* ── asking to start projects (relayprivate, 13 December 2026) ──
    The relay at idiograph.app starts a project only for a computer its operator has approved. A call it refuses so
    (`relay_needs_approval`) opens this card: the four things asked with the acceptable use line under them, then the
-   request as waiting, asked about quietly every 15 seconds, and when it is approved the call that was refused is made
+   request as waiting, checked less often over time, and when it is approved the call that was refused is made
    again by itself. A request already made is shown as it stands, waiting or declined, never asked for twice. */
-const WT_ASK_MS = 15000;
+const WT_ASK_FIRST_MS = 30000;
+const WT_ASK_MAX_MS = 600000;
+const WT_ASK_WEEK_MS = 7 * 86400000;
 
 function wtAskSaid(text) {
   saidIn('wt-appr-said', text || '', true);
@@ -677,7 +679,38 @@ function wtAskSaid(text) {
 }
 
 function wtAskStop() {
-  if (WT.askPoll) { clearInterval(WT.askPoll); WT.askPoll = null; }
+  clearTimeout(WT.askPoll);
+  WT.askPoll = null;
+}
+
+function wtAskWatching(ask) {
+  return ask?.waiting && !document.hidden && wtAskHere(ask.p);
+}
+
+function wtAskSchedule() {
+  wtAskStop();
+  const ask = WT.ask;
+  if (!wtAskWatching(ask) || ask.checking) return;
+  const left = ask.until - Date.now();
+  if (left <= 0) {
+    ask.paused = true;
+    $('wt-appr-state').textContent = ask.error || t('team.approval.paused');
+    wtAskLine();
+    return;
+  }
+  WT.askPoll = setTimeout(() => {
+    WT.askPoll = null;
+    if (Date.now() < ask.until) wtAskLook();
+    else wtAskSchedule();
+  }, Math.min(ask.delay, left));
+}
+
+function wtAskWake() {
+  const ask = WT.ask;
+  if (wtAskWatching(ask) && Date.now() < ask.until && Date.now() - (ask.checkedAt || 0) >= WT_ASK_FIRST_MS) {
+    wtAskLook();
+  } else if (!wtAskWatching(ask)) wtAskStop();
+  else if (WT.askPoll == null) wtAskSchedule();
 }
 
 /* A single pending action for this window. The relay holds the actual application even if
@@ -692,7 +725,7 @@ function wtAskFinish(approved) {
 }
 
 function wtAskClose() {
-  if (!$('wt-appr-wait').hidden && WT.askPoll) { hide('wt-appr-card'); return; }
+  if (WT.ask?.waiting) { hide('wt-appr-card'); return; }
   wtAskFinish(false);
 }
 
@@ -717,7 +750,7 @@ function wtAskResume(p) {
     wtAskFinish(true);
   } else {
     show('wt-appr-card');
-    if (ask.error) wtAskLook();
+    if (ask.waiting) wtAskLook();
   }
   return true;
 }
@@ -729,24 +762,24 @@ function wtAskLine() {
   $('wt-appr-line')?.remove();
   const id = wtPageProject()?.id;
   const ask = WT.issued.get(id) || WT.ask;
-  if (ask && ask.p.id === id && (ask.approved || WT.askPoll)) {
+  if (ask && ask.p.id === id && (ask.approved || ask.waiting)) {
     const line = document.createElement('span');
     line.id = 'wt-appr-line';
     line.setAttribute('role', 'status');
-    line.append(ask.error || (ask.approved ? t('team.approval.approved') : t('team.approval.waiting')));
-    if (ask.approved || ask.error) {
-      const label = ask.approved ? t('team.approval.continue') : t('team.approval.retry');
-      line.appendChild(wtButton(label, () => { if (ask === WT.ask || WT.issued.get(id) === ask) wtAskResume(ask.p); }));
-    }
+    line.append(ask.error || t(ask.approved ? 'team.approval.approved'
+      : ask.paused ? 'team.approval.paused' : 'team.approval.waiting'));
+    const label = t(ask.approved ? 'team.approval.continue' : ask.error ? 'team.approval.retry' : 'team.approval.check');
+    line.appendChild(wtButton(label, () => { if (ask === WT.ask || WT.issued.get(id) === ask) wtAskResume(ask.p); }));
     lines.appendChild(line);
   }
   lines.hidden = !lines.childElementCount;
 }
 
-function wtAskState(state) {
+function wtAskState({ state, at }) {
   const ask = WT.ask;
   wtAskStop();
   ask.error = '';
+  ask.waiting = state === 'waiting';
   if (state === 'approved' || state === 'allowed') {
     ask.approved = true;
     if (wtAskHere(ask.p)) wtAskResume(ask.p);
@@ -755,6 +788,7 @@ function wtAskState(state) {
   }
   $('wt-appr-form').hidden = true;
   $('wt-appr-wait').hidden = false;
+  $('wt-appr-check').hidden = !ask.waiting;
   $('wt-appr-state').textContent = state === 'declined' ? t('team.approval.state_declined') : t('team.approval.state_waiting');
   $('wt-appr-state').dataset.failed = '';
   if (state === 'declined') {
@@ -765,34 +799,49 @@ function wtAskState(state) {
     else say($('wt-appr-state').textContent, 6000);
     return;
   }
-  WT.askPoll = setInterval(wtAskLook, WT_ASK_MS);
+  ask.until ??= (Date.parse(at) || Date.now()) + WT_ASK_WEEK_MS;
+  ask.delay ??= WT_ASK_FIRST_MS;
+  wtAskSchedule();
   wtAskLine();
 }
 
 async function wtAskLook() {
   const ask = WT.ask;
-  if (!ask || ask.checking || ask.approved) return;
+  if (!wtAskWatching(ask) || ask.checking) return;
+  wtAskStop();
   ask.checking = true;
+  ask.checkedAt = Date.now();
   try {
     const got = await api('/api/team', { ...ask.project, op: 'request_state' });
     if (WT.ask !== ask) return;
     const state = (got.approval || {}).state;
     if (state === 'none') {
+      ask.waiting = false;
       wtAskStop();
       wtAskLine();
       if (wtAskHere(ask.p)) wtAskForm();
       else wtAskFinish(false);
-    } else if (state !== 'waiting' || ask.error) wtAskState(state);
+    } else if (state !== 'waiting' || ask.error) wtAskState(got.approval || {});
   } catch (err) {
     if (WT.ask !== ask) return;
     // A lost connection is temporary. Keep polling and offer an immediate retry on Home.
     ask.error = needsRestart(err) ? RESTART_LINE : err.message;
     $('wt-appr-state').textContent = ask.error;
     wtAskLine();
-  } finally { ask.checking = false; }
+  } finally {
+    ask.checking = false;
+    if (WT.ask === ask && ask.waiting) {
+      ask.delay = Math.min(ask.delay * 2, WT_ASK_MAX_MS);
+      wtAskSchedule();
+    }
+  }
 }
 
 function wtAskForm() {
+  WT.ask.until = null;
+  WT.ask.delay = null;
+  WT.ask.paused = false;
+  WT.ask.error = '';
   $('wt-appr-name').value = WT.yourName || '';
   $('wt-appr-institution').value = '';
   $('wt-appr-purpose').value = '';
@@ -810,9 +859,10 @@ async function wtAskOpen(p) {
   WT.ask = ask;
   $('wt-appr-kicker').textContent = p.name || '';
   wtAskSaid('');
-  let state = 'none';
+  let approval;
   try {
-    state = ((await api('/api/team', { ...ask.project, op: 'request_state' })).approval || {}).state || 'none';
+    approval = (await api('/api/team', { ...ask.project, op: 'request_state' })).approval;
+    ask.checkedAt = Date.now();
   } catch (err) {
     if (WT.ask === ask) wtAskSaid(needsRestart(err) ? RESTART_LINE : err.message);
   }
@@ -820,10 +870,10 @@ async function wtAskOpen(p) {
   if (!wtAskHere(p)) { wtAskFinish(false); return result; }
   // Keep the route step locked until the approval card can replace it.
   if (WT.unlock) { WT.unlock(); WT.unlock = null; hide('wt-invite-card'); }
-  if (state === 'none') wtAskForm();
+  if (!approval?.state || approval.state === 'none') wtAskForm();
   else {
     show('wt-appr-card');
-    wtAskState(state);
+    wtAskState(approval);
   }
   return result;
 }
@@ -837,7 +887,7 @@ async function wtAskSend() {
   $('wt-appr-go').disabled = true;
   try {
     const got = await api('/api/team', body);
-    if (WT.ask === ask) wtAskState(got.approval.state);
+    if (WT.ask === ask) wtAskState(got.approval);
   } catch (err) {
     if (WT.ask !== ask) return;
     wtAskSaid(needsRestart(err) ? RESTART_LINE : err.message);
@@ -1022,6 +1072,9 @@ function wtWire() {
   $('wt-appr-cancel').onclick = wtAskClose;
   $('wt-appr-close').onclick = wtAskClose;
   $('wt-appr-done').onclick = wtAskClose;
+  $('wt-appr-check').onclick = wtAskLook;
+  document.addEventListener('visibilitychange', wtAskWake);
+  window.addEventListener('focus', wtAskWake);
 }
 
 wtWire();
@@ -1036,6 +1089,7 @@ const WT_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
    changes wait to send when the last try found no connection. `team` null, Working together off or a demo, draws
    nothing and takes away what was drawn. */
 function wtPageDraw(team) {
+  if (WT.ask?.waiting && (!wtAskWatching(WT.ask) || WT.askPoll == null)) wtAskWake();
   const lines = $('wt-team');
   if (!lines) return;
   lines.textContent = '';

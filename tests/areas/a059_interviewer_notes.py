@@ -242,6 +242,16 @@ def test_interviewer_notes(scratch):
               csv_path.read_bytes() == csv_bytes and b"Moved her on" not in csv_bytes
               and ticked["statements"] == plain_csv["statements"])
         when = next(r for r in wb_mod.read_case(routed)["sheets"][0]["rows"] if r["row"] == first)["seconds"]
+        from unittest.mock import patch
+        kept_note = root / "prior-note.md"
+        def away_note(p):
+            p.rename(kept_note)
+            return str(kept_note)
+        previous = notes_file.read_bytes()
+        with patch.object(export_mod.trash, "file_away", side_effect=away_note):
+            only = idiograph_routes.api_export({"path": str(routed), "notes": True, "csv": False})
+        check("59: replacing interviewer notes preserves the previous file and reports it without replacing the CSV",
+              only.get("notes_trashed") and kept_note.read_bytes() == previous and csv_path.read_bytes() == csv_bytes)
         text = notes_file.read_text(encoding="utf-8")
         today = dt.date.today()
         check("140: the file is the heading, the date, then each note under its timecode as HH:MM:SS",

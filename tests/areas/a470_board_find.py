@@ -128,6 +128,7 @@ def test_board_find(scratch: Path):
           follows)
     check("470: and in Table view the list's current row goes with the row in turn", len(table_rows) == 3
           and all(f["rows"] == 1 and f["row"] == f["card"] for f in table_rows if f["listed"]) and any(f["listed"] for f in table_rows), table_rows)
+    check("470: a card absent from the list clears its selection and active descendant", s.get("absent") is True)
     gm, rd = s.get("getsMatch") or {}, s.get("redraw") or {}
     check("470: on a GETs board a result is the statement card's passage by its participant's name and its place, which the "
           "list's row goes by (idg-ald, review of 17 December)",

@@ -1,4 +1,5 @@
 {
+  "server.offset_undo_changed": "The recording or its offset has changed, or Undo has expired. Nothing was written.",
   "server.primary_board_required": "Choose a primary board. Nothing changed.",
   "server.selection_inside_passage_select_phrase": "That selection is not inside this passage. Select the phrase again.",
   "server.sheet_called": "No sheet called {sheet} in {name}.",

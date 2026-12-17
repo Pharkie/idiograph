@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -8551,7 +8552,19 @@ def progress_step(book: Path) -> tuple:
     return ("progress", side, side.read_bytes() if side.exists() else None)
 
 
-def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False) -> dict:
+# An Undo button lasts eight seconds. Keep only a bounded set of recent server-side
+# snapshots, never accept a path to restore or bytes to write from the page.
+_offset_undo = {}
+
+
+def _offset_stamp(recording, side):
+    def stamp(p):
+        s = p.stat()
+        return (p, s.st_ino, s.st_size, s.st_mtime_ns)
+    return stamp(recording), stamp(side) if side.exists() else None
+
+
+def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False, *, page=False, undo=None) -> dict:
     """A sheet's recording given a new offset, which playback adds to every time code, kept beside the
     recording so it stays with the case. Refused for a sheet with no recording and for an offset that
     is no number of seconds. With `dry_run` nothing is written. Answers the offset it had and the new. A sheet of the
@@ -8560,23 +8573,48 @@ def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False) -> di
     found = audio_mod.for_sheet(path, sheet)
     if found is None or not srv.within_root(found):
         raise WorkbookError(i18n.t("server.recording_found", sheet=sheet))
-    seconds = audio_mod.offset_value(value)
-    if seconds is None:
-        raise WorkbookError(i18n.t("server.give_offset_seconds_plus_minus"))
     folder = audio_mod.source_folder(path, sheet)
-    was = audio_mod.offset_in(folder)
-    if not dry_run and seconds != was:
-        with writing(path):
-            audio_mod.write_offset(folder, seconds)
-    return {"sheet": sheet, "recording": found.name, "was": was, "offset": seconds, "changed": seconds != was,
-            "file": srv.rel_path(folder / audio_mod.OFFSET_FILE)}
+    side = folder / audio_mod.OFFSET_FILE
+    token = None
+    with contextlib.nullcontext() if dry_run else writing(path):
+        was = audio_mod.offset_in(folder)
+        if undo is not None:
+            kept = _offset_undo.get(undo) if isinstance(undo, str) else None
+            if (not kept or kept[0] < time.monotonic() or kept[1:4] != (path, sheet, _offset_stamp(found, side))
+                    or audio_mod.for_sheet(path, sheet) != found):
+                raise WorkbookError(i18n.t("server.offset_undo_changed"))
+            seconds, previous = kept[4:]
+            if not dry_run:
+                if previous is None:
+                    side.unlink()
+                else:
+                    locks.write_over(side, previous)
+                del _offset_undo[undo]
+        else:
+            seconds = audio_mod.offset_value(value)
+            if seconds is None:
+                raise WorkbookError(i18n.t("server.give_offset_seconds_plus_minus"))
+            if not dry_run and seconds != was:
+                previous = side.read_bytes() if page and side.exists() else None
+                audio_mod.write_offset(folder, seconds)
+                if page:
+                    token = secrets.token_hex(16)
+                    while len(_offset_undo) >= 16:
+                        del _offset_undo[next(iter(_offset_undo))]
+                    _offset_undo[token] = (time.monotonic() + 60, path, sheet, _offset_stamp(found, side), was, previous)
+    out = {"sheet": sheet, "recording": found.name, "was": was, "offset": seconds, "changed": seconds != was,
+           "file": srv.rel_path(side)}
+    if token:
+        out["undo"] = token
+    return out
 
 
 def api_audio_offset(body: dict) -> dict:
     """The recording's offset on Experiential statements' player, `path` the workbook, `sheet` and
     `offset` in seconds (see `set_audio_offset`)."""
     path = case_path(body["path"])
-    return set_audio_offset(path, str(body.get("sheet") or ""), body.get("offset"), body.get("dry_run") is True)
+    return set_audio_offset(path, str(body.get("sheet") or ""), body.get("offset"), body.get("dry_run") is True,
+                            page=True, undo=body.get("undo"))
 
 
 def recording_checked(value) -> Path:
@@ -8900,18 +8938,46 @@ def api_commit(body: dict) -> dict:
         neighbours = None
     def transfer(move, save):
         transfer_links(path, body["sheet"], int(body["row"]), move, save)
+    remapped = False
+
+    def remap(old, new, lines, save):
+        nonlocal remapped
+        sheet, row = body["sheet"], int(body["row"])
+        with themes_mod.scoped(themes_mod.placed_sheets(path).get(sheet, 1)):
+            board_file = themes_mod.themes_path(path)
+            if not board_file.exists():
+                save()
+                return
+            prior = themes_mod.read_cards(path)
+            original = path.read_bytes()
+            old_board = board_file.read_bytes()
+            save()
+            try:
+                themes_mod.passage_written(path, sheet, row, old, new, lines, lines, prior,
+                                          themes_mod.read_cards(path), history="Statements edited")
+                remapped = True
+            except Exception:
+                wb_mod.write_protected(path, original, put_back=True)
+                if not board_file.exists() or board_file.read_bytes() != old_board:
+                    locks.write_over(board_file, old_board)
+                raise
+
     with writing(path, root=project_root(path) if neighbours else None):
         try:
             result = wb_mod.save_turn(path, body["sheet"], int(body["row"]),
                                       body.get("es"), body.get("en"), body.get("kq"), pairs=pairs,
                                       was=None if was is None else str(was), outline=True, refs=body.get("refs"),
-                                      neighbours=neighbours, restore=body.get("restoreMove"), transfer=transfer)
+                                      neighbours=neighbours, restore=body.get("restoreMove"), transfer=transfer,
+                                      expected_refs=body.get("expectedRefs"), remap=remap)
         except wb_mod.StaleTurn as exc:
             return {"error": str(exc), "stale": exc.now, "status": 409}
         # the counts below come from the workbook as just saved, never a second read of it (savespeed)
         outline = result.pop("outline")
         moved = result.pop("statements", None)
         edits = themes_mod.reworded(moved["before"], moved["after"]) if moved else {}
+        if moved and moved.get("lines") is not None:
+            edits = {j: (moved["before"][i], moved["after"][j]) for i, j in moved["lines"].items()
+                     if j is not None and moved["before"][i] != moved["after"][j]}
         # in a thematic analysis project a code typed over on the Coding screen is a recode, never a card's rewording:
         # it is taken onto the Themes boards below, under the project's lock, its extract gathered to its code
         # and since cardsync4 (Adam, 18 November 2026, "yes") every change to a passage's codes is taken there at the
@@ -8927,7 +8993,7 @@ def api_commit(body: dict) -> dict:
                                             gets_mod.who(case_label(path)))
             except (WorkbookError, OSError):
                 pass
-        elif edits:
+        elif edits and not remapped:
             # every board of the case whose card held the old words takes the new, each board with a card of it
             # keeping the line first (cardsync2). The workbook is saved already, so whatever goes wrong here leaves
             # the save standing and the card shown changed, as before
@@ -10367,6 +10433,8 @@ def api_export(body: dict) -> dict:
             case = case_label(path)
             notes = export_mod.export_notes(path, case, dry_run=dry)
             result["notes"] = notes["notes"]
+            if notes.get("trashed"):
+                result["notes_trashed"] = notes["trashed"]
             result["notes_path"] = srv.display_path(srv.rel_path(Path(notes["path"]))) if notes["path"] else None
     # a line on the screen, so the case folder shows by its pseudonym alone
     if result["path"]:
@@ -12957,7 +13025,7 @@ def api_themes_export(body: dict) -> dict:
         here = [(t["n"], t["label"]) for t in tps if t["n"] == themes_mod.timepoint_now()] if longitudinal(tps) else None
         try:
             csv_out = export_mod.export(path, themes=(themes_mod.themes_path(path), vid), guard=False, timepoints=here)
-        except WorkbookError as exc:
+        except (WorkbookError, OSError) as exc:
             # the draft is written and its earlier file already moved: the line says so, never only a refusal
             if draft.get("trashed"):
                 raise WorkbookError(f"{exc} " + i18n.t("trash.earlier_draft_moved", where=draft["trashed"]["where"],

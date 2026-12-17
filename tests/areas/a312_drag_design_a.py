@@ -174,8 +174,9 @@ for (const q of [false, true]) {
   open(); r.subSub = drag({ kind: 'group', id: 'S1' }, grabLabel('S1'), onLabel('S3'), { watch: ['S1'], target: 'S3' });
   // a statement into a sub-PET at the line, and onto a card's middle to stack, as before
   open();
-  const between = () => { const b1 = TH.v.cards.b1, b2 = TH.v.cards.b2; return { x: Math.round((b1.x + 200 + b2.x) / 2), y: Math.round(b1.y + 20) }; };
-  r.esSub = drag({ kind: 'card', id: 'a3' }, { x: TH.v.cards.a3.x + 100, y: TH.v.cards.a3.y + 10 }, between, { watch: ['a3'], target: 'S3' });
+  const { b1, b2 } = TH.v.cards;
+  const between = { x: Math.round((b1.x + 200 + b2.x) / 2), y: Math.round(b1.y + 20) };
+  r.esSub = drag({ kind: 'card', id: 'a3' }, { x: TH.v.cards.a3.x + 100, y: TH.v.cards.a3.y + 10 }, () => between, { watch: ['a3'], target: 'S3' });
   open();
   const middle = () => { const c = TH.v.cards.b3; return { x: c.x + 100, y: c.y + thSize('b3').h / 2 }; };
   r.esStack = drag({ kind: 'card', id: 'a4' }, { x: TH.v.cards.a4.x + 100, y: TH.v.cards.a4.y + 10 }, middle, { watch: ['a4'], stacked: 'a4' });

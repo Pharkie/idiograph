@@ -1665,7 +1665,8 @@ TOOLS = [
           "note": {"type": "string", "description": "The board's note, the researcher's words. Empty takes it off."}},
          ["case", "board", "note"], writes="changes"),
     mcp.tool("board_history", "A board's History", ("board", "history"),
-         "A PETs board's History, its revisions newest first, each with its id, time and name, as the History tab "
+         "A PETs board's creation and update dates with recorded actors, and revisions newest first with source changes "
+         "identified separately, each with its id, time and name, as the History tab "
          "lists them, or with revision one of them as board_show sets a board out, as the History tab shows one "
          "on view. With no board named, the primary board.",
          {"case": mcp.CASE, "board": BOARD, "revision": REVISION}, ["case"]),
@@ -1748,7 +1749,8 @@ TOOLS = [
          {"reopen": {"type": "boolean", "description": "Reopen GETs in place of marking them complete."}},
          writes="marks"),
     mcp.tool("gets_history", "A GETs board's History", ("gets", "history"),
-         "A GETs board's History, its revisions newest first, or with revision one of them as gets_show sets a "
+         "A GETs board's creation and update dates with recorded actors, and revisions newest first with source changes "
+         "identified separately, or with revision one of them as gets_show sets a "
          "board out. With no board named, the primary board.",
          {"board": GETS_BOARD, "revision": REVISION}),
     mcp.tool("gets_revision", "Save a revision of a GETs board", ("gets", "revision"),

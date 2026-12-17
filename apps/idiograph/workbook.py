@@ -192,7 +192,7 @@ def whole(path: Path) -> io.BytesIO:
         held_before = another_writer(lock)
         data = path.read_bytes()
         if not another_writer(lock):
-            if (waited or held_before) and not is_whole(data):
+            if (waited or held_before) and not is_whole(data) and time.monotonic() < limit:
                 # the writer that held the lock when these bytes were read has let go since: one more read of the
                 # finished file (filesafe, idg-gmxt)
                 waited = False
@@ -1167,7 +1167,7 @@ def write_protected(path: Path, data: bytes, guard=None, put_back: bool = False)
     checked against the bytes, and the copies taken away only when it reads as them."""
     path = Path(path)
     if put_back:
-        locks.write_over(path, data, guard=guard)
+        locks.write_over(path, data, guard=guard, full=True)
         with contextlib.suppress(OSError):
             if path.read_bytes() == data:
                 clear_recovery(path)
@@ -1180,7 +1180,7 @@ def write_protected(path: Path, data: bytes, guard=None, put_back: bool = False)
         kept["copy"] = protect(path, old)
 
     try:
-        locks.write_over(path, data, guard=guard, before_write=keep)
+        locks.write_over(path, data, guard=guard, before_write=keep, full=True)
     except BaseException:
         copy = kept.get("copy")
         with contextlib.suppress(OSError):
@@ -1355,12 +1355,13 @@ def _adopt_before_rows(book, path, backup):
     write_es_index(book, state)
 
 
-def update_references(book, path, sheet, row, before, after, refs=None, lines=None):
+def update_references(book, path, sheet, row, before, after, refs=None, lines=None, *, state=None):
     import themes
     if not _uses_references(path):
         return lines
     initial = not any(prop.name.startswith(_REF_PREFIX) for prop in book.custom_doc_props)
-    state = indexed_statements(book, path)
+    if state is None:
+        state = indexed_statements(book, path)
     scope = state[str(themes.placed_sheets(path).get(sheet, 1))]
     key = lambda i: themes.card_key(sheet, row, i)
     old = [scope["live"].pop(key(i)) for i in range(len(before))]
@@ -1559,7 +1560,7 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None):
 
 
 def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs=None,
-              was: str | None = None, outline: bool = False, refs=None, lines=None, neighbours=None, restore=None, transfer=None, seed=False) -> dict:
+              was: str | None = None, outline: bool = False, refs=None, lines=None, neighbours=None, restore=None, transfer=None, seed=False, expected_refs=None, remap=None) -> dict:
     """Write the three annotation cells of one row. Nothing else in the workbook is touched.
 
     With `pairs`, each a statement and its key quote, the statements and the quotes are written
@@ -1607,26 +1608,43 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
                 else _closed(split_entries(cell.value)) == split_entries(value))
         if not same:
             todo[role] = value
-    if todo and was is not None and passage_version(held("es"), held("en"), held("kq")) != str(was):
+    # Two identical statements can trade places without changing a cell.
+    # Compare the original identities too, including for a stale second window.
+    identity_change = False
+    ref_state = None
+    if refs is not None and "es" in given and not seed and _uses_references(path):
+        import themes
+        ref_state = indexed_statements(wb, path)
+        scope = ref_state[str(themes.placed_sheets(path).get(sheet, 1))]
+        current_refs = [f"ES{scope['live'][themes.card_key(sheet, row, i)][1]}"
+                        for i in range(len(split_entries(held("es"))))]
+        if expected_refs is not None and expected_refs != current_refs:
+            now = turn_now(held("es"), held("en"), held("kq"))
+            wb.close()
+            raise StaleTurn(dict(now, sheet=sheet, row=row))
+        identity_change = refs != current_refs
+    if (todo or identity_change) and was is not None and passage_version(held("es"), held("en"), held("kq")) != str(was):
         now = turn_now(held("es"), held("en"), held("kq"))
         wb.close()
         raise StaleTurn(dict(now, sheet=sheet, row=row))
     # the statements as they read before, when the save changes them, for the boards' History (histreplace)
-    es_was = split_entries(held("es")) if "es" in todo else None
+    es_was = split_entries(held("es")) if "es" in todo or identity_change else None
     kq_was = quote_entries(held("kq")) if "kq" in todo else None
     if es_was is not None and not seed:
-        lines = update_references(wb, path, sheet, row, es_was, split_entries(todo["es"]), refs, lines)
+        lines = update_references(wb, path, sheet, row, es_was, split_entries(cells["es"]), refs, lines, state=ref_state)
     move = None
-    if neighbours and was and pairs and "kq" in todo and "es" not in todo and transfer:
+    if not identity_change and neighbours and was and pairs and "kq" in todo and "es" not in todo and transfer:
         move = transfer_quote(wb, path, ws, cols, row, pairs, neighbours, restore)
     if restore and not move:
         raise WorkbookError("The statement could not be moved back. Reload the workbook.")
     for role, value in todo.items():
         if not move or role == "en":
             ws.cell(row, cols[role]).value = value
-    changed = bool(todo)
+    changed = bool(todo) or identity_change
     if move:
         transfer(move, lambda: _atomic_save(wb, path))
+    elif identity_change and remap and any(i != j for i, j in lines.items()):
+        remap(es_was, split_entries(cells["es"]), lines, lambda: _atomic_save(wb, path))
     elif changed:
         _atomic_save(wb, path)
     es_now, en_now, kq_now = held("es"), held("en"), held("kq")

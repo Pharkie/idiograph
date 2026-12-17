@@ -16,3 +16,4 @@ CREATE TABLE IF NOT EXISTS notes (
 
 -- the hourly limit counts a sender's notes by the hash and the time
 CREATE INDEX IF NOT EXISTS notes_by_sender ON notes (ip_hash, at);
+CREATE INDEX IF NOT EXISTS notes_by_date ON notes (at);

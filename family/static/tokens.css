@@ -223,6 +223,7 @@
 
 /* ── the same in either theme ── */
 :root {
+  --dialog-backdrop: rgb(0 0 0 / 40%);
   /* the orange of a crux as Excel draws it, at full strength, for the confetti */
   --crux-excel: #F79646;
   /* the bright tints of statements 2 to 6's washes in the transcript, each its participant colour's hue

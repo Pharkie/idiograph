@@ -2334,6 +2334,7 @@ function drawPage(s) {
   drawGetsCard($('hp-gets'), s.gets);
   $('hp-transcripts').hidden = s.there === false || empty;
   $('hp-transcripts').onclick = () => openAddTranscripts(s.id);
+  $('follow-one').hidden = true;
   $('demo-reset').hidden = true;
   $('hp-reset').hidden = true;
 }
@@ -2554,6 +2555,7 @@ async function toLibraryNow() {
     await commit(current(), false);
     if (S.dirty) return false;
   }
+  if (S.stale && holdsWords()) { sayHeldNext(); return false; }
   closeFind();
   // a passage opened from a statement's card goes back to the board it came from (16 October)
   if (S.backTo) {
@@ -2715,6 +2717,43 @@ function demoCards(data) {
    order that is fixed, so no row has a handle, then its GETs, or the thematic analysis demo's Themes, as the
    same wide card, asked of the server afresh each time, then one quiet Reset demo that puts all three back.
    `demo` is one of `demosOf`. */
+function followLesson() {
+  if (S.home !== DEMO_ID) return;
+  const dialog = $('follow-lesson');
+  const pages = [...dialog.querySelectorAll('.lesson-page')];
+  const key = 'idiograph-follow-one-v1';
+  let step = 0;
+  try {
+    const saved = Number(localStorage.getItem(key));
+    if (Number.isInteger(saved) && saved >= 0 && saved <= pages.length) step = saved;
+  } catch { /* Private windows can keep the step while the walkthrough is open. */ }
+  const draw = () => {
+    const done = step === pages.length;
+    const here = pages[Math.min(step, pages.length - 1)];
+    for (const page of pages) page.hidden = page !== here;
+    here.querySelector('button').hidden = done;
+    $('lesson-done').hidden = !done;
+    dialog.querySelector('[data-lesson="back"]').hidden = step === 0 || done;
+    try { localStorage.setItem(key, String(step)); } catch { /* optional */ }
+    dialog.scrollTop = 0;
+    if (done) dialog.querySelector('[data-lesson="compare"]').focus();
+    else here.querySelector('h2').focus({ preventScroll: true });
+  };
+  dialog.onclick = (e) => {
+    const action = e.target.closest('[data-lesson]')?.dataset.lesson;
+    if (!action) return;
+    if (action === 'leave') { dialog.close(); return; }
+    if (action === 'next') step = Math.min(step + 1, pages.length);
+    if (action === 'back') step = Math.max(step - 1, 0);
+    if (action === 'reset') step = 0;
+    if (action === 'compare') step = pages.length - 2;
+    draw();
+  };
+  dialog.onclose = () => $('follow-one').focus();
+  dialog.showModal();
+  draw();
+}
+
 function drawDemoPage(demo) {
   const p = demo.project || {};
   pageHead(p.name || demo.tag, String(p.research_question || ''), demo.kind && demo.kind !== 'ipa' ? demo.kind : true, false, projKind(p));
@@ -2723,6 +2762,7 @@ function drawDemoPage(demo) {
   $('hp-transcripts').hidden = true;
   // its tooltip the demo's own participants, the reflexive thematic analysis demo's six, every other demo's three
   $('demo-reset').title = demo.id === DEMO_RTA_ID ? t('distil.demo.reset_title_rta') : t('distil.demo.reset_title');
+  $('follow-one').hidden = demo.id !== DEMO_ID;
   $('demo-reset').hidden = false;
   $('hp-reset').hidden = false;
 }
@@ -5392,30 +5432,29 @@ const openCodesIn = (path) => navGo(() => openCodesIn(path), () => codesOpen(pat
 async function openCase(path, opts = {}) {
   try {
     say(OPENING_LINE);
-    const data = await api('/api/open', { path });
+    const data = await openParticipantData({ path });
     // a case opened from its row goes back to the case list, whatever a passage opened before
     S.backTo = null;
     startCase(data, opts && opts.timepoint ? { timepoint: opts.timepoint } : {});
     unsay(OPENING_LINE);
   } catch (err) {
-    if (refusedAs(err, 'progress_unreadable') && await progressAside(path, err, opts)) return;
     say(err.message, 9000);
   }
 }
 
-/* A participant's progress file that will not read stops their screens, and the refusal names the one way past: moved
-   aside into their _Archive, kept whole, and their progress started afresh (idg-3me). Asked on the researcher's click
-   in the app's own confirm, which says what happens, and on OK sent to the same route an agent's command reaches.
-   Answers true when the participant then opened, so the refusal's line is not said over it. */
-async function progressAside(path, err, opts) {
-  if (!(await askSure(t('distil.progress_aside.confirm', { name: String(path).split(/[\\/]/).pop().replace(/\.xlsx$/i, '') + '.progress.json' })))) return false;
+/* Only on a deliberate open. Keep the caller's exact passage, timepoint and way back,
+   and never prompt again if the one retry fails. The server rechecks the file before moving it. */
+async function openParticipantData(body) {
   try {
-    const done = await api('/api/progress-aside', { workbook: path });
+    return await api('/api/open', body);
+  } catch (err) {
+    if (err.code !== 'progress_unreadable') throw err;
+    if (!(await askSure(t('distil.progress_aside.confirm', { name: String(body.path).split(/[\\/]/).pop().replace(/\.xlsx$/i, '') + '.progress.json' })))) throw err;
+    const done = await api('/api/progress-aside', { workbook: body.path });
     unsay(OPENING_LINE);
     say(t('distil.progress_aside.done', { kept: done.kept }), 9000);
-    await openCase(path, opts);
-    return true;
-  } catch (e2) { say(e2.message, 9000); return true; }
+    return api('/api/open', body);
+  }
 }
 
 /* The statements screen laid out once in a window, out of sight, a few seconds after Home first has its answer
@@ -5468,7 +5507,7 @@ async function openStatements(path, how) {
   let data;
   try {
     say(OPENING_LINE);
-    data = await api('/api/open', { path });
+    data = await openParticipantData({ path });
   } catch (err) { say(needsRestart(err) ? RESTART_LINE : err.message, 9000); return false; }
   const row = S.data && S.data.path === data.path ? current() : null;
   how.leave();
@@ -5490,7 +5529,7 @@ const NO_PASSAGE_LINE = t('distil.case.no_passage');
 async function openPassage(path, at, how) {
   let data;
   try {
-    data = await api('/api/open', { path, passage: { sheet: at.sheet, row: at.row } });
+    data = await openParticipantData({ path, passage: { sheet: at.sheet, row: at.row } });
   } catch (err) { say(needsRestart(err) ? RESTART_LINE : err.message, 9000); return false; }
   // and looked for here too, as a server from before the check opens the case whatever it holds
   const who = String((data.config || {}).interviewer || '').trim().toLowerCase();
@@ -5548,7 +5587,7 @@ function stickyBottom() {
    round clock keeps every count it had and the player is left exactly where it was. `opts.at`, a
    sheet and a row, is the turn a page coming back from a restart was on, or the stop nearest it. */
 function startCase(data, opts = {}) {
-  // an interviewer note still open is kept against the rows it was opened on, before they go
+  if (S.stale && holdsWords()) { sayHeldNext(); return false; }
   if (S.note) keepNote();
   // the undo stack belongs to one workbook: opening another one leaves nothing of the first
   if (!S.data || S.data.path !== data.path) undoClear();
@@ -8475,7 +8514,17 @@ function stmtStop(delta) {
 /* Each saved statement's box carries its own ES number, in the order the passage holds its statements: a box takes its
    ordinal among the passage's filled statements as the boxes were drawn or last saved (`pairOrdinals`), and a statement
    added and not yet saved has none, so no pill */
-function pairOrdinals() {
+function pairOrdinals(saved) {
+  if (saved) {
+    // A reply belongs to the boxes sent, even if an earlier box has since
+    // gone or another has taken its place.
+    const positions = new Map(saved.map((el, i) => [el, String(i)]));
+    for (const el of pairEls()) {
+      el.dataset.ord = positions.get(el) ?? '';
+      if (positions.has(el)) delete el.dataset.restore;
+    }
+    return;
+  }
   let n = 0;
   for (const el of pairEls()) el.dataset.ord = el.querySelector('.pair-es').value.trim() ? String(n++) : '';
 }
@@ -9551,14 +9600,25 @@ function openOffset() {
 
 async function saveOffset() {
   const sheet = S.audioSheet;
-  try {
-    const data = await api('/api/audio-offset', { path: S.data.path, sheet, offset: $('offset-seconds').value });
-    hide('offset');
-    if (S.audioSheet !== sheet) return;
+  const path = S.data.path;
+  const here = () => S.data?.path === path && S.audioSheet === sheet;
+  function showOffset(data) {
+    if (!here()) return;
     S.audioOffset = Number(data.offset) || 0;
     drawOffsetButton();
     const now = current();
     if (now && now.sheet === sheet) cueAudio(now.seconds);
+  }
+  try {
+    const data = await api('/api/audio-offset', { path, sheet, offset: $('offset-seconds').value });
+    if (!here()) return;
+    hide('offset');
+    showOffset(data);
+    if (data.undo) sayUndo(t('distil.audio.offset_value', { value: data.offset }), async () => {
+      if (!here()) return;
+      try { showOffset(await api('/api/audio-offset', { path, sheet, undo: data.undo })); }
+      catch (err) { say(err.message, 9000); }
+    });
   } catch (err) {
     $('offset-said').textContent = needsRestart(err) ? RESTART_LINE : err.message;
     $('offset-said').hidden = false;
@@ -9682,11 +9742,12 @@ async function commit(row, advance) {
     const sent = JSON.stringify([pairs, notes]);
     // `v` is the passage as this page last read it, so a save over one changed in another window is
     // refused with nothing written (18 October)
-    const refs = pairEls().filter((el) => pairOf(el).es.trim()).map((el) =>
+    const sentBoxes = pairEls().filter((el) => pairOf(el).es.trim());
+    const refs = sentBoxes.map((el) =>
       el.dataset.restore || (el.dataset.ord && S.data?.numbers ? stmtIds(row)[Number(el.dataset.ord)] : '') || '');
     const data = await api('/api/commit', {
       path: S.data.path, sheet: row.sheet, row: row.row, round: row.round,
-      ...(S.data.numbers && typeof cxOn === 'function' && !cxOn() ? { refs, neighbours: Object.fromEntries(
+      ...(S.data.numbers && typeof cxOn === 'function' && !cxOn() ? { refs, expectedRefs: stmtIds(row), neighbours: Object.fromEntries(
         quoteRun(row, KQ_NEAR).rows.filter((r) => r !== row).map((r) => [r.row, r.v])) } : {}),
       pairs, es: cells.es, en: notes, kq: cells.kq, away: awayTally(), v: row.v,
     });
@@ -9744,7 +9805,7 @@ async function commit(row, advance) {
         // when it cannot be told, every pair is put back and the card says one may be the moved one: a duplicate is seen
         // and deleted, a word dropped is not seen (savefollow round 2)
         const keep = now.filter((q, i) => i !== gone).map((q) => ({ es: q.es, kq: q.kq }));
-        staleMineDraw(row, null, { pairs: keep, en: $('en').value, moved: gone >= 0 ? { es: now[gone].es, kq: now[gone].kq } : null,
+        staleMineDraw(row, null, { pairs: keep, en: $('en').value, moved: gone >= 0 ? { es: now[gone].es, kq: now[gone].kq, earlier: other.i < row.i } : null,
           maybe: maybe ? (other.i > row.i ? 'later' : 'earlier') : '' });
         S.stale.holds = true;
         afterMove = typed && $('en').value !== notes;
@@ -9754,8 +9815,7 @@ async function commit(row, advance) {
         undo: (e) => reverseTransfer(e, true), redo: (e) => reverseTransfer(e, false) };
       undoPush(entry);
     }
-    pairOrdinals();
-    for (const el of pairEls()) delete el.dataset.restore;
+    if (row === current() && !data.move) pairOrdinals(sentBoxes);
     // words typed while the save was on its way are not what it wrote, so the passage stays unsaved for the next
     S.dirty = afterMove === null ? typed : afterMove;
     // the code list read again, for the suggestions' counts and a name typed as New code (codes.js)
@@ -9925,7 +9985,7 @@ function staleMineDraw(row, now, mine) {
     li.className = 'stale-moved';
     const label = document.createElement('span');
     label.className = 'stale-kq';
-    label.textContent = t('distil.save.moved_next');
+    label.textContent = mine.moved.earlier ? t('distil.save.moved_earlier') : t('distil.save.moved_next');
     li.appendChild(label);
     for (const [cls, text] of [['stale-es', mine.moved.es], ['stale-kq', mine.moved.kq]]) {
       if (!text.trim()) continue;
@@ -14638,6 +14698,7 @@ async function distilSavePending() {
     await commit(current(), false);
     if (S.dirty) return false;
   }
+  if (S.stale && holdsWords()) { sayHeldNext(); return false; }
   if (!$('themes').hidden && typeof thFlush === 'function') await thFlush();
   // a board's save refused since the board changed under the page leaves its canvas unsaved still
   return !boardUnsaved();
@@ -15274,6 +15335,7 @@ function distilBoot() {
     e.stopPropagation();
     goHome();
   }, true);
+  $('follow-one').onclick = followLesson;
   $('demo-reset').onclick = () => resetDemo();
   $('hp-reset').onclick = () => resetDemo();
   window.addEventListener('dragenter', npDrag);
@@ -15734,7 +15796,7 @@ function distilBoot() {
   $('rail-clock-reset').onclick = () => { clockReset(); drawClock(); if (!$('work').hidden) focusEntry(); };
 
   window.addEventListener('beforeunload', (e) => {
-    if (S.dirty || noteUnkept() || boardUnsaved()) { e.preventDefault(); e.returnValue = ''; }
+    if (S.dirty || holdsWords() || noteUnkept() || boardUnsaved()) { e.preventDefault(); e.returnValue = ''; }
   });
 }
 
@@ -16021,7 +16083,7 @@ async function searchToPassage(go, r) {
     if (!(await searchLeave(here))) return;
     let data;
     try {
-      data = await api('/api/open', { path: go.path });
+      data = await openParticipantData({ path: go.path });
     } catch (err) { say(needsRestart(err) ? RESTART_LINE : err.message, 9000); return; }
     if (here && (here.screen === 'pets' || here.screen === 'gets')) searchBoardAway();
     S.backTo = back;

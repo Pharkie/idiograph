@@ -2266,16 +2266,16 @@ function restoreSelection(box, start, end) {
    drawn under reduced motion. The canvas sits over the page and the card, the pointer passes
    through it, and nothing is drawn over the card on screen, so its words stay readable. */
 const CONFETTI_LEVELS = {
-  1: { ms: 3500, pieces: 500, corners: false },
-  2: { ms: 5000, pieces: 900, corners: false },
-  3: { ms: 7000, pieces: 1500, corners: true },
+  1: { ms: 1500, pieces: 250, corners: false },
+  2: { ms: 2000, pieces: 400, corners: false },
+  3: { ms: 3000, pieces: 600, corners: true },
 };
 const CONFETTI_ALIVE = 1200;
 // the tints, tokens read from tokens.css as a run starts, so they follow the theme (15 October)
 const CONFETTI_TINTS = ['--crux-excel', '--crux', '--accent', '--good', '--rule-firm'];
-const CONFETTI_BEAT = 180;   // ms between the cannons on one side
-const CONFETTI_FADE = 1000;  // ms of fade at the end of a run
-const CONFETTI_TAIL = 1300;  // ms at the end of a run with nothing new fired, the fade inside it
+const CONFETTI_BEAT = 120;   // ms between the cannons on one side
+const CONFETTI_FADE = 500;  // ms of fade at the end of a run
+const CONFETTI_TAIL = 650;  // ms at the end of a run with nothing new fired, the fade inside it
 let confettiRun = null;
 
 /* A level's plan in a window w by h: how long it runs, how many pieces it throws, and its cannons,

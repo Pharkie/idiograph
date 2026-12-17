@@ -192,6 +192,8 @@ export function tempDir(prefix) {
 // Chrome on a fresh profile asks macOS for its keychain and shows "Keychain Not Found" on the screen unless it is told
 // to use a mock one and no store (every launch of Chrome in the repo passes both, area 436 checks)
 export const KEYCHAIN_FLAGS = ['--use-mock-keychain', '--password-store=basic'];
+const STARTUP_MS = 35000;
+const CONNECT_MS = 5000;
 
 export async function launch(viewport = null) {
   const sizeFlags = viewport ? [`--force-device-scale-factor=${viewport.scale}`,
@@ -210,18 +212,30 @@ export async function launch(viewport = null) {
   LIVE.add(handle);
   let ws = null, id = 0;
   const waiting = new Map(), listeners = [];
+  const stderr = () => { try { return readFileSync(errPath, 'utf8'); } catch { return ''; } };
+  const failed = (reason) => {
+    const detail = stderr().trim().slice(-700);
+    return new Error(detail ? `${reason}\n${detail}` : reason);
+  };
+  const disconnected = () => {
+    for (const { fail, method } of waiting.values()) fail(failed(`Chrome closed its DevTools connection during ${method}`));
+    waiting.clear();
+  };
   const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
-    const n = ++id; waiting.set(n, { ok, fail });
+    if (ws.readyState !== WebSocket.OPEN) { fail(failed(`Chrome's DevTools connection is closed (${method})`)); return; }
+    const n = ++id;
     ws.send(JSON.stringify({ id: n, method, params, ...(sessionId ? { sessionId } : {}) }));
+    waiting.set(n, { ok, fail, method });
   });
   const close = async () => {
     handle.below.look(); // its helpers as they stand before it is asked to quit
     if (ws) { try { await Promise.race([send('Browser.close'), new Promise((ok) => setTimeout(ok, 3000))]); } catch { /* already gone */ } try { ws.close(); } catch { /* closed */ } }
     await new Promise((ok) => {
-      if (proc.exitCode !== null) return ok();
-      proc.on('exit', ok);
+      if (!proc.pid || proc.exitCode !== null || proc.signalCode !== null) return ok();
+      const done = () => { clearTimeout(timer); proc.off('exit', done); ok(); };
+      const timer = setTimeout(done, 5000);
+      proc.once('exit', done);
       if (!ws) proc.kill('SIGTERM');
-      setTimeout(ok, 5000);
     });
     handle.below.end();
     rmSync(profile, { recursive: true, force: true });
@@ -231,19 +245,38 @@ export async function launch(viewport = null) {
   handle.close = close;
   try {
     const wsUrl = await new Promise((ok, fail) => {
-      let err = '';
-      let poll = null;
-      const t = setTimeout(() => { clearInterval(poll); fail(new Error('Chrome did not open its DevTools port in 20 s')); }, 20000);
-      const read = () => { try { err = readFileSync(errPath, 'utf8'); } catch { /* not yet */ } return err; };
-      poll = setInterval(() => {
-        const m = read().match(/DevTools listening on (ws:\/\/\S+)/);
-        if (m) { clearTimeout(t); clearInterval(poll); ok(m[1]); }
+      const clear = () => {
+        clearTimeout(timeout);
+        clearInterval(poll);
+        proc.off('exit', exited);
+        proc.off('error', errored);
+      };
+      const exited = (code, signal) => { clear(); fail(failed(`Chrome quit (${signal || code})`)); };
+      const errored = (error) => { clear(); fail(error); };
+      const timeout = setTimeout(() => {
+        clear();
+        fail(failed(`Chrome did not open its DevTools port in ${STARTUP_MS / 1000} s`));
+      }, STARTUP_MS);
+      const poll = setInterval(() => {
+        const m = stderr().match(/DevTools listening on (ws:\/\/\S+)/);
+        if (m) { clear(); ok(m[1]); }
       }, 50);
-      proc.on('exit', (c) => { clearTimeout(t); clearInterval(poll); fail(new Error(`Chrome quit (${c}): ${read().slice(-400)}`)); });
+      proc.once('exit', exited);
+      proc.once('error', errored);
     });
     ws = new WebSocket(wsUrl);
-    await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = () => fail(new Error('no DevTools connection')); });
+    await new Promise((ok, fail) => {
+      const connected = () => { clearTimeout(timer); ok(); };
+      const unavailable = () => { clearTimeout(timer); fail(failed('Could not connect to Chrome DevTools')); };
+      const timer = setTimeout(unavailable, CONNECT_MS);
+      ws.onopen = connected;
+      ws.onerror = unavailable;
+      ws.onclose = unavailable;
+    });
   } catch (err) { await close(); throw err; }
+  ws.onopen = null;
+  ws.onerror = disconnected;
+  ws.onclose = disconnected;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.id && waiting.has(msg.id)) {

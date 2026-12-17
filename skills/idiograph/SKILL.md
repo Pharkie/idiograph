@@ -2734,8 +2734,8 @@ files puts those back and says the old file is still in the Trash, in its lines 
 `in_trash`. If the new file cannot be put in place after the old one went to
 the Trash, the old one is moved back, or the answer says where it is. A dry run says "It would take the place of the file of that name, the old one going to the Bin" and
 writes nothing, moves nothing and leaves no line. A file that is not there yet is written as ever, anywhere `--out`
-names, with no move to the Trash. The statements CSV and the PET draft write over their own earlier files by name, so
-the old file goes to the Trash the same way, whoever asks, the app's own Export included (`participant export` and
+names, with no move to the Trash. The statements CSV, interviewer notes and PET draft reuse their filenames.
+The previous file goes to the Trash or the participant’s `_Archive` first, whoever asks, the app's own Export included (`participant export` and
 `board export --draft`, their answers carrying `trashed`). Where the Trash will not take it, these two never fail and never write
 over: the old file is kept whole in the participant's `_Archive` as `<name> (replaced <date-time>)`, `trashed.where` saying
 "_Archive folder", and the export goes on. Every other export of the app never replaces a file: it has no `replace`, except the

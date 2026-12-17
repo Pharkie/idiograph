@@ -38,6 +38,12 @@ def test_site_whats_new():
           "versions alone (sitenews)")
     sw = load()
     files = sw.outputs()
+    headers = (sw.SITE / "_headers").read_text(encoding="utf-8")
+    check("405: static headers cover generated scripts and restrict embedding",
+          headers == sw.headers(files) and "frame-ancestors 'none'" in headers and "sha256-" in headers
+          and "Strict-Transport-Security:" in headers and "nosniff" in headers)
+    check("405: the site carries the security contact",
+          "Contact: mailto:hello@idiograph.app" in (sw.SITE / ".well-known/security.txt").read_text(encoding="utf-8"))
     stale = [p.name for p, text in files.items() if not p.is_file() or p.read_text(encoding="utf-8") != text]
     check("the committed site is what packaging/site_whats_new.py writes (run it after a version bump)",
           not stale, f"differs: {stale}")

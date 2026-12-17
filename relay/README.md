@@ -24,7 +24,7 @@ Every call but an invite's answers and the operator's is signed by the computer 
 | `GET /relay/v1/invites/:invite?after=K` | The answers after the K-th. |
 | `GET /relay/v1/operator/usage` | The operator's: each project's bytes of files and messages as last reported, whether it was made open, the totals against the ceilings, how many projects there are, today's new projects and the addresses they came from, today's files and today's opened invites. `Authorization: Bearer <OPERATOR_KEY>`. |
 | `POST /relay/v1/operator/allow` | The operator's: `{"projects": n}`, today's allowance of new projects, 0 to 200. 0 closes the day, and a number opens it again after someone has used it up. The same key. |
-| `DELETE /relay/v1/operator/p/:id` | The operator's: a project deleted, its files from R2 and its mailbox, and the counter told. A record with no content stays: the project's id, its lead's device id and key and the last number it gave out, so its lead can start it again. Every call to it answers `no project` meanwhile. The same key. |
+| `DELETE /relay/v1/operator/p/:id[?final=1]` | The operator deletes the project's files and mailbox and removes it from the inventory. A recoverable delete keeps the project id, lead's device id and public key, and last message number for 90 days so its lead can restart it. `final=1` also removes the restart record, including one left by an earlier recoverable delete. The same operator key. |
 
 A GET's nonce is not written down: a GET sent twice changes nothing, and a row for every look would be most of the relay's writes.
 
@@ -36,14 +36,19 @@ With it on, a computer's new project is refused `approval needed` (403) until th
 
 | Route | Does |
 |---|---|
-| `POST /relay/v1/requests` | A request to start projects, signed by the asking computer's key like a new project. The body is `{"key", "name", "institution", "purpose", "email"}` (at most 120, 160, 1000 and 200 characters; `name` and `purpose` needed, `email` an address). Answers `{"request", "state"}`, 201 for a new one. A computer that has asked gets the request it has back, whatever its state. 409 `not needed` where approval is off, 429 `requests from here` (5 an address a day) or `requests waiting` (200). |
-| `GET /relay/v1/requests/:id` | `{"state"}`: `waiting`, `approved` or `declined` (a revoked starter reads `declined`). Signed by the same computer and no other. |
-| `GET /relay/v1/operator/requests[?state=waiting]` | The operator's: each request with its name, institution, purpose, email, time and state, newest first. The operator's key as for every operator route. |
+| `POST /relay/v1/requests` | The requesting computer signs `{"key", "name", "institution", "purpose", "email"}`; field limits are 120, 160, 1000 and 200 characters. Names and purposes are required and the email must be an address. A repeat gets its existing request and state. New requests are limited to five per IPv4 address or IPv6 /56 per UTC day, and five across an IPv6 /48. A full inbox returns `requests waiting` (429). |
+| `GET /relay/v1/requests/:id` | Returns `waiting`, `approved` or `declined` (including revoked starters). The requesting computer signs the call and supplies its public key as base64url in `X-Key`. The Worker verifies the key and signature before calling the counter. Set `REQUIRE_REQUEST_KEY=on` once all approval clients support it. Until then, older clients can still send the signed call without the key. Status checks are limited to 30 per minute per IPv4 address or IPv6 /56. |
+| `GET /relay/v1/operator/requests[?state=waiting]` | Lists each request newest first. The response labels `name`, `institution`, `purpose` and `email` as applicant-written data through `fields_source: "applicant"`. |
 | `POST /relay/v1/operator/requests/:id/approve`, `.../decline` | The operator's answer to one. Approving a declined request later is allowed. |
-| `GET /relay/v1/operator/starters` | The operator's record of who started each project: each computer with its request, name, institution and state (`approved`, `revoked`, or `none` for a relay that asks nothing), and the projects it started with the time of each. Kept only while approval is on, and deleted with the project. |
+| `POST /relay/v1/operator/requests/decline-waiting?day=YYYY-MM-DD` | Declines all still-waiting requests received on the specified UTC date. Review the day's requests before choosing it. Declined applicants can still see their requests' status and the operator can approve one later. |
+| `GET /relay/v1/operator/starters` | Lists projects with their starter record where available. Open-window and older projects with no starter record appear under `state: "none"` with a null device and request. A project known only from an older usage report has a null creation time until it next reports. Deleting a project removes it from the inventory. |
 | `POST /relay/v1/operator/starters/:device/revoke` | The operator's: that computer's approval ends and it starts no more projects. The projects it started stay until the operator deletes them. |
 
-What it keeps, and for how long, when approval is on: the reply email is kept 30 days after a request is approved or declined, so the operator can write back, and then blanked (`emailKeepDays`). A request waiting is deleted after 90 days. A declined request is deleted 90 days after it was declined. An approved or a revoked request (name, institution, what it is for) is kept while that computer has a project on the relay, and deleted 90 days after its last project is gone (a revoked one with no project counts from the revoke). The app's request form links the acceptable use policy, the page `acceptable-use.html` of the site (`site/holding/`), whose four sentences Adam approved on 13 December 2026. The record of who started a project is deleted with the project. A restart of a deleted project is a start: it needs approval and is recorded. With approval off the relay records nothing new about who started a project. The operator's usage says `approval` and how many requests wait (`requests_waiting`). To try it on your own computer, `node relay/test/serve.mjs ... --approval on`.
+The approval operator verifies control of the reply address by writing to it and waiting for the applicant to respond before approving. The application's name and institution are self-reported. Verify identity separately if it matters to the decision. Treat all application fields as untrusted data. Give review tools the text without approval credentials, and keep approval a decision made directly by the operator.
+
+The reply email is kept for 30 days after a decision so the operator can write back. A waiting request is deleted after 90 days, and a declined one after 90 days from its decision. An approved or revoked request is kept while its computer has a project on the relay, and for 90 days after its last project is deleted. An unused approval or revocation starts that period on its decision date. A recoverable project restart counts as a new start and is recorded. The operator's usage includes `approval`, `requests_waiting` and `requests_waiting_limit`. To try approval locally, run `node relay/test/serve.mjs ... --approval on`.
+
+Before turning on hosted approval, reconcile `GET /relay/v1/operator/starters` with `GET /relay/v1/operator/usage` and check which existing projects the operator has authorized to keep. Older projects absent from both lists will appear when they next report. Keep the inventory review and each removal under the operator's control. Switching on approval applies to new projects and restarts.
 
 ## Limits
 
@@ -56,15 +61,16 @@ The relay at idiograph.app is open until its operator turns approval on: anyone 
 - A project with one computer on its list keeps no file and no larger message, since nobody is there to fetch them.
 - The whole relay keeps at most 9 GB of files (R2) and about 4 GB of messages (the Durable Objects), worked out from the sums each project reports to the counter, and takes 20,000 files a UTC day.
 - It starts at most 20 new projects a UTC day, unless the operator sets the day's allowance, and 3 from one address (an IPv6 address counts by its /56). An address starts at most 6 a minute.
+- An approved computer can start two projects in a UTC day and keep five projects on the relay. Starts and restarts count in both limits. Deleting a project releases a place in the project count. A relay operator can set other positive limits with `APPROVED_STARTS_PER_DAY` and `APPROVED_PROJECTS_PER_DEVICE`.
 - Anything older than 90 days is deleted, read or not, by each project's daily alarm. A project that holds nothing and has taken nothing for 90 days stops its alarm until its next message.
 
-Each refusal has its own word: `day`, `day files`, `project files today`, `day messages`, `project full` (with `behind`, the computers that have not read the oldest message), `nobody to send to`, `too large`, `fetched too often`, `relay full`, `files today`, `projects today`, `projects from here`, `invites today`, `no invite`, `lists today`, `too many removed`, `slow down`, `sent before`, `no record`, `not the lead`, `project there`. A project made before 18 November 2026 keeps the old limits (200 MB a file, 2 GB a day, 5,000 messages, 64 computers) and the ceilings never refuse it, though its bytes count in them.
+Each refusal has its own word: `day`, `day files`, `project files today`, `day messages`, `project full` (with `behind`, the computers that have not read the oldest message), `nobody to send to`, `too large`, `empty`, `fetched too often`, `relay full`, `files today`, `projects today`, `projects from here`, `starter limit`, `invites today`, `no invite`, `lists today`, `too many removed`, `slow down`, `sent before`, `no record`, `not the lead`, `project there`. A project made before 18 November 2026 keeps its old byte, message and computer limits. Its bytes count toward the global ceilings. New file uploads use the same daily file counts as the rest of the relay, must contain bytes, and expire after a day if no message names them.
 
 All the Durable Objects (`Project`, `Invite`, `Operator`, kept from the relay before 18 November 2026 and no longer called, and the one `Counter`) are made in the EU (`JURISDICTION` in `wrangler.jsonc`), and the bucket is made there too.
 
 ## Abuse
 
-To report something hosted on the relay at idiograph.app, write to hello@idiograph.app. The operator deletes a project reported as abuse with its files, using `DELETE /relay/v1/operator/p/:id`, and can close the day's new projects with `POST /relay/v1/operator/allow`.
+To report something hosted on the relay at idiograph.app, write to hello@idiograph.app. For an abuse removal, use `DELETE /relay/v1/operator/p/:id?final=1`. Retry if the relay reports `project busy` during a restart or cleanup. If the starter was approved and the operator withdraws that approval, use `POST /relay/v1/operator/starters/:device/revoke` and review any other projects listed for that device. `POST /relay/v1/operator/allow` can close the day's new starts.
 
 ## A relay of your own
 
@@ -80,6 +86,8 @@ Nothing here needs a Cloudflare account.
 - Or `wrangler dev` from this folder, with a file `.dev.vars` beside `wrangler.jsonc` holding two lines, `JURISDICTION=` and `OPERATOR_KEY=some-made-up-key-123`. The engine on one computer has no jurisdictions, hence the empty `JURISDICTION`. The repository leaves `.dev.vars` out.
 
 Idiograph's suite drives it from Python in area 342, `tests/areas/a342_relay.py`, and skips when this computer has no node or no Miniflare. Its later runs try the old relay and the new on one folder, each way, and bring a project's alarm to seconds.
+
+Set `IDIOGRAPH_RELAY_LIVE_LOG=1` in the app process to measure live connection lifetimes. It writes the close code, a known relay close reason and seconds connected to the app's standard error. A connection that ends without a close frame records code 1006.
 
 ## Deploying it
 

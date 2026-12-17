@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 from . import support
@@ -44,6 +45,7 @@ def test_history_dates(scratch):
     import cli
     import gets as gets_mod
     import idiograph_cli
+    import mcp_server
     import server as server_mod
     import themes
     import workbook as wb_mod
@@ -133,6 +135,7 @@ def test_history_dates(scratch):
         wb_mod.save_turn(ione, sheet, i[0], "A quiet head in the sea", "", "")
         for book in (bryn, ione):
             st = call("/api/themes", {"workbook": str(book)})
+            check("303: an offered PETs board shows dates after its first save", not st["saved"] and not st["version"]["metadata"])
             keys = [c["key"] for c in st["cards"]]
             words = {c["key"]: c["text"] for c in st["cards"]}
             call("/api/themes-save", {"workbook": str(book), "version": dict(
@@ -258,6 +261,45 @@ def test_history_dates(scratch):
         check("303: an agent's board history and gets history list them the same, at the same times",
               code == 0 and gcode == 0 and said(hist.get("history") or []) == healed
               and said(ghist.get("history") or []) == healed, err or gerr or str([hist, ghist])[:500])
+        pets_screen = call("/api/themes", {"workbook": str(ione)})
+        gets_screen = call("/api/gets", {"workbook": str(ione), "board": "b2"})
+        check("303: Board History sends existing dates and separates source revisions on the page and command line",
+              hist["metadata"] == pets_screen["version"]["metadata"] and ghist["metadata"] == gets_screen["version"]["metadata"]
+              and hist["metadata"]["created"] == ghist["metadata"]["created"] == {"at": MADE}
+              and all([r.get("scope") for r in x["history"]] == ["source", None, "source"]
+                      for x in (pets_screen, gets_screen, hist, ghist)))
+        mcp = mcp_server.Server(root=str(shore), config=str(cfg_file))
+        for tool, given, expected in (("board_history", {"case": "Ione"}, hist),
+                                      ("gets_history", {"board": "Board 2"}, ghist)):
+            answer = support.plain_result(mcp.call(mcp.by_name[tool], given))
+            check(f"303: MCP {tool} gives the same board metadata and revisions as the CLI",
+                  not answer.get("isError") and all(answer["structuredContent"][k] == expected[k]
+                                                     for k in ("metadata", "history")), answer)
+        agent_made = {"by": "agent", "tool": "Claude Code", "at": MADE, "from": "Earlier board"}
+        updated = "2026-10-30T09:00:00+00:00"
+        teammate = {"by": "member", "at": updated, "member": "Robin", "accepted_by": "Hale"}
+        metadata = themes.board_metadata({"created": MADE, "updated": updated, "made": agent_made, "changed": teammate})
+        check("303: the maker and updater are identified only at their recorded write",
+              metadata == {"created": {"at": MADE, "actor": {"by": "agent", "name": "Claude Code"}},
+                           "updated": {"at": updated, "actor": {"by": "member", "name": "Robin"}}, "from": "Earlier board"}
+              and themes.board_metadata({"updated": MADE, "changed": teammate}) == {"updated": {"at": MADE}}, metadata)
+        node = shutil.which("node")
+        if node:
+            driver = scratch / "a303-history-panel.js"
+            driver.write_text(support.i18n_js() + "\nglobalThis.esc = globalThis.escAttr = String;\n"
+                              + support.text("apps/idiograph/static/themes.js") + f"""
+const body = {{querySelector: () => null}};
+globalThis.$ = (id) => id === 'th-bpanel-body' ? body : null;
+TH.meta = {{metadata: {json.dumps(metadata)}}};
+TH.history = {json.dumps(hist['history'])};
+thHistoryDraw();
+console.log(body.innerHTML);
+""", encoding="utf-8")
+            panel = subprocess.run([node, str(driver)], capture_output=True, text=True, encoding="utf-8", timeout=15)
+            check("303: the History panel shows the known dates and actors, with separately expandable source changes",
+                  panel.returncode == 0 and all(text in panel.stdout for text in
+                      ("Created", "Last updated", "Claude Code (agent)", "Robin", "Board revisions", "Source changes",
+                       '<details class="th-history-sources">')), panel.stdout + panel.stderr)
         check("303: and reading them, in the app or as an agent, writes nothing", pets_file.read_bytes() == pets_bytes
               and gfile.read_bytes() == gets_bytes)
         # the History beside the file is never rewritten to mend a time since historyfix (16 November 2026): a

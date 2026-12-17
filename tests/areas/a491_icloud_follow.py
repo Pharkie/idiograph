@@ -199,6 +199,10 @@ def test_icloud_follow(scratch: Path):
         check("491: participant complete on a torn progress file gives the progress_unreadable line naming the way past, a dry run too",
               all(x is not None and getattr(x, "code", "") == "progress_unreadable" and "_Archive" in str(x)
                   for x in (said_complete, said_dry)), f"{said_complete} {said_dry}")
+        code, problem, err = run("participant", "complete", "Juno", "--dry-run")
+        check("491: JSON preserves the progress error code as well as the refusal text",
+              code == 1 and problem.get("code") == "progress_unreadable" and problem.get("lines")
+              and problem.get("error"), str(problem)[:250])
         code, listed, err = run("cases")
         row = next((r for r in listed.get("cases", listed.get("participants", [])) if r.get("case") == "Juno"), {})
         check("491: cases marks that participant's progress as unreadable with the line, in place of null",

@@ -1,5 +1,5 @@
 // Area 490: three follow-ups to the save fixes on the statements tab (savefollow, 16 December 2026, idg-pj8, idg-r8n, idg-c8o).
-// Driven in a headless browser on a disposable copy of the demo. A save that moves a statement to the next passage is made
+// Driven in a headless browser on a disposable copy of the demo. A save that moves a statement to an earlier passage is made
 // by the page's own commit with the server's answer rewritten, as area 469's, so the card that holds their words is the real one.
 import { guards } from './guard.mjs';
 
@@ -22,6 +22,41 @@ try {
   const c = (name, ok, seen) => out.checks.push({ name, ok: !!ok, seen });
   await p.goto(url);
   await wait('the project', () => !!document.querySelector('#hp-list [data-act="statements"]'));
+  // The lesson only holds a step number. Exercise it at narrow width as well as desktop.
+  const lesson = await p.evaluate(() => {
+    const home = S.home;
+    const d = $('follow-lesson');
+    const page = () => d.querySelector('.lesson-page:not([hidden])');
+    const click = (what) => d.querySelector(`[data-lesson="${what}"]:not([hidden])`);
+    const next = () => page().querySelector('button').click();
+    const sample = () => page().textContent;
+    S.home = DEMO_ID;
+    try {
+      followLesson();
+      click('reset').click();
+      const steps = [sample()];
+      next();
+      d.close();
+      followLesson();
+      steps.push(sample());
+      next(); steps.push(sample());
+      d.style.width = '320px';
+      next(); steps.push(sample());
+      const fits = d.scrollWidth <= d.clientWidth + 1;
+      next(); steps.push(sample());
+      next();
+      const done = !$('lesson-done').hidden && sample() === steps[4];
+      click('compare').click();
+      const compare = sample() === steps[3];
+      click('reset').click();
+      return { fits, done, compare, reset: sample() === steps[0],
+        thread: steps.every((v) => v.includes('at full stretch is worth more')),
+        match: steps[1].includes("The dog's joy worth the worry") && steps[2].includes('Caught')
+          && steps[3].includes('Mabel') && steps[3].includes('Rowan') && steps[4].includes('Changed by the dog') };
+    } finally { d.close(); S.home = home; d.style.width = ''; }
+  });
+  c('the five-step demo resumes, compares, finishes on the GET and resets only its own step',
+    Object.values(lesson).every(Boolean), lesson);
   await p.evaluate(() => document.querySelector('#hp-list [data-act="statements"]').click());
   await wait('the passage', () => !$('work').hidden && !!S.data && S.flat.length);
 
@@ -40,6 +75,7 @@ try {
       S.undoStack = []; S.redoStack = [];
       // the page's versions as the server holds them, after a save another window made
       const open = await api('/api/open', { path: S.data.path });
+      S.data.numbers = open.numbers;
       for (const r of open.sheets.flatMap((sh) => sh.rows)) {
         const mine = S.flat.find((x) => x.sheet === r.sheet && x.row === r.row);
         if (mine) mine.v = r.v;
@@ -95,6 +131,17 @@ try {
   await p.evaluate(`window.__hold(${edit})`);
   const a0 = await p.evaluate(() => window.__state());
   c('a save that moves a statement while they edit it holds their words under a card', a0.shown && a0.held && a0.text.includes('edited.'), a0);
+  const leave = await p.evaluate(async () => {
+    const data = S.data;
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    const library = await toLibraryNow();
+    const pending = await distilSavePending();
+    const reopen = startCase(data);
+    return { library, pending, reopen, warned: event.defaultPrevented, held: holdsWords() };
+  });
+  c('Library, changing participant, refreshing and closing the window all guard the held words',
+    leave.library === false && leave.pending === false && leave.reopen === false && leave.warned && leave.held, leave);
   const goes = await p.evaluate(async () => {
     const at = S.at;
     const to = at > 0 ? at - 1 : at + 1;
@@ -377,7 +424,7 @@ try {
     window.__type(pairEls()[1].querySelector('.pair-es'), 'The statement the neighbour takes, edited.');
   }`);
   c('the count changed and the moved statement edited: it is found by its quote, shown as moved and not in what is put back',
-    byKq.moved === 'The statement the neighbour takes, edited.' && byKq.s.text.includes('Moved to the next passage')
+    byKq.moved === 'The statement the neighbour takes, edited.' && byKq.s.text.includes('Moved to an earlier passage')
     && byKq.back.join('|') === 'Added during the save.|The statement that stays.' && !byKq.unsure.length, byKq);
   const byEs = await variant(`() => {
     insertPair({ es: 'Added during the save.', kq: '' }, 0);

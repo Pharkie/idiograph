@@ -437,7 +437,7 @@ def render(subject: str, markdown: str, unsubscribe: str) -> tuple[str, str]:
 # ── the run
 
 class Pace:
-    """At most `rate` emails a second: each waits until 1/rate after the one before it started."""
+    """At most `rate` emails a second: wait 1/rate after the previous response."""
 
     def __init__(self, rate: float, clock=time.monotonic, sleep=time.sleep):
         self.gap = 1.0 / max(float(rate), 0.1)
@@ -448,6 +448,10 @@ class Pace:
             left = self.last + self.gap - self.clock()
             if left > 0:
                 self.sleep(left)
+
+    def completed(self):
+        # A delayed request can reach SES just before the next one would be
+        # sent. Start the interval only once we know this attempt has ended.
         self.last = self.clock()
 
 
@@ -542,6 +546,8 @@ def run(args, out=print) -> int:
                     status, kind = ses.send(r["email"], subject, text, page, r["unsubscribe"])
                 except Unreachable:
                     status, kind = 0, "unreachable"
+                finally:
+                    pace.completed()
                 if status == 429 or kind in ("TooManyRequestsException", "ThrottlingException"):
                     if attempt < RETRIES:
                         time.sleep(2 ** attempt)

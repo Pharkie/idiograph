@@ -110,6 +110,7 @@
       <input type="file" id="pp-picture-file" accept="image/png,image/jpeg,image/svg+xml,image/webp,image/gif" hidden>
       <div class="demo-actions" id="hp-acts">
         <button type="button" class="quiet proj-transcripts" id="hp-transcripts">{{page_idiograph.home_page.add_transcripts}}</button>
+        <button type="button" class="quiet" id="follow-one" hidden>{{page_idiograph.lesson.entry}}</button>
         <button class="quiet" id="demo-reset" type="button" hidden>{{page_idiograph.home_page.reset_demo}}</button>
       </div>
     </div>
@@ -1660,6 +1661,56 @@
     </div>
 <!--part:cards-more-->
 <!-- the note a demo's warning opens (demowarn, 12 November 2026): one box for every place that opens it, its words set by demoNoteOpen -->
+<dialog id="follow-lesson" aria-labelledby="follow-title">
+  <header><strong id="follow-title">{{page_idiograph.lesson.entry}}</strong>
+    <button type="button" class="ghost small" data-lesson="leave">{{page_idiograph.lesson.leave}}</button>
+  </header>
+  <section class="lesson-page" hidden>
+    <small>1 / 5 · {{page_idiograph.lesson.scope1}}</small>
+    <h2 tabindex="-1">{{page_idiograph.lesson.title1}}</h2>
+    {{page_idiograph.lesson.body1_html}}
+    <p class="lesson-tip">{{page_idiograph.lesson.tip1}}</p>
+    <button type="button" class="primary" data-lesson="next">{{page_idiograph.lesson.next1}}</button>
+  </section>
+  <section class="lesson-page" hidden>
+    <small>2 / 5 · {{page_idiograph.lesson.scope2}}</small>
+    <h2 tabindex="-1">{{page_idiograph.lesson.title2}}</h2>
+    {{page_idiograph.lesson.body2_html}}
+    <p class="lesson-tip">{{page_idiograph.lesson.tip2}}</p>
+    <button type="button" class="primary" data-lesson="next">{{page_idiograph.lesson.next2}}</button>
+  </section>
+  <section class="lesson-page" hidden>
+    <small>3 / 5 · {{page_idiograph.lesson.scope3}}</small>
+    <h2 tabindex="-1">{{page_idiograph.lesson.title3}}</h2>
+    {{page_idiograph.lesson.body3_html}}
+    <p class="lesson-tip">{{page_idiograph.lesson.tip3}}</p>
+    <button type="button" class="primary" data-lesson="next">{{page_idiograph.lesson.next3}}</button>
+  </section>
+  <section class="lesson-page" hidden>
+    <small>4 / 5 · {{page_idiograph.lesson.scope4}}</small>
+    <h2 tabindex="-1">{{page_idiograph.lesson.title4}}</h2>
+    {{page_idiograph.lesson.body4_html}}
+    <p class="lesson-tip">{{page_idiograph.lesson.tip4}}</p>
+    <button type="button" class="primary" data-lesson="next">{{page_idiograph.lesson.next4}}</button>
+  </section>
+  <section class="lesson-page" hidden>
+    <small>5 / 5 · {{page_idiograph.lesson.scope5}}</small>
+    <h2 tabindex="-1">{{page_idiograph.lesson.title5}}</h2>
+    {{page_idiograph.lesson.body5_html}}
+    <p class="lesson-tip">{{page_idiograph.lesson.tip5}}</p>
+    <button type="button" class="primary" data-lesson="next">{{page_idiograph.lesson.next5}}</button>
+  </section>
+  <div id="lesson-done" hidden>
+    <strong>{{page_idiograph.lesson.done}}</strong>
+    <button type="button" data-lesson="compare">{{page_idiograph.lesson.compare}}</button>
+    <button type="button" class="primary" data-lesson="leave">{{page_idiograph.lesson.home}}</button>
+  </div>
+  <footer>
+    <button type="button" data-lesson="back">{{page_idiograph.lesson.back}}</button>
+    <button type="button" class="ghost small" data-lesson="reset">{{page_idiograph.lesson.reset}}</button>
+  </footer>
+</dialog>
+
 <div class="demo-note" id="demo-note" role="group" aria-labelledby="demo-note-head" tabindex="-1" hidden>
   <p class="demo-note-head" id="demo-note-head"></p>
   <p id="demo-note-1"></p>
@@ -2071,7 +2122,10 @@
     <div id="wt-appr-wait" hidden>
       <p class="wt-h wt-first" id="wt-appr-wait-h">{{team.approval.wait_heading}}</p>
       <p id="wt-appr-state" role="status"></p>
-      <div class="card-actions"><button class="ghost" type="button" id="wt-appr-done">{{team.approval.close}}</button></div>
+      <div class="card-actions">
+        <button class="ghost" type="button" id="wt-appr-check">{{team.approval.check}}</button>
+        <button class="ghost" type="button" id="wt-appr-done">{{team.approval.close}}</button>
+      </div>
     </div>
   </div>
 </div>

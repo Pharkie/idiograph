@@ -231,11 +231,11 @@ function searchBoardSync() {
 
 /* The results list's current row moved to the first result `is` says is the card the board stands on, as Previous and Next on
    the board move from one card found to the next, so the list and the count say the same card. A card the list holds no
-   row for leaves the row where it was. */
+   row for clears the selection, so Enter cannot take the person to a different result. */
 function searchListTo(is) {
   const list = (SEARCH.data && SEARCH.q.trim() && SEARCH.data.results) || [];
   const n = list.findIndex((r) => is(r));
-  if (n < 0 || n === SEARCH.at) return;
+  if (n === SEARCH.at) return;
   SEARCH.at = n;
   searchMarkAt();
 }

@@ -36,10 +36,18 @@ const persist = args.persist || false;
 const limit = Number(args['invite-limit'] || 30);
 // new projects from one address a minute, the same as the invites' unless given
 const projectLimit = Number(args['project-limit'] || limit);
+const stateLimit = Number(args['request-state-limit'] || 30);
 const scriptPath = args.script ? path.resolve(args.script) : path.join(root, 'src', 'worker.js');
 const scriptText = readFileSync(scriptPath, 'utf8');
 const hasCounter = /export class Counter\b/.test(scriptText);
 const vars = { JURISDICTION: '', OPERATOR_KEY: args['operator-key'] || '', ...(args.approval ? { APPROVAL: args.approval } : {}), ...(args['test-limits'] ? { TEST_LIMITS: args['test-limits'] } : {}) };
+for (const [option, binding] of [
+  ['require-request-key', 'REQUIRE_REQUEST_KEY'],
+  ['starts-per-device', 'APPROVED_STARTS_PER_DAY'],
+  ['projects-per-device', 'APPROVED_PROJECTS_PER_DEVICE'],
+]) {
+  if (args[option]) vars[binding] = args[option];
+}
 const operatorCodes = args.codes || '';
 
 // Two Miniflares, two shapes of options. The one in Wrangler 4.97 takes the worker's options flat
@@ -79,6 +87,7 @@ function optionsFor(m) {
             BLOBS: { type: 'r2', name: 'BLOBS' },
             INVITE_LIMIT: { type: 'rate-limit', namespace: 'INVITE_LIMIT', simple: { limit, period: 60 } },
             PROJECT_LIMIT: { type: 'rate-limit', namespace: 'PROJECT_LIMIT', simple: { limit: projectLimit, period: 60 } },
+            REQUEST_STATE_LIMIT: { type: 'rate-limit', namespace: 'REQUEST_STATE_LIMIT', simple: { limit: stateLimit, period: 60 } },
             OPERATOR_CODES: { type: 'text', value: operatorCodes },
             ...Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, { type: 'text', value: v }])),
           },
@@ -102,7 +111,11 @@ function optionsFor(m) {
       ...(hasCounter ? { COUNTER: { className: 'Counter', useSQLite: true } } : {}),
     },
     r2Buckets: ['BLOBS'],
-    ratelimits: { INVITE_LIMIT: { simple: { limit, period: 60 } }, PROJECT_LIMIT: { simple: { limit: projectLimit, period: 60 } } },
+    ratelimits: {
+      INVITE_LIMIT: { simple: { limit, period: 60 } },
+      PROJECT_LIMIT: { simple: { limit: projectLimit, period: 60 } },
+      REQUEST_STATE_LIMIT: { simple: { limit: stateLimit, period: 60 } },
+    },
     bindings: { OPERATOR_CODES: operatorCodes, ...vars },
     durableObjectsPersist: persist && path.join(persist, 'do'),
     r2Persist: persist && path.join(persist, 'r2'),

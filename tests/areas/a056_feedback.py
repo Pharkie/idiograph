@@ -17,9 +17,14 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 const mod = await import(pathToFileURL(process.argv[2]).href);
 const worker = mod.default;
+const RealDate = Date;
+const now = RealDate.parse('2026-01-01T12:00:00.000Z');
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+  static now() { return now; }
+};
 
-// a stand-in for D1: the hourly count, the insert and the list, the list giving back the columns
-// its SELECT names and no others
+// a stand-in for D1's responses. The Python check below runs the actual write statement in SQLite.
 function fakeD1() {
   const rows = [];
   const db = {
@@ -28,9 +33,17 @@ function fakeD1() {
       return {
         bind(...args) {
           return {
-            async first() { const [hash, since] = args; return { n: rows.filter((r) => r.ip_hash === hash && r.at > since).length }; },
+            async first() {
+              const [hash, since, offset] = args;
+              return rows.filter((r) => r.ip_hash === hash && r.at > since).length > offset ? { 1: 1 } : null;
+            },
             async run() {
-              const [at, text, contact, version, platform, screen, agent, ip_hash] = args;
+              db.write = { sql, args };
+              const [at, text, contact, version, platform, screen, agent, ip_hash, hash, since, hour, today, tomorrow, day] = args;
+              if (rows.filter((r) => r.ip_hash === hash && r.at > since).length > hour
+                  || rows.filter((r) => r.at >= today && r.at < tomorrow).length > day) {
+                return { success: true, meta: { last_row_id: 0, changes: 0 } };
+              }
               rows.push({ id: rows.length + 1, at, text, contact, version, platform, screen, agent, ip_hash });
               return { success: true, meta: { last_row_id: rows.length, changes: 1 } };
             },
@@ -87,6 +100,7 @@ r = await post({ text: 'one too many' });
 out.limited = [r.status, env.DB.rows.length];
 r = await post({ text: '<script>alert(1)</script>', screen: 'statements' }, '192.0.2.1');
 out.other_ip = [r.status, (await r.json()).id];
+out.write = env.DB.write;
 
 const get = (query = '', headers = {}) => hit(new Request(base + '/v1/notes' + query, { headers }));
 out.auth = [
@@ -100,6 +114,9 @@ r = await get('?format=html', { authorization: 'Bearer ' + env.ADMIN_TOKEN });
 const html = await r.text();
 out.html = [r.status, r.headers.get('content-type'), html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'),
   html.includes('<script>'), r.headers.get('content-security-policy'), html.includes('Iowan Old Style')];
+while (env.DB.rows.length < 200) env.DB.rows.push({ at: out.row.at });
+r = await post({ text: 'An additional note' }, '198.51.100.20');
+out.daily = [r.status, env.DB.rows.length, (await r.json()).error, Number(r.headers.get('retry-after'))];
 
 const bare = { DB: fakeD1(), ADMIN_TOKEN: '' };
 r = await post({ text: 'no salt' }, '203.0.113.7', bare);
@@ -301,7 +318,8 @@ def test_feedback(scratch):
     check("136: schema.sql makes the notes table, the IP's hash in place of any IP, and the index the hourly count reads",
           cols == ["id", "at", "text", "contact", "version", "platform", "screen", "agent", "ip_hash"]
           and "id       INTEGER PRIMARY KEY" in schema
-          and "CREATE INDEX IF NOT EXISTS notes_by_sender ON notes (ip_hash, at);" in schema, str(cols))
+          and "CREATE INDEX IF NOT EXISTS notes_by_sender ON notes (ip_hash, at);" in schema
+          and "CREATE INDEX IF NOT EXISTS notes_by_date ON notes (at);" in schema, str(cols))
     check("136: the Worker allows no CORS, sets no cookie and counts nothing but the notes",
           "access-control" not in worker.lower() and "cookie" not in worker.split("*/", 1)[1].lower()
           and "analytics" not in worker.split("*/", 1)[1].lower()
@@ -353,6 +371,10 @@ def test_feedback(scratch):
           and out["after_refusals"] == 1, str(out["bodies"]))
     check("136: in node, 30 notes an hour from one hashed IP and no more, while another IP still gets through",
           out["thirtieth"] == 30 and out["limited"] == [429, 30] and out["other_ip"] == [200, 31], str(out["limited"]))
+    check("136: the collector returns 429 and a retry time when the daily allowance is used across addresses",
+          out["daily"][:2] == [429, 200] and "daily" in out["daily"][2] and 0 < out["daily"][3] <= 86400,
+          str(out["daily"]))
+    feedback_quota_sql(scratch, schema, out["write"])
     check("136: in node, the notes need the bearer token in the header: none, a wrong one, one in the address or no Bearer are all 401",
           out["auth"] == [401, 401, 401, 401] and out["no_token"] == 401, str(out["auth"]))
     check("136: in node, with the token the newest 200 come back newest first, and never the hash",
@@ -396,3 +418,43 @@ def test_feedback(scratch):
           md.returncode == 0 and "| id | at | text | contact | version | platform | screen | agent |" in written
           and "| 2 | 2026-10-03T17:00:00.000Z | Two lines<br>with a \\| pipe |  | 0.9.0 |" in written
           and "ip_hash" not in written, written[:300])
+
+
+def feedback_quota_sql(scratch, schema, write):
+    """Use concurrent SQLite connections to check the Worker statement at each quota boundary."""
+    from concurrent.futures import ThreadPoolExecutor
+    import sqlite3
+
+    def step(limit, same_sender):
+        path = scratch / f"feedback-quota-{limit}.db"
+        path.unlink(missing_ok=True)
+        with sqlite3.connect(path) as db:
+            db.executescript(schema)
+            db.executemany("INSERT INTO notes (at, text, ip_hash) VALUES (?, ?, ?)", [
+                ("2026-01-01T23:50:00.000Z", "An earlier note", "chosen" if same_sender else f"earlier-{i}")
+                for i in range(limit - 1)
+            ])
+
+        def submit(i, new_day=False):
+            sender = "chosen" if same_sender else f"next-{i}"
+            args = list(write["args"])
+            args[0] = "2026-01-02T00:00:00.000Z" if new_day else "2026-01-01T23:55:00.000Z"
+            since = "2026-01-01T23:00:00.000Z" if new_day else "2026-01-01T22:55:00.000Z"
+            args[7:10] = sender, sender, since
+            if new_day:
+                args[11:13] = "2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z"
+            else:
+                args[11:13] = "2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z"
+            with sqlite3.connect(path, timeout=10) as db:
+                return db.execute(write["sql"], args).rowcount
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            rows = list(pool.map(submit, range(8)))
+        with sqlite3.connect(path) as db:
+            count = db.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+        return sum(rows), count, submit(10, new_day=True) if not same_sender else None
+
+    hour = step(30, same_sender=True)
+    day = step(200, same_sender=False)
+    check("136: competing inserts share the last slot at either limit, and the daily slot resets at midnight UTC",
+          hour == (1, 30, None) and day == (1, 200, 1), str((hour, day)))

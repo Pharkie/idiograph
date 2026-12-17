@@ -171,6 +171,22 @@ def test_ta_demo_recordings(scratch: Path):
            and routes.api_audio({"path": str(ta_books["Juno"]), "sheet": "Initial"})["offset"] == 1.5
            and not (work / "ta" / "Juno" / "Source").exists(), json.dumps(dry))
 
+        request = {"path": str(ipa_books["Juno"]), "sheet": "Initial"}
+        change = routes.api_audio_offset(dict(request, offset=-3))
+        restored = routes.api_audio_offset(dict(request, undo=change["undo"]))
+        ck("409: the offset toast restores the preceding offset", restored["offset"] == 1.5
+           and routes.api_audio(request)["offset"] == 1.5)
+        change = routes.api_audio_offset(dict(request, offset=2))
+        routes.set_audio_offset(ta_books["Juno"], "Initial", 1.5)
+        try:
+            routes.api_audio_offset(dict(request, undo=change["undo"]))
+        except routes.WorkbookError:
+            stale = True
+        else:
+            stale = False
+        ck("409: another window's offset survives a stale Undo", stale and routes.api_audio(request)["offset"] == 1.5)
+        ck("409: no Undo for a no-op", "undo" not in routes.api_audio_offset(dict(request, offset=1.5)))
+
         # ── D. the command line and MCP answer the offset of a thematic analysis demo participant, whose offset file
         # is the IPA demo's, outside its own root, with that file given from the demos' top folder (tademofix)
         import cli

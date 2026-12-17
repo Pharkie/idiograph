@@ -136,8 +136,9 @@ def test_workbook_prev(scratch: Path):
     spare = new_bytes("Another try")
     seen_before = {}
 
-    def cut_seen(path, data, wait=2.0, guard=None, *, before_write=None):
+    def cut_seen(path, data, wait=2.0, guard=None, *, before_write=None, full=False):
         before_write(Path(path).read_bytes())
+        seen_before["full"] = full
         seen_before["copy"] = [p.read_bytes() for p in wb_mod.recovery_files(book)]
         Path(path).write_bytes(data[:len(data) // 3])
         raise KeyboardInterrupt()
@@ -148,6 +149,7 @@ def test_workbook_prev(scratch: Path):
         except KeyboardInterrupt:
             pass
     copy = wb_mod.recovery_copy(book)
+    ck("484: the final workbook write requests a device flush", seen_before.get("full") is True)
     ck("484: the copy was whole and complete before the first byte of the file changed",
        seen_before.get("copy") == [old])
     ck("484: a save cut off part way leaves a torn file and a copy that opens as the old workbook",
@@ -252,7 +254,7 @@ def test_workbook_prev(scratch: Path):
         # An existing recovery folder from a Python version that ignored mkdir's mode.
         folder.mkdir()
 
-    def full(path, data, wait=2.0, guard=None, *, before_write=None):
+    def full(path, data, wait=2.0, guard=None, *, before_write=None, full=False):
         before_write(Path(path).read_bytes())
         Path(path).write_bytes(data[:len(data) // 2])
         raise OSError(errno.ENOSPC, "No space left on device")

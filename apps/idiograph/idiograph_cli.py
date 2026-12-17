@@ -2712,7 +2712,7 @@ def cmd_participant_complete(p: Project, args) -> tuple:
         before = routes.api_complete(dict(body, dry_run=True))
         done = before if args.dry_run else routes.api_complete(dict(body, **asked_by(args)))
     except (WorkbookError, srv.OutsideRoot) as exc:
-        raise cli.Refused(str(exc)) from None
+        raise cli.Refused(str(exc), code=getattr(exc, "code", "")) from None
     except FileNotFoundError:
         raise cli.Refused(i18n.t("cli.said.the_participants_workbook_is_not_there")) from None
     tp = before["timepoint"]
@@ -2744,7 +2744,7 @@ def cmd_participant_progress_aside(p: Project, args) -> tuple:
     try:
         done = routes.api_progress_aside(dict(body, dry_run=True) if args.dry_run else dict(body, **asked_by(args)))
     except (WorkbookError, srv.OutsideRoot) as exc:
-        raise cli.Refused(str(exc)) from None
+        raise cli.Refused(str(exc), code=getattr(exc, "code", "")) from None
     except FileNotFoundError:
         raise cli.Refused(i18n.t("cli.said.the_participants_workbook_is_not_there")) from None
     who = gets_mod.who(b["case"])
@@ -2791,6 +2791,9 @@ def cmd_participant_export(p: Project, args) -> tuple:
            **trashed_of(done), "dry_run": bool(args.dry_run)}
     if notes:
         out.update(notes=done.get("notes", 0), notes_file=done.get("notes_path"))
+        if done.get("notes_trashed"):
+            out["notes_trashed"] = done["notes_trashed"]
+            lines[-1] += replaced_said(False, done["notes_trashed"]["where"])
     return out, lines
 
 
@@ -3336,8 +3339,7 @@ def board_draft(p: Project, args) -> tuple:
     """A board's PET grouping draft in markdown and the statements CSV with its Proposed PET column from the
     same board, both in the participant's `Working/` folder, as the PETs screen's Export writes them (26
     October), through the route's own function, `routes.api_themes_export`, its dry run the route's. Each
-    writes over the file of its name, as the screen's Export does, since the next export writes them again.
-    It changes nothing they made."""
+    earlier file goes to the Trash or the participant's _Archive before its replacement is put in place."""
     given = [flag for flag, on in (("--labels", getattr(args, "labels", None)), ("--not-placed", getattr(args, "not_placed", False)),
                                    ("--set-aside", getattr(args, "binned", False)),
                                    ("--for-sending", getattr(args, "for_sending", False)),
@@ -4618,7 +4620,36 @@ def revision_by(board: dict, rid: str) -> dict:
 
 
 def revision_line(r: dict) -> str:
-    return f"  {r['id']}  {themes.when_said(r['at'])}  {r['name'] or ('Automatic' if r['auto'] else i18n.t('cli.revision_line.no_name'))}"
+    actor = history_actor_line(r.get("actor"))
+    name = r["name"] or ("Automatic" if r["auto"] else i18n.t("cli.revision_line.no_name"))
+    return f"  {r['id']}  {themes.when_said(r['at'])}  {name}" + (f" · {actor}" if actor else "")
+
+
+def history_actor_line(actor: dict | None) -> str:
+    if not actor:
+        return ""
+    name = actor["name"]
+    if actor["by"] == "agent":
+        return i18n.t("themes.history.agent_named", name=name) if name else i18n.t("themes.history.agent")
+    return name
+
+
+def board_history_lines(metadata: dict, revisions: list[dict]) -> list[str]:
+    lines = []
+    for field in ("created", "updated"):
+        status = metadata.get(field)
+        if not status:
+            continue
+        actor = history_actor_line(status.get("actor"))
+        lines.append(f"{i18n.t('themes.history.' + field)}: {status['at']}" + (f" · {actor}" if actor else ""))
+    if metadata.get("from"):
+        lines.append(f"{i18n.t('themes.history.from')}: {metadata['from']}")
+    lines.append(i18n.t("themes.history.board_revisions"))
+    lines += [revision_line(r) for r in revisions if r.get("scope") != "source"] or [i18n.t("cli.said.none_yet_one_is_kept_every")]
+    source = [revision_line(r) for r in revisions if r.get("scope") == "source"]
+    if source:
+        lines += [i18n.t("themes.history.source_changes"), *source]
+    return lines
 
 
 def stamp_pets(book: Path, vid: str, rid: str | None, args, changed: bool) -> None:
@@ -4685,9 +4716,10 @@ def cmd_board_history(p: Project, args) -> tuple:
     name, vid = str(board.get("name")), str(board.get("id"))
     listed = themes.history_list(board)
     if not getattr(args, "revision", None):
+        metadata = themes.board_metadata(board)
         lines = [i18n.t("cli.board_history.s_history_on_newest_first", name=name, case=b['case'], revisions=i18n.t("cli.n.revision", n=len(listed)))]
-        lines += [revision_line(r) for r in listed] or [i18n.t("cli.said.none_yet_one_is_kept_every")]
-        return {"case": b["case"], "board": vid, "name": name, "history": listed}, lines
+        lines += board_history_lines(metadata, listed)
+        return {"case": b["case"], "board": vid, "name": name, "metadata": metadata, "history": listed}, lines
     revision = revision_by(board, args.revision)
     try:
         themes.board_op(book, "view", {"id": vid, "revision": revision["id"]}, case_name(book))
@@ -5797,6 +5829,27 @@ def run_stickies(landed: dict, ops: list, refs: dict, resolve, problems: list, h
     return landed, said, out
 
 
+def mark_agent_notes(before: dict, board: dict, sticky_ops: list[dict], participant_ops=()) -> None:
+    """Mark the notes the agent just made or changed, keeping earlier marks and skipping no-op edits."""
+    was = {str(n["id"]): n for n in before.get("notes") or [] if isinstance(n, dict) and n.get("id")}
+    now = {n["id"]: n for n in board.get("notes") or []}
+    fields = {"sticky_text": ("text",), "sticky_colour": ("colour",), "sticky_move": ("in", "x", "y")}
+    for op in sticky_ops:
+        nid = op["id"]
+        old, note = was.get(nid, {}), now.get(nid)
+        kind = op["op"]
+        if note and (kind == "sticky_make" or any(old.get(key) != note.get(key) for key in fields.get(kind, ()))):
+            note["agent_note"] = True
+    before_cards = before.get("cards") if isinstance(before.get("cards"), dict) else {}
+    for op in participant_ops:
+        key = op["key"]
+        now_card = board["cards"].get(key)
+        old_card = before_cards.get(key)
+        old_text = old_card.get("text") if isinstance(old_card, dict) else None
+        if now_card and op["op"] in ("participant_note_add", "participant_note_text") and now_card["text"] != old_text:
+            now_card["agent_note"] = True
+
+
 def spacing_edits(board: dict, applied: list, stickies: list = ()) -> set:
     """The `(label id, key)` of each retitle, note and describe, and the `(note id, "text")` of each `sticky_text`, of a change that alters the spacing of the words the file
     holds and nothing else, as `themes.spaces_untouched` takes them, so the change stands as it was asked (idg-2dz). A
@@ -5823,6 +5876,14 @@ def spacing_edits(board: dict, applied: list, stickies: list = ()) -> set:
             if raw.replace("\r\n", "\n").replace("\r", "\n").strip() != a["text"] and themes.sticky_words(raw) == a["text"]:
                 out.add((str(a["id"]), "text"))
     return out
+
+
+def spacing_said(applied: list, sticky_said: list, respaced: set) -> tuple[list, list]:
+    notes = {i18n.t("cli.sticky.text_same", id=nid): i18n.t("cli.sticky.text_spacing", id=nid)
+             for nid, key in respaced if key == "text"}
+    words = [dict(a, respaced=True) if a.get("op") == "retitle" and (str(a.get("label")), "label") in respaced else a
+             for a in applied]
+    return words, [notes.get(line, line) for line in sticky_said]
 
 
 def cmd_board_apply(p: Project, args) -> tuple:
@@ -5897,13 +5958,7 @@ def cmd_board_apply(p: Project, args) -> tuple:
         # a reader folds every run of spaces, so the writing of the whole board must not: each label and sticky note the
         # change did not touch keeps the spacing the file holds, and a change of the spacing alone stands (idg-2dz)
         respaced = spacing_edits(board, applied, sticky_out)
-        # a sticky note whose words read as before but whose spacing the file closes up is not "left as it was"
-        for nid in [k for k, key in respaced if key == "text"]:
-            sticky_said = [i18n.t("cli.sticky.text_spacing", id=nid) if x == i18n.t("cli.sticky.text_same", id=nid) else x
-                           for x in sticky_said]
-        # and a retitle that restates a title as shown closes up its spacing, which the answer says
-        words = [dict(a, respaced=True) if a.get("op") == "retitle" and (str(a.get("label")), "label") in respaced else a
-                 for a in words]
+        words, sticky_said = spacing_said(words, sticky_said, respaced)
         landed, ordered = run_orders(landed, orders, refs, lambda name: statement_key(name, read, keys), sids, problems)
         titles = lambda k: (f"'{next(g['label'] for g in landed['groups'] if g['id'] == k)}'"
                             if any(g["id"] == k for g in landed["groups"]) else pair(k, sids))
@@ -5918,10 +5973,14 @@ def cmd_board_apply(p: Project, args) -> tuple:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
         # what the change left nearer than the margin to what it touched makes way, as a drop makes it on the
         # canvas, so a board an agent leaves has no card over another and none over a frame (31 October)
-        themes.settle_change(followed, landed, lead=[m["id"] for m in label_aside if m["op"] == "put_back"])
+        themes.settle_change(followed, landed)
         # and every place on the board reads as it did, but where an order or a tool set it, what came in from
         # elsewhere reading last, in the order the change named it (agentorder, 10 November 2026)
         landed, _kept = themes.keep_order(followed, landed, wanted, named_in(plain))
+        # A returned label makes room after order is kept, so it can move clear of the occupied spot.
+        back_labels = [m["id"] for m in label_aside if m["op"] == "put_back"]
+        if back_labels:
+            themes.settle_change(landed, landed, returned=back_labels)
         # a note held with an end or a line break the reader never saw is the same words, so it is not a change of its own
         shown = lambda notes: json.dumps([dict(n, text=themes.sticky_words(n.get("text"))) for n in notes or [] if isinstance(n, dict)], sort_keys=True)
         stuck = shown(landed.get("notes")) != shown(followed.get("notes"))
@@ -5955,6 +6014,8 @@ def cmd_board_apply(p: Project, args) -> tuple:
         boards = themes.boards_of(data)
         made = themes.add_revision(board, name=revision, at=when)
         made["made"] = mark(args, when)
+        if made["made"]["by"] == "agent":
+            mark_agent_notes(board, landed, sticky_out)
         state = themes.state_of(landed)
         for key in themes.STATE_OPTIONAL:
             board.pop(key, None)
@@ -6848,10 +6909,12 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         before_notes = json.loads(json.dumps(landed))
         landed, sticky_said, sticky_out = run_stickies(landed, stickying, refs, lambda name: name if name in landed["cards"] else None,
                                                        problems, gets_mod.card_height)
+        respaced = spacing_edits(board, applied, sticky_out)
+        words, sticky_said = spacing_said(applied, sticky_said, respaced)
         stuck = json.dumps(landed.get("notes") or [], sort_keys=True) != json.dumps(before_notes.get("notes") or [], sort_keys=True)
         back_labels = [m["id"] for m in label_aside if m["op"] == "put_back"]
         if (stuck or back_labels) and not problems:
-            themes.settle_change(before_notes, landed, gets_mod.card_height, lead=back_labels)
+            themes.settle_change(before_notes, landed, gets_mod.card_height, returned=back_labels)
         if problems:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
         landed, ordered = run_orders(landed, orders, refs, lambda name: name if name in landed["cards"] else None, {},
@@ -6880,7 +6943,7 @@ def cmd_gets_apply(p: Project, args) -> tuple:
             raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
         pn_changed = any(r["changed"] for r in pn_out)
         if (not structural and not brought and not alsos and not aside_said and not any(o["moved"] for o in ordered) and not arranged
-                and not laid and not stuck and not pn_changed and not rows_changed):
+                and not laid and not stuck and not pn_changed and not rows_changed and not respaced):
             text = (i18n.t("cli.gets_apply.nothing_to_change_every_pet_and", name=kept['name'])
                     if arranges and not loose else
                     i18n.t("cli.said.nothing_to_change_already_reads_that", name=kept['name']))
@@ -6888,7 +6951,7 @@ def cmd_gets_apply(p: Project, args) -> tuple:
         parts = bring_in_said(brought, landed)
         parts += also_said(alsos, landed)
         parts += pn_said(pn_out, landed)
-        parts += [themes_ai.change_line(applied, start)] if applied else []
+        parts += [themes_ai.change_line(words, start)] if words else []
         parts += aside_said
         parts += sticky_said
         parts += row_said(row_out)
@@ -6940,8 +7003,11 @@ def cmd_gets_apply(p: Project, args) -> tuple:
                     "also": also_out, "n_also": len(also_out),
                     "stickies": sticky_out, "participant_notes": pn_out, "rows": row_out,
                     "said": text, "revision": revision, "made_file": made_file}, [text]
+        landed = themes.spaces_untouched(landed, board, respaced)
         made = gets_mod.table_kept(themes.add_revision(board, name=revision, at=when), data)
         made["made"] = mark(args, when)
+        if made["made"]["by"] == "agent":
+            mark_agent_notes(board, landed, sticky_out, pn_out)
         state = themes.state_of(landed)
         for key in ("notes", "ai", "quoted", "cut"):
             board.pop(key, None)
@@ -7449,9 +7515,10 @@ def cmd_gets_history(p: Project, args) -> tuple:
     name, vid = str(board.get("name")), str(board.get("id"))
     listed = themes.history_list(board)
     if not getattr(args, "revision", None):
+        metadata = themes.board_metadata(board)
         lines = [i18n.t("cli.gets_history", name=name, n=len(listed))]
-        lines += [revision_line(r) for r in listed] or [i18n.t("cli.said.none_yet_one_is_kept_every")]
-        return {"board": vid, "name": name, "history": listed}, lines
+        lines += board_history_lines(metadata, listed)
+        return {"board": vid, "name": name, "metadata": metadata, "history": listed}, lines
     revision = revision_by(board, args.revision)
     viewed = gets_board_op(p, "view", {"id": vid, "revision": revision["id"]})
     state = dict(revision["state"], id=vid, name=name)
@@ -8750,7 +8817,7 @@ def cmd_turn_edit(p: Project, args) -> tuple:
         lines = [i18n.t("cli.turn_edit.done_words", where=where)]
     if done["dropped"]:
         lines.append(i18n.t("cli.turn_edit.dropped_its_words_gone", highlights=i18n.t("cli.n.highlight", n=len(done['dropped']))) + ", ".join(f'"{d}"' for d in done["dropped"]) + ".")
-    # a copy that did not take the quotes' new spans reads the participant as changed until `copies refresh`, which the page's
+    # a copy that did not follow the edit's spans or timecodes reads the participant as changed until `copies refresh`, which the page's
     # line leaves to its button, so an agent's answer names the op, as `turn write` does (idg-v0y)
     if (done.get("copies") or {}).get("failed"):
         hint = i18n.t("cli.turn_edit.copies_refresh_hint", case=b["case"])

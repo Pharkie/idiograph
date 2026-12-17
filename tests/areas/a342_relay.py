@@ -336,6 +336,7 @@ def test_relay(scratch: Path):
           "SHA-256, as the relay checks, and its device id is the first 16 bytes of the key's SHA-256",
           verified and one.device == hashlib.sha256(one.public_key).hexdigest()[:32]
           and one._headers("GET", "/a", rt.EMPTY)["X-Nonce"] != head["X-Nonce"])
+    close_handshake(rt, one)
 
     node = shutil.which("node")
     folder = miniflare_folder()
@@ -410,7 +411,7 @@ def test_relay(scratch: Path):
 TEST_LIMITS = {"blob": 300_000, "dayBytes": 1_000_000, "dayFiles": 800_000, "waiting": 600_000, "dayMessages": 30,
                "waitingMessages": 250_000, "smallWaiting": 50_000, "ceilingBlobs": 2_000_000,
                "ceilingMessages": 50_000_000, "projectsPerDay": 7, "projectsPerIp": 3, "invitesPerProject": 3,
-               "filesPerDay": 6, "relayFilesPerDay": 6, "fetchesPerFile": 3}
+               "filesPerDay": 6, "relayFilesPerDay": 7, "fetchesPerFile": 3}
 # and for the run of the alarms: in seconds, keeping nothing, a project idle at once, every message reported, and a
 # ceiling for messages a few kilobytes high
 ALARM_LIMITS = {"keepDays": 0, "orphanDays": 0, "idleDays": 0, "alarmEvery": 6, "report": 0, "ceilingMessages": 5_000,
@@ -669,6 +670,53 @@ def closed_soon(sock, wait: float = 3.0) -> bool:
     return not data or (data[0] & 0x0F) == 8
 
 
+def close_handshake(rt, relay) -> None:
+    """Check both directions of the close handshake against a local socket peer."""
+    import base64
+    import struct
+
+    for stopping in (True, False):
+        client, peer = socket.socketpair()
+        with client, peer:
+            ready = threading.Event()
+            live = rt._Live(relay, "0" * 32, ready.set)
+            live._open = lambda: client
+            peer.settimeout(3)
+            live.start()
+            stop = None
+            try:
+                request = b""
+                while b"\r\n\r\n" not in request:
+                    chunk = peer.recv(4096)
+                    assert chunk
+                    request += chunk
+                key = re.search(rb"(?im)^Sec-WebSocket-Key: (\S+)", request)[1]
+                accept = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+                peer.sendall(b"HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+                assert ready.wait(3)
+                payload = struct.pack(">H", 1001) if stopping else struct.pack(">H", 4004) + b"deleted"
+                close_frame = bytes([0x88, len(payload)]) + payload
+                if stopping:
+                    stop = threading.Thread(target=live.stop)
+                    stop.start()
+                else:
+                    peer.sendall(close_frame)
+                with peer.makefile("rb") as incoming:
+                    received = incoming.read(2)
+                    masked = incoming.read(4 + len(payload))
+                decoded = bytes(c ^ masked[i % 4] for i, c in enumerate(masked[4:]))
+                if stopping:
+                    peer.sendall(close_frame)
+                check("342: the listener sends a masked close frame when stopped" if stopping
+                      else "342: the listener replies to the relay's close frame with its code",
+                      received == bytes([0x88, 0x80 | len(payload)]) and decoded == payload,
+                      str((received, decoded)))
+            finally:
+                if stop:
+                    stop.join(6)
+                live.stop()
+
+
 def made_from(rt, relay, ip: str) -> str:
     """A project made with the address the relay counts it by, as Cloudflare would set it."""
     body = json.dumps({"key": rt.b64url(relay.public_key)}).encode()
@@ -790,12 +838,14 @@ def limits(rt, Ed25519PrivateKey, url: str, old: dict) -> dict:
     # a file put with its message, fetched by one computer only so often (the abuse plan's M5)
     a._call("POST", f"/p/{p}/messages?blob={b3}", os.urandom(300))
     fetches = [refused(lambda: b.get_blob(p, b3)) for _ in range(4)]
-    # files counted by number, an empty one too, never handed back: b1, the refused upload, b2 and b3 are four of six
-    empties = [put("e" + os.urandom(12).hex(), 0) for _ in range(3)]
-    check("342: one computer fetches a file only so many times, and a project puts only so many files a day, an "
-          "empty one counted and a refused upload's number never handed back",
+    # b1, the refused upload, b2 and b3 used four of the six places. An empty request never reaches storage.
+    empty = put("e" + os.urandom(12).hex(), 0)
+    small_files = [put("e" + os.urandom(12).hex(), 100) for _ in range(3)]
+    check("342: one computer fetches a file only so many times, empty uploads are refused, and a failed upload "
+          "still uses a place in the project's daily file count",
           fetches == [(0, "taken")] * 3 + [(429, "fetched too often")]
-          and empties == [(0, "taken"), (0, "taken"), (429, "project files today")], f"{fetches} {empties}")
+          and empty == (400, "empty")
+          and small_files == [(0, "taken"), (0, "taken"), (429, "project files today")], f"{fetches} {empty} {small_files}")
 
     # a refused call writes no nonce, so the same call sent once its refusal has gone is taken, and only once
     body = os.urandom(10_000)
@@ -861,11 +911,12 @@ def limits(rt, Ed25519PrivateKey, url: str, old: dict) -> dict:
     r_lead, r_other = (rt.RelayTransport(Ed25519PrivateKey.generate(), url) for _ in range(2))
     r = made_from(rt, r_lead, "198.51.100.9")
     r_lead.set_devices(r, [r_lead.public_key, r_other.public_key])
-    relay_day = refused(lambda: r_lead.put_blob(r, "r" + os.urandom(12).hex(), os.urandom(1_000)))
     old_big = refused(lambda: lead.put_blob(project, "q" + os.urandom(12).hex(), os.urandom(1_200_000), 10 ** 9))
-    check("342: the relay as a whole takes only so many files a day, refused in a word of its own, and the project made "
-          "before the relay was open is never refused by it",
-          relay_day == (503, "files today") and old_big == (0, "taken"), f"{relay_day} {old_big}")
+    old_extra = refused(lambda: lead.put_blob(project, "r" + os.urandom(12).hex(), os.urandom(1_000)))
+    old_empty = refused(lambda: lead.put_blob(project, "e" + os.urandom(12).hex(), b""))
+    check("342: a pilot project uses the shared daily file count and refuses empty uploads",
+          old_big == (0, "taken") and old_extra == (503, "files today") and old_empty == (400, "empty"),
+          f"{old_big} {old_extra} {old_empty}")
     c = rt.RelayTransport(Ed25519PrivateKey.generate(), url)
     q = made_from(rt, c, "198.51.100.7")
     c.set_devices(q, [c.public_key, rt.RelayTransport(Ed25519PrivateKey.generate(), url).public_key])
@@ -907,7 +958,7 @@ def limits(rt, Ed25519PrivateKey, url: str, old: dict) -> dict:
           and (rows.get(project) or {}).get("made_open") is False
           and (rows.get(project) or {}).get("files") == 3 * 1024 * 1024 + 1_200_000
           and (rows.get(p) or {}).get("made_open") is True and usage.get("made_today") == 7
-          and usage.get("invites_opened_today") == 3 and usage.get("files_today") == 6
+          and usage.get("invites_opened_today") == 3 and usage.get("files_today") == 7
           and usage.get("made_from_addresses") == 5
           and deleted[0] == 200 and deleted[1].get("files", 0) >= 1 and p not in after_delete and project in after_delete
           and shut == (404, "no project"),

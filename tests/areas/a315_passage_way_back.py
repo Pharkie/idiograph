@@ -108,7 +108,7 @@ def test_passage_way_back(scratch):
     line = lambda src, start: start + src.split(start, 1)[1].split("\n", 1)[0] if start in src else ""
     pieces = [HARNESS, line(tjs, "const TH_NO_PASSAGE = "), line(djs, "const NO_PASSAGE_LINE = ")]
     pieces += [whole(tjs, n) for n in ("thIsStatement", "thLineOf", "thToPassage")]
-    pieces += [whole(djs, n) for n in ("openPassage", "esStep")]
+    pieces += [whole(djs, n) for n in ("openParticipantData", "openPassage", "esStep")]
     script = scratch / "passage-way-back-315.js"
     script.write_text(support.i18n_js() + "\n".join(pieces + [SCENARIO]), encoding="utf-8")
     run = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8", timeout=60)

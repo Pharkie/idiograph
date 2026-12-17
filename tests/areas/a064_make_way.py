@@ -21,7 +21,7 @@ def test_make_way(scratch):
           move.index("const hit = thTargetAt(e.clientX, e.clientY);") < move.index("thWay(d, hit);") < move.index("thPlace(d);")
           and alt.index("const hit = thTargetAt(") < alt.index("thWay(d, hit);") < alt.index("thPlace(d);")
           and "d.home = thWayHome(TH.v, d.moving, d.nest, hit, d.alt);" in fn("thWay")
-          and "thPreview(TH.v, thSize, d, d.home);" in fn("thWay"))
+          and "thPreview(TH.v, thSize, d, d.home, true);" in fn("thWay"))
     # since 18 October a drop is told by the title strip under the pointer, and by the body (area 188, area 312)
     check("172: a drop is told by the title strip or the body under the pointer, never by a card of a theme",
           "el.closest('.th-label')" in fn("thTargetAt") and "thFrameAt(" not in fn("thTargetAt")
@@ -125,3 +125,12 @@ globalThis.say = () => {};
                   o["bin"] == [None, 0, [0, 0]] and o["locked"] == 0, str(o["bin"]))
             check("172: in node, a slide runs 160 ms eased out from where it shows, and with reduced motion is there at once",
                   o["slide"] == [0, True, 100, True, 100, True], str(o["slide"]))
+            check("64: a row springs slightly beyond its target, reaches it in 240 ms, and skips motion when requested",
+                  o["spring"] == [0, True, 100, True, 100, True], str(o["spring"]))
+            note = o["lastNotePreview"]
+            check("64: the last note previews the parent row without committing its move or clearing the child",
+                  note["target"] == "g1" and note["moved"] == ["a:1:0", "b:1:0"]
+                  and note["held"] == {"parent": "g2", "child": True, "selected": True, "inspected": "g2"}
+                  and note["preview"] == note["final"] == [[350, 145], [440, 145], [650, 145]]
+                  and note["gone"] == ["g2"] and note["parent"] == "g1" and not note["clashes"]
+                  and not note["selected"] and note["inspected"] is None, str(note))

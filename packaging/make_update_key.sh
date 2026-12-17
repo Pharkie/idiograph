@@ -21,6 +21,7 @@
 # Two switches for its checks alone (areas 173 and 175): IDIOGRAPH_KEYCHAIN_STUB names a folder that
 # stands in for the Keychain, and IDIOGRAPH_TAURI_CLI the Tauri CLI, its tauri.js or a program. Without
 # the second, npx fetches the CLI at the version every build uses.
+# IDIOGRAPH_KEY_PYTHON can name the Python interpreter. The checkout's venv is used when present.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 
@@ -59,6 +60,16 @@ if held "$KEY_ITEM" || held "$PASSWORD_ITEM"; then
     exit 1
 fi
 
+key_python=${IDIOGRAPH_KEY_PYTHON:-}
+if [ -z "$key_python" ]; then
+    key_python="$HERE/../.venv/bin/python"
+    [ -x "$key_python" ] || key_python=python3
+fi
+if ! "$key_python" -c 'from hashlib import scrypt' >/dev/null 2>&1; then
+    echo "Making the update key requires Python with hashlib.scrypt. Set IDIOGRAPH_KEY_PYTHON to a Python with OpenSSL." >&2
+    exit 1
+fi
+
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/idiograph-key.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -73,7 +84,7 @@ case "${IDIOGRAPH_TAURI_CLI:-}" in
     *.js) set -- node "$IDIOGRAPH_TAURI_CLI" "$@" ;;
     *) set -- "$IDIOGRAPH_TAURI_CLI" "$@" ;;
 esac
-if ! python3 "$HERE/key_prompt.py" "$work/password" "$@" > "$work/generate.log" 2>&1; then
+if ! "$key_python" "$HERE/key_prompt.py" "$work/password" "$@" > "$work/generate.log" 2>&1; then
     echo "Tauri's CLI did not make the key. Its words, with no key in them:" >&2
     sed -E 's/[A-Za-z0-9+\/=]{40,}/<key>/g' "$work/generate.log" >&2
     exit 1
@@ -83,7 +94,7 @@ if [ ! -s "$work/update.key" ] || [ ! -s "$work/update.key.pub" ]; then
     exit 1
 fi
 # the key sealed under the password made here, never one made with none, and its public half its own
-if ! python3 "$HERE/key_prompt.py" --opens "$work/update.key" "$work/password" "$work/update.key.pub"; then
+if ! "$key_python" "$HERE/key_prompt.py" --opens "$work/update.key" "$work/password" "$work/update.key.pub"; then
     exit 1
 fi
 

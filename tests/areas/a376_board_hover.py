@@ -5,8 +5,8 @@ into a PET or a sub-PET or out of it. In WebKit, the Mac window's engine, a labe
 their opacity, which WebKit runs on a layer of its own, and while the fade ran it drew the whole board as a layer too,
 the canvas's zoom and its offset of a fraction of a pixel laid over it whole. Here, in WebKit through
 packaging/wk_shot.swift, on the demo's Juno board served by the app's own handler, at Text sizes 100% and 110%, the
-pointer going into a PET's label, a sub-PET's and the empty inside of a frame and out again moves no box, changes no
-outline's width and makes no layer, and the old fade put back on the same board makes one, so the watch can see it.
+pointer going into a PET's label, a sub-PET's, a frame's empty inside or its resize grip and out again moves no box,
+changes no outline's width and makes no layer. The old fade put back on the same board makes one, so the watch can see it.
 """
 from __future__ import annotations
 
@@ -63,6 +63,17 @@ window.__bh = {
     this.last = l;
     return this.chain.includes(l) ? 'label' : 'missed';
   },
+  grip() {
+    for (const g of document.querySelectorAll('#th-world .th-grip')) {
+      const b = g.getBoundingClientRect();
+      const x = Math.round(b.left + b.width / 2), y = Math.round(b.top + b.height / 2);
+      if (document.elementFromPoint(x, y) !== g) continue;
+      this.last = g;
+      this.gripColour = getComputedStyle(g).color;
+      return this.at(x, y);
+    }
+    return 'missed';
+  },
   // the stage itself under the point: away from everything, or a frame's empty inside below its label
   empty(box) {
     for (let y = box.bottom - 3; y > box.top + 4; y -= 2) for (let x = box.left + 4; x < box.right - 4; x += 3) {
@@ -95,7 +106,7 @@ window.__bh = {
   inFrame() { return this.empty(document.querySelector('#th-world .th-frame').getBoundingClientRect()); },
   boxes() {
     const out = {};
-    document.querySelectorAll('#th-world .th-label, #th-world .th-frame, #th-world .th-card, #th-world .th-badge, #th-stage').forEach((e, i) => {
+    document.querySelectorAll('#th-world .th-label, #th-world .th-frame, #th-world .th-card, #th-world .th-badge, #th-world .th-grip, #th-stage').forEach((e, i) => {
       const b = e.getBoundingClientRect(), cs = getComputedStyle(e);
       out[i] = [b.left, b.top, b.width, b.height, cs.borderTopWidth, cs.borderLeftWidth, cs.borderBottomWidth, cs.outlineWidth].join(' ');
     });
@@ -107,6 +118,10 @@ window.__bh = {
   after() {
     const now = this.boxes();
     const moved = Object.keys(this.s0).filter((k) => now[k] !== this.s0[k]).length;
+    if (this.last?.matches('.th-grip')) {
+      const style = getComputedStyle(this.last);
+      return `${moved} ${style.cursor} ${style.color !== this.gripColour ? 'bright' : 'resting'}`;
+    }
     const del = this.last && this.last.querySelector('.th-del');
     return `${moved} ${del && getComputedStyle(del).color !== 'rgba(0, 0, 0, 0)' ? 'shown' : 'hidden'}`;
   },
@@ -125,7 +140,7 @@ SUB = "#th-world .th-label:not(.upper)"
 
 def test_board_hover(scratch):
     print("\n376. The PETs canvas still under the pointer, 13 November: in WebKit at 100% and 110%, into a PET's label, a "
-          "sub-PET's and a frame's empty inside and out again, no box moved, no outline's width changed, no layer made")
+          "sub-PET's, a frame's empty inside and its resize grip and out again, no box moved, no outline's width changed, no layer made")
     import platform
     import threading
     import locks
@@ -163,12 +178,17 @@ def test_board_hover(scratch):
     for zoom in (1.0, 1.1):
         # the pointer away, then the page at rest before the boxes are first read, never a fixed wait alone
         rests.append(len(steps))
-        steps += [{"size": [1587, 1234], "zoom": zoom, "js": "(async () => `${__bh.away()} ${await __bh.settle()}`)()", "wait": 100},
+        steps += [{"size": [1587, 1234], "zoom": zoom,
+                   "js": "(async () => { TH.view.x = Math.round(TH.view.x) + 0.375; TH.view.y = Math.round(TH.view.y) + 0.625; "
+                         "thView(); return `${__bh.away()} ${await __bh.settle()}`; })()", "wait": 100},
                   {"js": "(__bh.s0 = __bh.boxes(), Object.keys(__bh.s0).length)", "wait": 50}]
-        for where, move in (("a PET's label", f"__bh.on({json.dumps(PET)})"), ("a sub-PET's label", f"__bh.on({json.dumps(SUB)})"),
-                            ("a frame's empty inside", "__bh.inFrame()")):
-            for way, js in (("into " + where, move), ("out of " + where, "__bh.away()")):
-                rounds.append((zoom, way, len(steps), len(steps) + 1))
+        for where, move, hit, on, off in (
+                ("a PET's label", f"__bh.on({json.dumps(PET)})", "label", "0 shown", "0 hidden"),
+                ("a sub-PET's label", f"__bh.on({json.dumps(SUB)})", "label", "0 shown", "0 hidden"),
+                ("a frame's empty inside", "__bh.inFrame()", "stage", "0 hidden", "0 hidden"),
+                ("a frame's resize grip", "__bh.grip()", "th-grip", "0 nwse-resize bright", "0 nwse-resize resting")):
+            for way, js, target, after in (("into " + where, move, hit, on), ("out of " + where, "__bh.away()", "stage", off)):
+                rounds.append((zoom, way, len(steps), len(steps) + 1, target, after))
                 steps += [{"js": js, "wait": 0, "layers": WATCH}, {"js": "__bh.after()", "wait": 0}]
     control = len(steps) + 2
     rests.append(len(steps))
@@ -203,18 +223,17 @@ def test_board_hover(scratch):
                     into[int(line[len(head):line.index(":")])] = json.loads(line[line.index(":") + 2:])
                 except ValueError:
                     pass
-    if ran.returncode == 0 and all(layers.get(i) is None for _, _, i, _ in rounds) and layers.get(control) is None:
+    if ran.returncode == 0 and all(layers.get(i) is None for _, _, i, _, _, _ in rounds) and layers.get(control) is None:
         skip("376: the PETs canvas's layers under the pointer", "this WebKit does not describe its layers")
         return
-    seen = [(zoom, way, said.get(i), layers.get(i), said.get(j)) for zoom, way, i, j in rounds]
-    on_label = lambda way: way.startswith("into") and "label" in way
-    still = [s for s in seen if s[3] and s[3]["most"] == s[3]["least"] and s[2] == ("label" if on_label(s[1]) else "stage")
-             and s[4] == ("0 shown" if on_label(s[1]) else "0 hidden")]
-    check("376: in WebKit at 100% and 110%, the pointer going into a PET's label, a sub-PET's and a frame's empty inside "
-          "and out of each moves no box on the board, changes no outline's width and makes no layer, so nothing is drawn "
-          "again, and a label under it shows its controls", ran.returncode == 0 and len(seen) == 12 and len(still) == 12
+    failed = [(zoom, way, said.get(i), layers.get(i), said.get(j)) for zoom, way, i, j, target, after in rounds
+              if not layers.get(i) or layers[i]["most"] != layers[i]["least"] or said.get(i) != target or said.get(j) != after]
+    check("376: in WebKit at 100% and 110%, the pointer going into a PET's label, a sub-PET's, a frame's empty inside "
+          "or its resize grip and out of each moves no box on the board, changes no outline's width and makes no layer. "
+          "A label shows its controls and the grip brightens under the resize cursor",
+          ran.returncode == 0 and not failed
           and all(said.get(i) == "stage still" for i in rests),
-          f"{[s for s in seen if s not in still]} {[said.get(i) for i in rests]} {ran.stdout[:400]} {ran.stderr[-300:]}")
+          f"{failed} {[said.get(i) for i in rests]} {ran.stdout[:400]} {ran.stderr[-300:]}")
     old = layers.get(control) or {}
     if os.environ.get("GITHUB_ACTIONS") and old and old.get("most") == old.get("least"):
         # GitHub's Mac runner has no GPU, and its WebKit draws the old fade without a layer of its own, so its watch

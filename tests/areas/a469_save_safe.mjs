@@ -280,7 +280,7 @@ try {
       S.dirty = false;
       const sent = window.fetch;
       const row = current();
-      const other = S.flat.find((r) => r !== row && r.sheet === row.sheet);
+      const other = S.flat.find((r) => r.i > row.i && r.sheet === row.sheet && !r.other);
       let release;
       const gate = new Promise((r) => { release = r; });
       const bodies = [];

@@ -26,6 +26,8 @@ review shots of the layout not shipped.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import html
 import json
 import posixpath
@@ -343,6 +345,22 @@ def outputs(site: Path = SITE, text: str | None = None, version: str | None = No
     return out
 
 
+def headers(pages):
+    """Authorize just the inline scripts in the generated pages, including the changing navigation dates."""
+    hashes = sorted({"'sha256-" + base64.b64encode(hashlib.sha256(code.encode()).digest()).decode() + "'"
+                     for html_page in pages.values()
+                     for code in re.findall(r"<script\b[^>]*>(.*?)</script>", html_page, re.S | re.I) if code.strip()})
+    return ("/*\n"
+            "  Strict-Transport-Security: max-age=31536000\n"
+            "  X-Content-Type-Options: nosniff\n"
+            "  Referrer-Policy: strict-origin-when-cross-origin\n"
+            "  Permissions-Policy: camera=(), microphone=(), geolocation=()\n"
+            "  Content-Security-Policy: default-src 'self'; script-src 'self' " + " ".join(hashes) +
+            "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'self'\n"
+            "/.well-known/security.txt\n  Content-Type: text/plain; charset=utf-8\n")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Write the website's What's new and manual from docs/")
     ap.add_argument("--check", action="store_true", help="write nothing; exit 1 naming each file that differs")
@@ -358,11 +376,14 @@ def main(argv=None) -> int:
         if dest.resolve() == SITE.resolve():
             raise SystemExit("--out is for a copy, never site/holding itself")
         shutil.copytree(SITE, dest, dirs_exist_ok=True)
-        for path, content in outputs(dest, layout=args.layout, updates=args.updates_form or None).items():
+        pages = outputs(dest, layout=args.layout, updates=args.updates_form or None)
+        pages[dest / "_headers"] = headers(pages)
+        for path, content in pages.items():
             path.write_text(content, encoding="utf-8", newline="\n")
         print(f"WHATS-NEW: copy in {dest}, layout {args.layout}" + (", the updates form on" if args.updates_form else ""))
         return 0
     files = outputs(layout=args.layout)
+    files[SITE / "_headers"] = headers(files)
     stale = [p for p, content in files.items()
              if not p.is_file() or p.read_text(encoding="utf-8") != content]
     if args.check:

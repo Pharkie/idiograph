@@ -30,6 +30,7 @@ the carry over it, so WebKit no longer lifts the whole board into a layer of its
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -97,6 +98,10 @@ window.__bd = {
       pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: 1 });
   },
   sleep(ms) { return new Promise((r) => setTimeout(r, ms)); },
+  async settled(carry) {
+    const end = performance.now() + 4000;
+    while (carry?.childElementCount && performance.now() < end) await this.sleep(25);
+  },
   // a card in a PET as near the canvas's middle as leaves room to swing `amp` either way
   pick(amp) {
     const sb = document.getElementById('th-stage').getBoundingClientRect();
@@ -172,7 +177,7 @@ window.__bd = {
     thDragCancel();
     TH.press = null;
     // what Esc eases back is drawn in the carry while it eases (pickup), so the carry is read once that is done
-    await this.sleep(400);
+    await this.settled(carry);
     const carryLeft = carry ? carry.childElementCount : -1;
     const d = [];
     for (let i = 1; i < frames.length; i += 1) if (frames[i] > t0 + 100) d.push(frames[i] - frames[i - 1]);
@@ -209,14 +214,21 @@ window.__bd = {
     stage.dispatchEvent(this.pe('pointerup', p.x + 36, p.y + 12));
     TH.press = null;
     const carry = document.getElementById('th-carry');
-    await this.sleep(60);
-    const easing = carry ? carry.querySelectorAll('.th-card, .th-label').length : -1;
-    await this.sleep(500);
+    let easing = -1;
+    if (carry) {
+      easing = 0;
+      const motion = new MutationObserver(() => {
+        easing = Math.max(easing, carry.querySelectorAll('.th-card.easing, .th-label.easing').length);
+      });
+      motion.observe(carry, { subtree: true, attributes: true, attributeFilter: ['class'] });
+      await this.settled(carry);
+      motion.disconnect();
+    }
     const world = document.getElementById('th-world');
     const after = { easing, carryLeft: carry ? carry.childElementCount : -1, cards: world.querySelectorAll('.th-card').length,
       steps: TH.undo.length - undo, moved: JSON.stringify(TH.v) !== was, left: document.querySelectorAll('.dragging, .easing, .landing').length };
     thUndo(true);
-    await this.sleep(500);
+    await this.settled(carry);
     return Object.assign(after, { back: JSON.stringify(TH.v) === was, carryAfterUndo: carry ? carry.childElementCount : -1,
       cardsAfterUndo: world.querySelectorAll('.th-card').length });
   },
@@ -373,10 +385,20 @@ def test_board_drag(scratch: Path):
     def held(said: dict) -> bool:
         return smooth(said.get(2)) and smooth(said.get(3), "over50late") and even(said.get(2)) and even(said.get(3))
 
-    ran, said = drive()
+    def measured(attempt: int):
+        try:
+            load = "/".join(f"{value:.2f}" for value in os.getloadavg())
+        except OSError:
+            load = "unavailable"
+        run, data = drive()
+        print(f"  note  378 attempt {attempt}, load average {load}, WebKit exit {run.returncode}: "
+              f"card {data.get(2)}, PET title {data.get(3)}")
+        return run, data
+
+    ran, said = measured(1)
     # under a full gate's load the offscreen window can be starved of frames, which says nothing of the page: once more
     if ran.returncode != 0 or not held(said):
-        ran, said = drive()
+        ran, said = measured(2)
     m, title, uneven, old = said.get(2) or {}, said.get(3) or {}, said.get(5) or {}, said.get(7) or {}
     check("378: in WebKit at 1587 by 1234, a card dragged left and right across a board of 105 cards in six PETs for two "
           "seconds keeps its median frame at 20 ms or less, a screen's frame being 16.7, and none over 50 ms",
