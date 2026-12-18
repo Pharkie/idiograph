@@ -1,0 +1,18 @@
+# The test fixtures the weekly secret scan (packaging/outside_check.py --weekly-scan) knows about, by gitleaks'
+# fingerprint (commit:file:rule:line). Each is an invented key in a test under tests/areas/, found by the red-team of
+# 17 December 2026 (redteam-public, "Classes tried that found nothing") and read again on 18 December: the RFC 6455
+# sample key, 0123456789abcdef, els-key-, oa-key-, wos-key-, pond-key-, zk-invented- and k-anthropic-347 strings and one
+# stub "rsign encrypted secret key". A finding not listed here fails the run. To add a fixture, add its fingerprint,
+# which the failing run prints, and say in a comment what it is.
+32682042d1e656566f60276a25b057cb0337fa7f:tests/areas/a399_names_add.py:generic-api-key:369
+7c57a3802a880af2af25b4d4ae9f14aec749f40d:tests/areas/a459_relay_approval.py:generic-api-key:145
+8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a104_sift_search.py:generic-api-key:174
+8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a104_sift_search.py:generic-api-key:390
+8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a105_sift_layout.py:generic-api-key:83
+8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a106_sift_databases.py:generic-api-key:243
+8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a114_sift_zotero.py:generic-api-key:42
+8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a173_release.py:generic-api-key:440
+8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a345_names_rules.py:generic-api-key:245
+8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a347_ai_provider_page.py:generic-api-key:273
+9520678b7ede20c44cace98af3134a6899daa638:tests/areas/a459_relay_approval.py:generic-api-key:362
+fbeee43d423df469b9d5bf515b82a96e3f143331:tests/areas/a342_relay.py:generic-api-key:580

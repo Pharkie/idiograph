@@ -286,7 +286,9 @@ async function rvwDraftSave(id, note) {
 }
 
 /* Remove goes at once, and Undo puts the draft back exactly as it was, its id and its agent mark kept, by the screen
-   it was removed on, not the one in view when Undo is pressed */
+   it was removed on, not the one in view when Undo is pressed. An Undo refused for a file that would not read just now
+   or a lock another write held says so with its Undo again, to press once it reads; one refused for good (the draft
+   back already, its passage gone) says so with none (draftundo3) */
 async function rvwDraftRemove(id) {
   const found = rvwDraftOf(id);
   if (!found || RVW.busy) return;
@@ -296,12 +298,16 @@ async function rvwDraftRemove(id) {
   try {
     const gone = await rvwCall(Object.assign({ op: 'draft_remove', draft: id }, from));
     if (RVW.edit && RVW.edit.id === id) RVW.edit = null;
-    sayUndo(t(sug ? 'review.page.suggestion_removed' : 'review.page.comment_removed'), async () => {
+    const undo = async () => {
       try {
-        await rvwCall(Object.assign({ op: 'draft_restore', draft_kind: sug ? 'suggestion' : 'comment', was: gone.was }, from));
-      } catch (err) { say(err.message, 9000); }
+        await rvwCall(Object.assign({ op: 'draft_restore', draft_kind: sug ? 'suggestion' : 'comment', was: gone.was, was_at: gone.was_at }, from));
+      } catch (err) {
+        if (refusedAs(err, 'unreadable_now') || refusedAs(err, 'busy')) sayUndo(err.message, undo, 9000);
+        else say(err.message, 9000);
+      }
       rvwTick();
-    });
+    };
+    sayUndo(t(sug ? 'review.page.suggestion_removed' : 'review.page.comment_removed'), undo);
   } catch (err) {
     say(err.message, 9000);
   } finally {

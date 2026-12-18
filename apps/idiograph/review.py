@@ -63,7 +63,12 @@ GETS = ""
 
 
 class Refused(Exception):
-    """An op that cannot go ahead, in one plain line, with nothing written."""
+    """An op that cannot go ahead, in one plain line, with nothing written, and `code`, one of family/errors.py's
+    CODES, where the page reacts to it."""
+
+    def __init__(self, *args, code: str = ""):
+        super().__init__(*args)
+        self.code = code
 
 
 class _Said:
@@ -710,11 +715,12 @@ def _book(root: Path, participant: str) -> Path:
     return Path(board_mod.participant(root, folder=participant)["workbook"])
 
 
-def _target(root: Path, participant: str, on: dict, seen: str) -> dict:
+def _target(root: Path, participant: str, on: dict, seen: str, strict: bool = False) -> dict:
     """What a suggestion changes, as the files here hold it now, found by its words first and its key second:
     `{"gone": False, "now", "stale", ...}`, the statement's `sheet`, `row`, `line` and its `turn`, or the PET's or
     GET's `board` and `label`. `stale` when only the key found it, its words changed since. `{"gone": True}` when
-    neither finds it."""
+    neither finds it. With `strict` a file that will not read is never taken for a target that has gone: refused
+    by `_unread`, in the guard's own line or, for a state that mends by waiting, as `unreadable_now`."""
     import cli as family_cli
     import idiograph_cli as icli
     import gets as gets_mod
@@ -727,7 +733,14 @@ def _target(root: Path, participant: str, on: dict, seen: str) -> dict:
             sheet, row, line = themes_mod.split_card_key(on.get("key"))
             if row is None:
                 return {"gone": True}
-            rows, _cols = icli.turns_of(_book(root, participant), sheet)
+            book = _book(root, participant)
+            try:
+                rows, _cols = icli.turns_of(book, sheet)
+            except icli.Unread as exc:
+                # the workbook will not read, as against a sheet that is not there, which is a target gone
+                if not strict:
+                    return {"gone": True}
+                raise _unread(root, participant, exc.passing, str(exc)) from None
             turn = next((x for x in rows if x["row"] == row), None)
             if turn is None:
                 return {"gone": True}
@@ -759,8 +772,48 @@ def _target(root: Path, participant: str, on: dict, seen: str) -> dict:
             return {"gone": True}
         return {"gone": False, "now": str(hit.get("label") or ""), "stale": stale, "board": str(board.get("id")),
                 "board_name": str(board.get("name") or ""), "label": str(hit.get("id"))}
-    except (family_cli.Refused, team_mod.TeamError, WorkbookError, OSError, ValueError):
+    except (WorkbookError, OSError) as exc:
+        if strict:
+            # the themes or GETs file's own line, but for another writer's lock or a read that will mend
+            passing = (getattr(exc, "code", "") == "busy" if isinstance(exc, WorkbookError)
+                       else exc.errno in icli.PASSING_ERRNOS)
+            raise _unread(root, participant, passing, str(exc)) from None
         return {"gone": True}
+    except (family_cli.Refused, team_mod.TeamError, ValueError):
+        return {"gone": True}
+
+
+def _unread(root: Path, participant: str, passing: bool, line: str) -> Refused:
+    """The refusal of an Undo whose file will not read (draftundo3): for a state that mends by waiting (a lock, busy,
+    an iCloud file not yet on this Mac) one line of its own with the code `unreadable_now`, on which the page offers
+    Undo again; for any other the line the workbook's own guard or reader gave, as it is, with no code, so no Undo
+    is offered that would fail each time (wbguard's copy in the workbook's place, a torn workbook's recovery line)."""
+    if passing:
+        return Refused(SAID.t("review.draft.unreadable", name=what_of(names(root), participant)), code="unreadable_now")
+    return Refused(line)
+
+
+def _unlisted(root: Path, participant: str) -> tuple[bool, str] | None:
+    """Why a participant's folder still in the project is not among its participants, as `(passing, line)`, or None
+    when it holds no workbook at all, the participant gone. An iCloud placeholder with no file beside it, or a
+    workbook not yet on this Mac, is passing; a workbook there that will not read gives its reader's own line."""
+    import idiograph_cli as icli
+    folder = Path(root).resolve() / participant
+    try:
+        held = list(folder.iterdir())
+    except OSError:
+        return None
+    books = sorted(p for p in held if p.suffix.lower() == ".xlsx" and not p.name.startswith(("~$", ".")) and p.is_file())
+    if not books:
+        waiting = any(p.name.startswith(".") and p.name.lower().endswith(".xlsx.icloud") for p in held)
+        return (True, "") if waiting else None
+    try:
+        icli.turns_of(books[0], "")
+    except icli.Unread as exc:
+        return exc.passing, str(exc)
+    except Exception:  # noqa: BLE001  a workbook that reads, not a participant's: none here
+        return None
+    return None
 
 
 def _op_for(root: Path, participant: str, kind: str, found: dict, text: str, request: str) -> dict:
@@ -863,7 +916,7 @@ def _draft(t: dict, st: dict, did: str) -> tuple[str, dict]:
 
 def draft_remove(root: Path, did: str, who: dict | None = None, dry: bool = False, was: list | None = None) -> dict:
     """A draft comment or suggestion taken back, the others on the participant left as they are. `was`, the page's,
-    is a list the draft as it stood is put in, for the foot's Undo."""
+    is a list the draft as it stood is put in, and after it the place it stood in its list, for the foot's Undo."""
     t = need(root)
     st = load(root)
     kind, d = _draft(t, st, did)
@@ -877,12 +930,14 @@ def draft_remove(root: Path, did: str, who: dict | None = None, dry: bool = Fals
     with _lock(root):
         st = load(root)
         kind, d = _draft(t, st, did)
+        held = st["drafts"] if kind == "comment" else st["suggestions"]
+        place = next(i for i, x in enumerate(held) if x["id"] == d["id"])
         if kind == "comment":
             st["drafts"] = [x for x in st["drafts"] if x["id"] != d["id"]]
         else:
             st["suggestions"] = [x for x in st["suggestions"] if x["id"] != d["id"]]
         if was is not None:
-            was.append(dict(d))
+            was.extend([dict(d), place])
         _save(root, st)
     _history(root, "team draft-remove", [change], who)
     return {"dry_run": False, "changes": [change], "id": d["id"], "draft": kind}
@@ -951,31 +1006,63 @@ def draft_edit(root: Path, did: str, text: str | None = None, reason: str | None
     return {"dry_run": False, "changes": [change], "id": d["id"], "draft": kind}
 
 
-def draft_restore(root: Path, kind: str, was: dict, who: dict | None = None, dry: bool = False) -> dict:
-    """A draft the page removed, put back exactly as it was, its id and its agent mark kept: the foot's Undo after
-    Remove. The page's alone (an agent undoes a removal from Project history), and refused once the draft's id is
-    anywhere in the review again, or the draft is not his."""
+def _folder_there(root: Path, participant: str) -> bool:
+    """Whether a participant's folder, by its path from the root, is a folder inside the project now."""
+    base = Path(root).resolve()
+    here = (base / participant).resolve()
+    return here != base and base in here.parents and here.is_dir()
+
+
+def _back_already(st: dict, did: str) -> bool:
+    return (any(x["id"] == did for x in st["drafts"] + st["suggestions"])
+            or any(c["id"] == did for th in st["threads"].values() for c in th["comments"]))
+
+
+def draft_restore(root: Path, kind: str, was: dict, who: dict | None = None, dry: bool = False,
+                  place: int | None = None) -> dict:
+    """A draft the page removed, put back exactly as it was, its id, time and agent mark kept and in the place it stood
+    among the others (`place`, which the removal answered), so the file is the same bytes when no other draft was added
+    or removed in between: the foot's Undo after Remove. The page's alone (an agent undoes a removal from Project
+    history), and refused once the draft's id is anywhere in the review again, or the draft is not theirs."""
     t = need(root)
     was = was if isinstance(was, dict) else {}
     kind = "suggestion" if kind == "suggestion" else "comment"
     did = str(was.get("id") or "")
     on = was.get("on") if isinstance(was.get("on"), dict) else {}
     participant = was.get("participant") if isinstance(was.get("participant"), str) else None
+    listed = names(root)
+    # a participant's folder still there whose workbook will not read now (torn, or an iCloud placeholder) is missing
+    # from the list of participants, so it is told apart from one that has gone by its folder
+    unread = (_unlisted(root, participant) if participant not in (None, GETS) and participant not in listed
+              and _folder_there(root, participant) else None)
     bad = (not did or on.get("kind") not in ON_WHAT or not isinstance(was.get("text"), str) or participant is None
-           or (participant != GETS and participant not in names(root)) or owner_of(t, participant) == t["me"]
+           or (participant != GETS and participant not in listed and unread is None) or owner_of(t, participant) == t["me"]
            or (kind == "suggestion" and (was.get("by") != t["me"] or not _op_ok(was.get("op"), on.get("kind")))))
     if bad:
         raise Refused(SAID.t("review.draft.no_such"))
+    # back already is said before anything else, in the dry run too
+    if _back_already(load(root), did):
+        raise Refused(SAID.t("review.draft.no_such"))
+    # a comment needs no workbook and goes back; a suggestion's target cannot be looked at, so it is refused
+    if unread is not None and kind == "suggestion":
+        raise _unread(root, participant, *unread)
+    # a suggestion's op was built on its target as it stood: with that statement, PET or GET gone since, putting it back
+    # would offer an op that no longer fits, so it is refused as `suggest` refuses one (a comment keeps its own quoted
+    # words and needs no target, as `comment` never looks for one); a workbook that cannot be read now is refused with
+    # its own line, code `unreadable_now`, on which the page offers its Undo again, never taken for a target that has gone
+    if kind == "suggestion" and _target(root, participant, was["on"], str(was.get("seen") or ""), True)["gone"]:
+        raise Refused(SAID.t("review.suggest.not_there", name=what_of(names(root), participant)))
     change = SAID.t("review.history.restored_draft", what=ON_WHAT[on["kind"]](),
                     name=what_of(names(root), participant), owner=name_of(t, owner_of(t, participant)))
     if dry:
         return {"dry_run": True, "changes": [change], "id": did, "draft": kind}
     with _lock(root):
         st = load(root)
-        if (any(x["id"] == did for x in st["drafts"] + st["suggestions"])
-                or any(c["id"] == did for th in st["threads"].values() for c in th["comments"])):
+        if _back_already(st, did):
             raise Refused(SAID.t("review.draft.no_such"))
-        st["suggestions" if kind == "suggestion" else "drafts"].append(dict(was))
+        held = st["suggestions" if kind == "suggestion" else "drafts"]
+        held.insert(place if isinstance(place, int) and not isinstance(place, bool) and 0 <= place <= len(held) else len(held),
+                    dict(was))
         _save(root, st)
     _history(root, "team draft-restore", [change], who)
     return {"dry_run": False, "changes": [change], "id": did, "draft": kind}
@@ -1506,7 +1593,9 @@ def api(body: dict) -> dict:
     who, dry = hist_mod.asker(body), body.get("dry_run") is True
     try:
         participant = None
-        if body.get("case") is not None:
+        # a restore names its participant in `was` and needs none of the screen's: a workbook that will not read now
+        # drops its participant from the list, which `draft_restore` says in its own line (draftundo3)
+        if body.get("case") is not None and op != "draft_restore":
             participant = folder_named(root, body["case"])
         elif body.get("path"):
             participant = folder_of_path(root, srv.abs_path(body["path"]))
@@ -1550,15 +1639,15 @@ def api(body: dict) -> dict:
             was: list = []
             got = draft_remove(root, str(body.get("draft") or ""), who, dry, was)
             if was:
-                got["was"] = was[0]
+                got["was"], got["was_at"] = was[0], was[1]
             return got
         if op == "draft_restore":
-            return draft_restore(root, str(body.get("draft_kind") or ""), body.get("was"), who, dry)
+            return draft_restore(root, str(body.get("draft_kind") or ""), body.get("was"), who, dry, body.get("was_at"))
         if op == "draft_edit":
             return draft_edit(root, str(body.get("draft") or ""), body.get("text"), body.get("reason"), who, dry)
         if op == "answer":
             return answer(root, str(body.get("suggestion") or ""), body.get("accept") is not False,
                           body.get("reason") or "", who, dry)
     except (Refused, team_mod.TeamError) as exc:
-        raise WorkbookError(str(exc)) from None
+        raise WorkbookError(str(exc), code=getattr(exc, "code", "") or "") from None
     raise WorkbookError(SAID.t("review.which_op"))

@@ -1,0 +1,57 @@
+{
+ "id": 50173005732,
+ "name": "Tests and installers",
+ "event": "pull_request",
+ "status": "completed",
+ "conclusion": "failure",
+ "head_branch": "dependabot/github_actions/workflow-actions-c35ab5e2ef",
+ "head_sha": "88bce3f7f7586804442eb814b56be5bfe4e198d9",
+ "run_number": 61,
+ "created_at": "2026-12-17T22:27:54Z",
+ "updated_at": "2026-12-17T22:53:37Z",
+ "pull_requests": [
+  {
+   "url": "https://api.github.com/repos/Pharkie/idiograph/pulls/2",
+   "id": 5896724188,
+   "number": 2,
+   "head": {
+    "ref": "dependabot/github_actions/workflow-actions-c35ab5e2ef",
+    "sha": "88bce3f7f7586804442eb814b56be5bfe4e198d9",
+    "repo": {
+     "id": 1453154069,
+     "url": "https://api.github.com/repos/Pharkie/idiograph",
+     "name": "idiograph"
+    }
+   },
+   "base": {
+    "ref": "main",
+    "sha": "9520678b7ede20c44cace98af3134a6899daa638",
+    "repo": {
+     "id": 1453154069,
+     "url": "https://api.github.com/repos/Pharkie/idiograph",
+     "name": "idiograph"
+    }
+   }
+  }
+ ],
+ "head_repository": {
+  "id": 1453154069,
+  "name": "idiograph",
+  "full_name": "Pharkie/idiograph",
+  "fork": false,
+  "owner": {
+   "login": "Pharkie",
+   "type": "User"
+  }
+ },
+ "repository": {
+  "id": 1453154069,
+  "name": "idiograph",
+  "full_name": "Pharkie/idiograph",
+  "fork": false,
+  "owner": {
+   "login": "Pharkie",
+   "type": "User"
+  }
+ }
+}

@@ -1,0 +1,33 @@
+{
+ "id": 42895132051,
+ "name": "Tests and installers",
+ "event": "pull_request",
+ "status": "completed",
+ "conclusion": "failure",
+ "head_branch": "renovate/configure",
+ "head_sha": "c3d03bd6984ee90b9cf3ceabf41d685244f41833",
+ "run_number": 2,
+ "created_at": "2026-11-10T20:25:25Z",
+ "updated_at": "2026-11-10T20:38:11Z",
+ "pull_requests": [],
+ "head_repository": {
+  "id": 1453154069,
+  "name": "idiograph",
+  "full_name": "Pharkie/idiograph",
+  "fork": false,
+  "owner": {
+   "login": "Pharkie",
+   "type": "User"
+  }
+ },
+ "repository": {
+  "id": 1453154069,
+  "name": "idiograph",
+  "full_name": "Pharkie/idiograph",
+  "fork": false,
+  "owner": {
+   "login": "Pharkie",
+   "type": "User"
+  }
+ }
+}

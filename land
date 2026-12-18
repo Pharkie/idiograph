@@ -10,6 +10,7 @@ before the push when land's own output goes to that terminal (the write fails), 
 file; and `./commit` and the push have no controlling terminal, so neither can prompt for a credential. A land started already under init (nohup,
 `( ... & )`) has no caller to lose: its starter chose to run it unwatched, and it is never stopped for that."""
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import re
@@ -35,8 +36,9 @@ def caller_gone():
 
 
 STOPS = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name)]
-CRITICAL = []  # non-empty while the patch is applied, and while ./commit and the push run: a stop waits for them
-DEFERRED = []
+CRITICAL = []  # the step under way while the lock is taken, the patch applied, and ./commit and the push run: a stop waits for it
+DEFERRED = []  # (signal, step) of each stop put off
+PUSHED = []  # the commit, once its push has finished
 
 
 def stopped(signum, _frame):
@@ -45,7 +47,7 @@ def stopped(signum, _frame):
     follow to origin leaves main ahead), and once one is acted on the rest are ignored, so
     nothing interrupts the cleanup."""
     if CRITICAL:
-        DEFERRED.append(signum)
+        DEFERRED.append((signum, CRITICAL[-1]))
         return
     ignore_signals()
     raise KeyboardInterrupt  # main() answers it, so the patch is reversed and the lock let go
@@ -130,7 +132,7 @@ def run(patch, message, index):
     require(on_main(base) and clean(), "checkout changed before apply")
     applied = False
     try:
-        CRITICAL.append(1)  # a stop during the apply waits for it, so the patch is never left applied unreversed
+        CRITICAL.append("apply")  # a stop during the apply waits for it, so the patch is never left applied unreversed
         git("apply", "-", data=patch, own_session=True)  # a signal to the group stops land, never the apply
         applied = True
         CRITICAL.clear()
@@ -144,7 +146,7 @@ def run(patch, message, index):
         require(on_main(base) and remote() == base, "main moved during verification")
         require(not git("diff", "--cached", "--name-only"), "index changed during verification")
         require(not caller_gone(), "the caller has gone")
-        CRITICAL.append(1)  # from the commit to the push, a stop waits (the check above is the last say)
+        CRITICAL.append("commit")  # from the commit to the push, a stop waits (the check above is the last say)
         git("add", "-A", "--", ".", index=index)
         require(git("write-tree", index=index).decode().strip() == tree, "checkout changed during verification")
         verdict = gate("./commit", "-m", message, "--", *files, watch=False,
@@ -173,12 +175,29 @@ def run(patch, message, index):
     require(on_main(head) and clean(), "commit made, checkout changed before push")
     print(f"Local commit {head}. If push fails, inspect origin/main and retry the push, not the patch.", flush=True)
     git("push", "origin", head + ":refs/heads/main", own_session=True, prompts=False)
+    PUSHED.append(head)
     require(remote() == head, "could not confirm the pushed commit")
     ignore_signals()  # the work is done: a stop now must not turn it into a RED
     CRITICAL.clear()
     if DEFERRED:
-        print(f"Signal {DEFERRED[0]} came during the commit and push, which finished first.", flush=True)
+        print(f"Signal {DEFERRED[0][0]} came during the commit and push, which finished first.", flush=True)
     return head
+
+
+def put_off():
+    """What became of a stop that was put off, and of the push, said in a RED: each where it really was."""
+    if PUSHED:
+        if DEFERRED:
+            print(f"Signal {DEFERRED[0][0]} came during the commit and push, which finished first.", flush=True)
+        print(f"The push of {PUSHED[0]} had finished: inspect origin/main, never land the patch again.", flush=True)
+        return
+    if not DEFERRED:
+        return
+    number, step = DEFERRED[0]
+    said = {"lock": "while land took the lock and was put off until it was done; land then stopped",
+            "apply": "during the apply and was put off until it ended; land then stopped",
+            "commit": "during the commit and push and was put off until they ended; no push finished"}
+    print(f"Signal {number} came {said[step]}.", flush=True)
 
 
 def main():
@@ -197,23 +216,36 @@ def main():
         require(args.message.strip(), "provide a commit message")
         patch = args.patch.read_bytes()
         LOCK.parent.mkdir(exist_ok=True)
+        stamp = f"land pid={os.getpid()} {time.ctime()} {args.patch.name} {args.message.splitlines()[0] if args.message else ''}\n"
+        CRITICAL.append("lock")  # a stop as the folder is made waits until the finally below is sure to let it go
         try:
             LOCK.mkdir()
         except FileExistsError:
             raise ValueError("landing busy: " + (owner.read_text().strip() if owner.exists() else str(LOCK)))
-        stamp = f"land pid={os.getpid()} {time.ctime()} {args.patch.name} {args.message.splitlines()[0] if args.message else ''}\n"
+        held = True  # ours from here: set at once after mkdir, so the lock is let go whatever the owner file holds
         try:
+            CRITICAL.clear()
+            if DEFERRED:
+                ignore_signals()
+                raise KeyboardInterrupt  # the stop that came while the lock was taken
             owner.write_text(stamp)
             with tempfile.TemporaryDirectory(dir=LOCK.parent) as folder:
                 head = run(patch, args.message, Path(folder) / "index")
         finally:
-            ignore_signals()  # nothing may break into letting go of the lock, so before CRITICAL is cleared
+            # Nothing may break into letting go of the lock. A stop that lands as the first call starts runs `stopped`,
+            # which ignores every signal and raises here: it is met, as in run()'s failure path, and the lock is still let go.
+            try:
+                ignore_signals()
+            except KeyboardInterrupt:
+                ignore_signals()
             CRITICAL.clear()
-            if owner.exists() and owner.read_text() == stamp:
-                owner.unlink()
-                LOCK.rmdir()
+            if held:
+                owner.unlink(missing_ok=True)
+                with contextlib.suppress(FileNotFoundError):  # a lock removed by hand leaves a pushed land GREEN
+                    LOCK.rmdir()
     except (ValueError, OSError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
         print(f"LAND: RED {exc}")
+        put_off()
         return 1
     print(f"LAND: GREEN sha={head}")
     return 0

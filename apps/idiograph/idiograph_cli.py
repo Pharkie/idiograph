@@ -27,6 +27,7 @@ import argparse
 import base64
 import contextlib
 import copy
+import errno
 import json
 import math
 import re
@@ -7707,22 +7708,42 @@ def keyed_pairs(sheet: str, row: int, pairs: list[dict]) -> list[dict]:
     return out
 
 
+# the read faults of a file that will read in a moment: iCloud still fetching it (EDEADLK, ETIMEDOUT), a lock (EAGAIN,
+# EBUSY) or a call cut short (EINTR); any other, a permission refused or a file gone, will not mend by waiting
+PASSING_ERRNOS = frozenset({errno.EDEADLK, errno.ETIMEDOUT, errno.EAGAIN, errno.EBUSY, errno.EINTR})
+
+
+class Unread(cli.Refused):
+    """`turns_of`'s refusal of a workbook that will not read, as against a sheet or row that is not there, its line
+    the workbook's own guard's where it has one (draftundo3, 18 December 2026). `passing` when the state is one that
+    mends by waiting, a caller then offering to try again: another writer's lock (`busy`), an iCloud file not yet on
+    this Mac, or one of PASSING_ERRNOS. Never for a line of the guard's own (wbguard's copy standing in the
+    workbook's place, a torn workbook's recovery line), which says what to do and will not mend by waiting."""
+
+    def __init__(self, *lines: str, code: str = "", passing: bool = False):
+        super().__init__(*lines, code=code)
+        self.passing = passing
+
+
 def turns_of(book: Path, sheet: str) -> tuple[list[dict], dict]:
     """Every row of a sheet as the turn screen reads it, read-only: its speaker, timecode, words,
-    statements, exploratory notes and quotes, its timecode as the project writes them."""
+    statements, exploratory notes and quotes, its timecode as the project writes them. A workbook that cannot
+    be read is refused as `Unread`."""
     form = wb_mod.timecodes_for(book)
     try:
         # never a copy standing where the case's own workbook is missing, nor the missing one (wbguard)
         wb_mod.guard_place(book)
     except WorkbookError as exc:
-        raise cli.Refused(str(exc)) from None
+        raise Unread(str(exc)) from None
     try:
         wb = openpyxl.load_workbook(wb_mod.whole(book), read_only=True, data_only=True)
     except WorkbookError as exc:
         # the workbook's own refusal, a torn workbook's recovery line or busy, said as it is and not inside another
-        raise cli.Refused(str(exc), code=getattr(exc, "code", "") or "") from None
+        code = getattr(exc, "code", "") or ""
+        raise Unread(str(exc), code=code, passing=code == "busy") from None
     except Exception as exc:
-        raise cli.Refused(i18n.t("cli.turns_of.could_not_be_read", name=book.name, exc=exc))
+        passing = board_history.dataless(book) or (isinstance(exc, OSError) and exc.errno in PASSING_ERRNOS)
+        raise Unread(i18n.t("cli.turns_of.could_not_be_read", name=book.name, exc=exc), passing=passing)
     try:
         if sheet not in wb.sheetnames:
             raise cli.Refused(i18n.t("cli.turns_of.no_sheet_called_the_sheets", sheet=sheet, list=', '.join(wb.sheetnames)))

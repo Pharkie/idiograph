@@ -24,6 +24,8 @@ from . import support
 from .support import DEMO_SHIPPED, check, skip
 
 ASKED = "Draft a comment for Adam."
+# the refusal of an Undo whose file cannot be read at that moment (draftundo3)
+UNREAD = "Juno could not be read just now, so the draft was not put back. Try Undo again in a moment."
 
 
 def make_project(root: Path) -> None:
@@ -456,6 +458,177 @@ def test_draft_withdraw(scratch: Path):
         check("475: a removed comment restored from the page keeps its id and its agent mark, and the restore needs no "
               "screen of the page's to be on", left == was_c and left["tool"] == "Codex" and comment_ag["id"] == ag["id"],
               json.dumps([left, was_c]))
+
+        # 12b. Undo puts a removed draft back in the place it stood, so the drafts file is the same bytes (draftundo,
+        # idg-0b0), and refuses, writing nothing, a draft whose target has gone, whose participant has gone, or whose id is
+        # back already
+        mid = page("curt", {"op": "suggest", "case": "Juno", "text": "A wording for the undo checks",
+                            "on": {"kind": "statement", "key": key0, "words": first}})
+        page("curt", {"op": "comment", "case": "Juno", "text": "A comment after it",
+                      "on": {"kind": "statement", "key": key0, "words": first}})
+        file_before = drafts_file.read_bytes()
+        out = page("curt", {"op": "draft_remove", "case": "Juno", "draft": mid["id"]})
+        was_m, at_m = out.get("was"), out.get("was_at")
+        file_removed = drafts_file.read_bytes()
+        refusals = []
+        for label, tampered in (("target gone", dict(was_m, on=dict(was_m["on"], key="Initial:9999:0"))),
+                                ("participant gone", dict(was_m, participant="Nobody"))):
+            for dry_run in (True, False):
+                try:
+                    page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": tampered,
+                                  "was_at": at_m, "dry_run": dry_run})
+                    refusals.append(f"{label} written")
+                except WorkbookError as exc:
+                    refusals.append(str(exc))
+        # each state a workbook can be in at Undo that will not read, on the demo copy itself (draftundo3, rounds 3 to 5):
+        # the line the workbook's own guard or reader gives, as it is and with no code, so the page offers no Undo again,
+        # where waiting will not mend it, and `unreadable_now` with the retry only for a state that mends by waiting
+        import hashlib
+        import threading
+        import locks
+        import workbook as wb_mod
+        book = homes["curt"]["book"]
+        whole_book = book.read_bytes()
+        kept_copy = wb_mod.recovery_dir(book) / f"{book.stem}.previous-{hashlib.sha256(whole_book).hexdigest()}.bak"
+        stand_in = book.with_name(f"{book.stem} 2.xlsx")
+        placeholder = book.with_name(f".{book.name}.icloud")
+        aside = base / "aside.xlsx"
+
+        def restore_undo():
+            got = []
+            for dry_run in (True, False):
+                try:
+                    page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": was_m,
+                                  "was_at": at_m, "dry_run": dry_run})
+                    got.append("written")
+                except WorkbookError as exc:
+                    got.append([str(exc), exc.code])
+            return got
+
+        def put_back():
+            for stray in (stand_in, placeholder, kept_copy):
+                stray.unlink(missing_ok=True)
+            book.write_bytes(whole_book)
+            aside.unlink(missing_ok=True)
+
+        states, wanted = {}, {}
+        # a comment needs no workbook: removed now, its Undo goes back while Juno's workbook is a placeholder
+        cm = page("curt", {"op": "comment", "case": "Juno", "text": "A comment for the placeholder check",
+                           "on": {"kind": "statement", "key": key0, "words": first}})
+        cm_was = page("curt", {"op": "draft_remove", "case": "Juno", "draft": cm["id"]})
+        comment_back = None
+        try:
+            # torn, its second half gone, with no copy of its old bytes: Juno drops from the participants and the
+            # reader's own line is said
+            book.write_bytes(whole_book[: len(whole_book) // 2])
+            states["torn"] = restore_undo()
+            wanted["torn"] = lambda got: all(g[1] == "" and g[0].startswith(f"{book.name} could not be read") for g in got)
+            # torn with the copy a save keeps beside it: train 426's recovery line
+            kept_copy.parent.mkdir(parents=True, exist_ok=True)
+            kept_copy.write_bytes(whole_book)
+            recovery = wb_mod.torn_line(book)
+            states["torn, its copy kept"] = restore_undo()
+            wanted["torn, its copy kept"] = lambda got: bool(recovery) and "previous copy" in recovery and got == [[recovery, ""]] * 2
+            # the same while another writer holds the case's lock: its save may be under way, so busy and the retry
+            locks_wait, holding, letgo = locks.WAIT, threading.Event(), threading.Event()
+
+            def hold():
+                with locks.held(wb_mod.case_lock(book)):
+                    holding.set()
+                    letgo.wait(30)
+            writer = threading.Thread(target=hold, daemon=True)
+            locks.WAIT = 0.3
+            writer.start()
+            holding.wait(10)
+            try:
+                states["torn under another writer's lock"] = restore_undo()
+            finally:
+                letgo.set()
+                writer.join(10)
+                locks.WAIT = locks_wait
+            wanted["torn under another writer's lock"] = lambda got: got == [[UNREAD, "unreadable_now"]] * 2
+            put_back()
+            # wbguard: the workbook gone from its folder and iCloud's copy `<stem> 2.xlsx` standing in its place
+            book.rename(stand_in)
+            moved = wb_mod.displaced(stand_in)
+            line = wb_mod.displaced_said(moved) if moved else ""
+            states["a copy in its place"] = restore_undo()
+            wanted["a copy in its place"] = lambda got: "Rename" in line and got == [[line, ""]] * 2
+            stand_in.rename(book)
+            # an iCloud placeholder, the workbook not yet on this Mac
+            book.rename(aside)
+            placeholder.write_bytes(b"")
+            states["an iCloud placeholder"] = restore_undo()
+            wanted["an iCloud placeholder"] = lambda got: got == [[UNREAD, "unreadable_now"]] * 2
+            page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "comment", "was": cm_was["was"],
+                          "was_at": cm_was["was_at"]})
+            comment_back = any(x["id"] == cm["id"] for x in review.load(C)["drafts"])
+            placeholder.unlink()
+            aside.rename(book)
+        finally:
+            if aside.exists() and not book.exists():
+                aside.rename(book)
+            put_back()
+        busy = {k: wanted[k](v) for k, v in states.items()}
+        busy["a comment back under a placeholder"] = comment_back is True
+        if comment_back:
+            page("curt", {"op": "draft_remove", "case": "Juno", "draft": cm["id"]})
+        busy_same = drafts_file.read_bytes() == file_removed
+        file_gone = drafts_file.read_bytes()
+        # a PET's suggestion the same, its themes file torn
+        at("curt")
+        pets = themes.load(book) or {}
+        pboard = next(b for b in themes.boards_of(pets) if b.get("id") == themes.chosen_of(pets))
+        pet = pboard["groups"][0]
+        pet_s = page("curt", {"op": "suggest", "case": "Juno", "text": "A PET title for the undo check",
+                              "on": {"kind": "pet", "key": pet["id"], "words": pet["label"], "board": pboard["id"]}})
+        pet_out = page("curt", {"op": "draft_remove", "case": "Juno", "draft": pet_s["id"]})
+        pet_file = book.parent / "Working" / f"{book.stem}.themes.json"
+        whole_pets = pet_file.read_bytes()
+        pet_file.write_bytes(whole_pets[: len(whole_pets) // 2])
+        try:
+            try:
+                page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": pet_out["was"],
+                              "was_at": pet_out["was_at"]})
+                pet_busy = "written"
+            except WorkbookError as exc:
+                pet_busy = [str(exc), exc.code]
+        finally:
+            pet_file.write_bytes(whole_pets)
+        pet_same = drafts_file.read_bytes() == file_gone
+        page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": pet_out["was"],
+                      "was_at": pet_out["was_at"]})
+        pet_back = any(x["id"] == pet_s["id"] for x in review.load(C)["suggestions"])
+        page("curt", {"op": "draft_remove", "case": "Juno", "draft": pet_s["id"]})
+        page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": was_m, "was_at": at_m})
+        same_bytes = drafts_file.read_bytes() == file_before
+        # a draft that is back already is said so before a target that has gone is, the dry run too
+        early = []
+        for dry_run in (True, False):
+            try:
+                page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was_at": at_m,
+                              "was": dict(was_m, on=dict(was_m["on"], key="Initial:9999:0")), "dry_run": dry_run})
+                early.append("written")
+            except WorkbookError as exc:
+                early.append(str(exc))
+        check("475: a workbook that will not read at Undo, in each of its five states, is refused with the guard's or "
+              "reader's own line and no code where waiting will not mend it (torn, torn with its copy, iCloud's copy in "
+              "its place) and with unreadable_now where it will (another writer's lock, an iCloud placeholder), nothing "
+              "written and the removal's answer still good, a comment going back meanwhile; a draft back already is refused as back already before its "
+              "target is looked at, the dry run too",
+              len(busy) == 6 and all(busy.values()) and busy_same and same_bytes
+              and early == ["No draft of that id in this project."] * 2, json.dumps([busy, states, busy_same, early]))
+        check("475: a PET's suggestion whose themes file will not parse at Undo is refused in the themes file's own line "
+              "with no code, nothing written, and goes back once it reads",
+              pet_busy[1:] == [""] and pet_file.name in pet_busy[0] and "could not be read" in pet_busy[0] and pet_same and pet_back, json.dumps([pet_busy, pet_same, pet_back]))
+        check("475: Undo after Remove puts the draft back in the place it stood, the drafts file the same bytes",
+              isinstance(at_m, int) and file_gone != file_before and same_bytes, json.dumps([at_m, same_bytes])[:300])
+        check("475: Undo refuses, writing nothing and a dry run too, a suggestion whose statement has gone and one whose "
+              "participant has gone, each in one plain line",
+              len(refusals) == 4 and refusals[0].startswith("That is not on") and refusals[1] == refusals[0]
+              and refusals[2] == "No draft of that id in this project." and refusals[3] == refusals[2]
+              and file_gone == file_removed,
+              json.dumps(refusals)[:400])
 
         # 13. the page: the box under a passage and the box in the tray's list never share an id, Save reads the box of
         # its own note, Undo after Remove restores by the screen the draft was removed on, and Escape closes what lies

@@ -35,6 +35,7 @@
   "review.history.edited_comment": "Changed the comment on {what} of {name} in the review for {owner}.",
   "review.history.edited_suggestion": "Changed the suggestion on {what} of {name} in the review for {owner}.",
   "review.draft.no_such": "No draft of that id in this project.",
+  "review.draft.unreadable": "{name} could not be read just now, so the draft was not put back. Try Undo again in a moment.",
   "review.draft.sent_comment": "That comment was sent. It is with {owner} now.",
   "review.draft.sent_suggestion": "That suggestion was sent. It is with {owner} now.",
   "review.draft.edit_what": "Say what to change: its words or, for a suggestion, its reason.",

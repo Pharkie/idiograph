@@ -138,10 +138,12 @@ Every verdict is appended to .verify/history.log.
 
 from __future__ import annotations
 
+import codecs
 import collections
 import csv
 import ctypes
 import hashlib
+import html
 import io
 import json
 import os
@@ -155,6 +157,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zipfile
 from array import array
 from dataclasses import dataclass, field
@@ -249,11 +252,15 @@ NAME_SCAN = _name_scan()
 # The Idiograph suite runs every area in a train alone (Adam, 18 October). This variable,
 # set for the gate's run, makes that run one. The suite's last line once it has run.
 IDIOGRAPH_TRAIN = "IDIOGRAPH_TRAIN"
+# the stops the gate passes on or meets, as land's are, SIGHUP only where there is one (Windows has none)
+STOPS = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name)]
 SUITE_COUNT_RX = re.compile(r"^\d+ passed, \d+ failed, \d+ skipped$", re.M)
 
 # The real-name scan exits non-zero on ANY hit. Over this tree it finds four that are not
-# leaks (checked 21 October 2026). Gating on a rise above them catches a NEW hit without
-# leaving the gate permanently red.
+# leaks (checked 21 October 2026). Where the local gate file lists those hits by fingerprint
+# (`name_scan_known`) the gate compares the hits themselves, and any new one is RED. Where it
+# does not yet, the gate counts: a rise above this number is RED, and a new hit that replaces a
+# known one passes, which the line of the run says (idg-91js, 18 December 2026).
 NAME_SCAN_BASELINE = 4
 
 DOCS_OK_SUFFIXES = {".md", ".txt"}
@@ -331,6 +338,15 @@ def tree_state(env: dict[str, str] | None = None) -> str:
 def is_text(rel: str) -> bool:
     path = Path(rel)
     return path.suffix.lower() in TEXT_SUFFIXES or path.name == ".gitignore"
+
+
+def scan_reads(rel: str) -> bool:
+    """Whether the privacy scans read this path, so ./commit lays it out: the text kinds, the suite, every
+    kind of file the conflict check and the words scan read (anything but a picture, a font or another
+    binary) and every zip kind, new files among them wherever they sit (idg-a8uu)."""
+    suffix = Path(rel).suffix.lower()
+    return (is_text(rel) or rel.startswith("tests/") or suffix in WORDS_ZIPS
+            or suffix not in CONFLICT_SKIP_SUFFIXES)
 
 
 def checks_read(rel: str) -> bool:
@@ -686,7 +702,7 @@ def requeue(queue: Path, argv: list[str]) -> int | None:
 
     gone = False
     try:
-        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        for number in STOPS:
             kept[number] = signal.signal(number, pass_on)
         try:
             children.append(subprocess.Popen(
@@ -1028,7 +1044,7 @@ class MachinePlace:
                 # that waits for ever holds a place in the line for no one. The waiter goes first, so a
                 # failed removal's line never follows the verdict (gate()'s own release then has nothing left).
                 print("[machine] the caller has gone; leaving the wait without running", flush=True)
-                self.release()  # before the verdict, so a failed removal's line never follows it: the verdict is the last line
+                self.release()
                 emit(verdict(False, "full", head_sha(), tree_state(), "queue-left-caller-gone"))
                 raise SystemExit(75)
             if time.monotonic() - looked < MACHINE_POLL:
@@ -1097,6 +1113,7 @@ class View:
     tree: str = "dirty"
     snap: str | None = None
     links: list[Path] = field(default_factory=list)
+    zip_problems: dict[str, list[str]] = field(default_factory=dict)  # a zip's parts the scans could not read
 
     def link(self, rel: str, target: Path) -> None:
         """Point a gitignored path of the snapshot at the real one, for a check that reads it."""
@@ -1222,7 +1239,11 @@ def take_snapshot(base: Path) -> tuple[View, list[str]]:
 
     notes.insert(0, f"[snapshot] {cloned} file(s) cloned, {copied} copied, "
                     f"{len(unsnapped)} hashed in place, into {base}")
-    view = View(root=files, tracked=tracked, staged=staged, changed=changed,
+    # Every path of the tree as it will stand: the index's, and the untracked ones a patch that ./land
+    # applied to the working tree adds (idg-a8uu, 18 December). Only what the snapshot holds, so a path
+    # the tree deleted is no longer read.
+    present = [rel for rel in sorted(set(tracked) | set(untracked)) if os.path.lexists(files / rel)]
+    view = View(root=files, tracked=present, staged=staged, changed=changed,
                 head=head, tree=tree, snap=snap)
     return view, notes
 
@@ -1252,10 +1273,10 @@ def view_texts(view: View, paths: list[str], exempt: set[str] = frozenset(), wan
     wanted_fn = wanted or is_text
     on_disk: dict[str, str] = {}
     for rel in paths:
-        if rel in exempt or not wanted_fn(rel):
+        if rel in exempt or not wanted_fn(rel) or link_outside(view, rel):
             continue
         try:
-            on_disk[rel] = (view.root / rel).read_text(encoding="utf-8", errors="replace")
+            on_disk[rel] = decode_text((view.root / rel).read_bytes())
         except OSError:
             continue
         yield rel, on_disk[rel]
@@ -1264,9 +1285,83 @@ def view_texts(view: View, paths: list[str], exempt: set[str] = frozenset(), wan
     contents = cat_blobs(sorted(set(wanted.values())))
     for rel, sha in sorted(wanted.items()):
         if sha in contents:
-            text = contents[sha].decode("utf-8", errors="replace")
+            text = decode_text(contents[sha])
             if text != on_disk.get(rel):
                 yield f"{rel} (staged)", text
+
+
+def decode_text(data: bytes) -> str:
+    """A file's bytes as text: UTF-16 where it starts with that BOM (Excel's Unicode Text, PowerShell's
+    `>`), else UTF-8, a byte that is neither replaced, and each line's end a newline, as `read_text` has it."""
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = data.decode("utf-16", errors="replace")
+    else:
+        text = data.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def link_outside(view: View, rel: str) -> bool:
+    """Whether the path is a link whose target is outside the view's root, an untracked link into a study
+    folder among them, which no scan follows (git keeps the link, never what it points at)."""
+    path = view.root / rel
+    if not path.is_symlink():
+        return False
+    try:
+        path.resolve().relative_to(view.root.resolve())
+    except (OSError, ValueError):
+        return True
+    return False
+
+
+ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
+
+
+def is_zip_file(path: Path) -> bool:
+    """Whether a file is a zip by its first bytes, whatever its suffix (an `.xlsm`, an `.odt`, none)."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) in ZIP_MAGIC
+    except OSError:
+        return False
+
+
+def view_zip_texts(view: View, paths: list[str], exempt: set[str] = frozenset(), joined: bool = False):
+    """The workbooks, Word files, slides and other zips of the view as (label, text), by their member
+    names and every part a person could read, wherever they sit, one inside another too, so a name or a
+    case folder in a new workbook is read as it is in a new text file (idg-a8uu). A zip is a `WORDS_ZIPS`
+    kind, or any file of a readable suffix that starts as a zip does. `joined` adds the text with its
+    markup taken out to nothing, for a name Word splits across runs. A zip with a part that could not be
+    read is noted in `view.zip_problems`, which the scans turn into a hit."""
+    for rel in paths:
+        suffix = Path(rel).suffix.lower()
+        if rel in exempt or link_outside(view, rel) or suffix in CONFLICT_SKIP_SUFFIXES - WORDS_ZIPS:
+            continue
+        path = view.root / rel
+        if path.is_file() and (suffix in WORDS_ZIPS or is_zip_file(path)):
+            text, problems, flat = zip_read(path)
+            view.zip_problems[rel] = problems
+            if joined and flat:
+                text = text + "\n" + flat
+            if text:
+                yield rel, text
+
+
+def zip_unread(view: View) -> list[str]:
+    """A line for each zip of the view that a scan could not read whole, never a name or a word."""
+    return [f"  {rel}: could not be read whole ({', '.join(sorted(set(problems)))})"
+            for rel, problems in sorted(view.zip_problems.items()) if problems]
+
+
+def scan_texts(view: View, paths: list[str], exempt: set[str] = frozenset()):
+    """What the pseudonym and case-folder scans read: every file a person could read, whatever its
+    suffix (all but pictures, fonts and other binaries, a text with a NUL passed over, a UTF-16 one
+    decoded), and the zips by their member names and readable parts, markup out to a space and to
+    nothing."""
+    readable = lambda rel: Path(rel).suffix.lower() not in CONFLICT_SKIP_SUFFIXES
+    for label, text in view_texts(view, paths, exempt=exempt, wanted=readable):
+        if "\0" not in text:
+            yield label, text
+    yield from view_zip_texts(view, paths, exempt=exempt, joined=True)
 
 
 # ---------------------------------------------------------------- checks
@@ -1296,38 +1391,41 @@ def check_pseudonym(view: View) -> tuple[bool, str, str | None]:
         return True, f"[pseudonym] no forbidden names in {GATE_LOCAL}, skipped", None
     hits: list[str] = []
     scanned = 0
-    for label, text in view_texts(view, view.tracked, exempt=PSEUDONYM_EXEMPT):
+    for label, text in scan_texts(view, view.tracked, exempt=PSEUDONYM_EXEMPT):
         scanned += 1
         if any(rx.search(text) for rx in PSEUDONYM_RXS):
             hits.append(label)
-    if hits:
-        body = "\n".join(f"  the forbidden name appears in: {h}" for h in hits)
-        return False, f"[pseudonym] {len(hits)} hit(s) in {scanned} files\n{body}", "pseudonym"
-    return True, f"[pseudonym] clean, {scanned} tracked and staged text files scanned", None
+    unread = zip_unread(view)
+    if hits or unread:
+        body = "\n".join([f"  the forbidden name appears in: {h}" for h in hits] + unread)
+        return (False, f"[pseudonym] {len(hits)} hit(s) in {scanned} files, {len(unread)} zip(s) unread\n{body}",
+                "pseudonym" if hits else "zip-unread")
+    return True, f"[pseudonym] clean, {scanned} text files and zips scanned", None
 
 
 def check_case_folder_names(view: View) -> tuple[bool, str, str | None]:
     """No case-folder suffix may be in git history, or on its way in.
 
-    Scans every tracked file plus everything staged. Untracked files are out of
-    scope by design: they are not in history and not entering it, and the
-    backlog carries the job of scrubbing the ones that will be committed. A hit
-    is reported by path and count, never by quoting the matched text.
+    Scans every path of the tree as it will stand, new files a patch adds among them, plus everything
+    staged, the zips by their text parts. Files git ignores are not in it. A hit is reported by path
+    and count, never by quoting the matched text.
     """
     hits: list[str] = []
     scanned = 0
-    for label, text in view_texts(view, view.tracked):
+    for label, text in scan_texts(view, view.tracked):
         scanned += 1
         found = len(CASE_FOLDER_RX.findall(text))
         if found:
             hits.append(f"  {label}: {found} case-folder reference(s), name the case by pseudonym alone")
-    if hits:
+    unread = zip_unread(view)
+    if hits or unread:
         return (
             False,
-            f"[case folders] {len(hits)} file(s) in or entering history\n" + "\n".join(hits),
-            "case-folder-name",
+            f"[case folders] {len(hits)} file(s) in or entering history, {len(unread)} zip(s) unread\n"
+            + "\n".join(hits + unread),
+            "case-folder-name" if hits else "zip-unread",
         )
-    return True, f"[case folders] clean, {scanned} tracked and staged text files scanned", None
+    return True, f"[case folders] clean, {scanned} text files and zips scanned", None
 
 
 # Conflict markers (26 October 2026): train 55 passed with a 3-way apply's markers left in
@@ -1340,7 +1438,7 @@ CONFLICT_CLOSE_RX = re.compile(r"^>{7}(?: |$)", re.M)
 CONFLICT_SKIP_SUFFIXES = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".icns", ".pdf", ".zip", ".gz", ".m4a",
     ".mp3", ".mp4", ".wav", ".mov", ".xlsx", ".docx", ".pptx", ".woff", ".woff2", ".ttf", ".otf",
-    ".idiograph", ".dmg", ".exe", ".msi",
+    ".idiograph", ".dmg", ".exe", ".msi", ".webm", ".bmp",
 }
 
 
@@ -1372,7 +1470,7 @@ def check_conflict_markers(view: View) -> tuple[bool, str, str | None]:
     if hits:
         return (False, f"[conflict markers] {len(hits)} file(s) hold a 3-way apply's markers\n" + "\n".join(hits),
                 "conflict-markers")
-    return True, f"[conflict markers] clean, {scanned} tracked and staged files scanned", None
+    return True, f"[conflict markers] clean, {scanned} files scanned", None
 
 
 def check_docs_scope(view: View) -> tuple[bool, str, str | None]:
@@ -1420,7 +1518,7 @@ def report_banned_patterns(view: View) -> str:
 def check_py_compile(view: View) -> tuple[bool, str, str | None]:
     files = [p for p in view.tracked if p.endswith(".py") and ".bak" not in Path(p).name]
     if not files:
-        return True, "[py_compile] no tracked .py files, skipped", None
+        return True, "[py_compile] no .py files, skipped", None
     # Compile into a temp directory. `python -m py_compile` writes .pyc files
     # into a __pycache__ beside each source, and the gate must not write into
     # the tree it checks.
@@ -1443,7 +1541,7 @@ def check_py_compile(view: View) -> tuple[bool, str, str | None]:
     if errors:
         body = "\n".join(errors)
         return False, f"[py_compile] {len(errors)} file(s) failed\n{body}", "py-compile"
-    return True, f"[py_compile] {len(files)} tracked file(s) compile", None
+    return True, f"[py_compile] {len(files)} file(s) compile", None
 
 
 def check_name_scan(view: View) -> tuple[bool, str, str | None]:
@@ -1451,7 +1549,8 @@ def check_name_scan(view: View) -> tuple[bool, str, str | None]:
     The script stays in the study folder and reads the register beside its own case data there.
     The script, the data and the register are named only in the local gate file. --include-p2
     because the script leaves out a top-level folder of one case unless asked, and every folder
-    of this tree is scanned."""
+    of this tree is scanned. The hits themselves are compared with the known non-leaks of the local
+    gate file's `name_scan_known`, so any new hit is RED whatever the count (idg-91js)."""
     if not (NAME_SCAN and MAIN_DATA and REGISTER_NAME):
         return True, f"[name scan] not set up in {GATE_LOCAL}, skipped", None
     script = NAME_SCAN
@@ -1469,17 +1568,82 @@ def check_name_scan(view: View) -> tuple[bool, str, str | None]:
             found += int(match.group(1))
     if "ERROR" in out and code not in (0, 1):
         return False, f"[name scan] did not run\n{out.strip()}", "name-scan-error"
-    summary = (
-        f"[name scan] {found} hit(s), baseline {NAME_SCAN_BASELINE}\n"
-        + "\n".join(
-            "  " + line
-            for line in out.splitlines()
-            if line.startswith(("[", "  "))
-        )
+    listing = "\n".join(
+        "  " + line
+        for line in out.splitlines()
+        if line.startswith(("[", "  "))
     )
-    if found > NAME_SCAN_BASELINE:
-        return False, summary, "real-name-leak"
+    # the fingerprints are of the output without the snapshot's folder, which differs every run
+    plain = out
+    for root in sorted({str(view.root), str(view.root.resolve())}, key=len, reverse=True):
+        plain = plain.replace(root + "/", "").replace(root, "")
+    # in both modes the scan's output must be what the gate understands, or the run is RED: its exit
+    # as a scan with hits has it, its two headings at a line's start and as many lines under them as
+    # they count, so a crash, a kill, another format or no output is never read as no hits
+    prints, readable = name_scan_hits(plain)
+    readable = readable and (code == 1) == (found > 0) and code in (0, 1) and len(prints) >= found
+    unread = ("\n  the scan's output is not what the gate can read (its exit, its two headings or its hit "
+              "lines), so it is not taken for no hits")
+    known = name_scan_known()
+    if known is None:
+        # no list in the local gate file yet: the old count, until the list is made (idg-91js)
+        summary = (
+            f"[name scan] {found} hit(s), baseline {NAME_SCAN_BASELINE}, counted only: "
+            f"`name_scan_known` is not in {GATE_LOCAL}, so a new hit that replaces a known one passes. "
+            f"Its fingerprints for the hits of this run: {', '.join(prints) or 'none'}\n{listing}"
+        )
+        if not readable:
+            return False, summary + unread, "name-scan-unread"
+        if found > NAME_SCAN_BASELINE:
+            return False, summary, "real-name-leak"
+        return True, summary, None
+    new = collections.Counter(prints) - collections.Counter(known)
+    gone = collections.Counter(known) - collections.Counter(prints)
+    summary = (
+        f"[name scan] {found} hit(s), {len(known)} known, {sum(new.values())} new, "
+        f"{sum(gone.values())} known no longer found\n{listing}"
+    )
+    if not readable:
+        return False, summary + unread, "name-scan-unread"
+    if new:
+        return False, summary + "\n" + "\n".join(f"  new hit {fp}" for fp in sorted(new.elements())), \
+            "real-name-leak"
     return True, summary, None
+
+
+def name_scan_known() -> list[str] | None:
+    """The fingerprints of the hits the scan makes that are not leaks, from the local gate file's
+    `name_scan_known` (never in the tree), or None where the file has no such list."""
+    known = LOCAL.get("name_scan_known")
+    if not isinstance(known, list):
+        return None
+    return [k for k in known if isinstance(k, str)]
+
+
+NAME_SCAN_HEAD_RX = re.compile(r"^\[(filenames|contents)\]\s+(\d+) hit")
+
+
+def name_scan_hits(out: str) -> tuple[list[str], bool]:
+    """A fingerprint for each hit the scan listed, and whether every section lists at least as many lines as
+    its count says. The hits are the indented lines under a `[filenames]` or `[contents]` heading. A
+    fingerprint is a hash of the section and the line with its spaces collapsed and its `:<line number>`
+    left out, so it holds the file and the matched text and neither can be read from it (idg-91js)."""
+    prints: list[str] = []
+    section, want, have, readable = "", 0, 0, True
+    seen: set[str] = set()
+    for line in out.splitlines() + ["[end]"]:
+        head = NAME_SCAN_HEAD_RX.match(line)
+        if head or (line.strip() and not line[:1].isspace()):
+            if section and have < want:
+                readable = False
+            section, want, have = (head.group(1), int(head.group(2)), 0) if head else ("", 0, 0)
+            if head:
+                seen.add(section)
+        elif section and line.strip():
+            have += 1
+            norm = re.sub(r":\d+(?=:|\s|$)", "", " ".join(line.split()))
+            prints.append(hashlib.sha256(f"{section}\0{norm}".encode("utf-8", "replace")).hexdigest()[:24])
+    return prints, readable and seen == {"filenames", "contents"}
 
 
 # Participants' words (10 November 2026). Before the repository went public a check was found using
@@ -1711,33 +1875,94 @@ def words_known(build: bool) -> tuple[set[int] | None, str, str]:
     return known, key, f"{len(known)} runs read from {len(files)} files of {cases} cases, {said}"
 
 
-def zip_text(path: Path) -> str:
-    """The text parts of a workbook, a Word file or another zip of the tree, their markup set aside."""
+# a zip inside a zip is opened as far as this, and no more than this is read from one zip, its zips
+# inside it with it: a `.idiograph` is the whole project folder zipped, workbooks inside it
+WORDS_ZIP_DEPTH = 3
+WORDS_ZIP_TOTAL_MAX = 64 << 20
+# the parts whose markup is set aside: tags out first, then entities, so `&lt;` read as `<` deletes nothing
+WORDS_ZIP_MARKUP = (".xml", ".rels", ".vml", ".html", ".htm", ".xhtml", ".svg")
+WORDS_ZIP_BREAKS = re.compile(r"</(?:w:p|a:p|si|row|c|p|div|li|tr|td)>|<w:br/>|<w:tab/>|<br\s*/?>")
+TAG_RX = re.compile(r"<[^>]+>")
+
+
+def zip_read(source, depth: int = 0, budget: list[int] | None = None) -> tuple[str, list[str], str]:
+    """A zip's member names and the text of every member a person could read (all but pictures, fonts and
+    other binaries, as outside a zip, a member that is itself a zip opened in turn), markup set to a space
+    in the markup parts and those parts whole too, their attribute values unescaped and unquoted; the problems that kept any part from being read (bad data, an encrypted or
+    unsupported part, more than `WORDS_ZIP_TOTAL_MAX` in all, a zip too deep, a file that is no zip); and
+    the same text with markup taken out to nothing, a line for each paragraph, row and cell, so a name
+    Word split across runs is whole again. `source` is a path or a file object. A part that cannot be
+    read never hides the others."""
+    budget = [0] if budget is None else budget
+    problems: list[str] = []
+    spaced: list[str] = []
+    flat: list[str] = []
     try:
-        with zipfile.ZipFile(path) as archive:
-            parts = [archive.read(name).decode("utf-8", errors="replace") for name in archive.namelist()
-                     if name.lower().endswith(WORDS_ZIP_PARTS)]
-    except (OSError, zipfile.BadZipFile, RuntimeError):
-        return ""
-    return re.sub(r"<[^>]+>", " ", "\n".join(parts))
+        with zipfile.ZipFile(source) as archive:
+            for info in archive.infolist():
+                spaced.append(info.filename)
+                flat.append(info.filename)
+                if info.is_dir():
+                    continue
+                name = info.filename.lower()
+                suffix = Path(name).suffix
+                named_zip = suffix in WORDS_ZIPS
+                if suffix in CONFLICT_SKIP_SUFFIXES and not named_zip:
+                    continue
+                if budget[0] + info.file_size > WORDS_ZIP_TOTAL_MAX:
+                    problems.append("more than the gate reads in one zip")
+                    continue
+                budget[0] += info.file_size
+                try:
+                    data = archive.read(info)
+                except Exception:  # noqa: BLE001  bad data, a password, a method this python lacks
+                    problems.append("a part with data that would not read")
+                    continue
+                if named_zip or data[:4] in ZIP_MAGIC:
+                    budget[0] -= info.file_size  # a zip inside counts by its members alone, not twice
+                    if depth >= WORDS_ZIP_DEPTH:
+                        problems.append("zips too deep")
+                        continue
+                    inner_spaced, inner_problems, inner_flat = zip_read(io.BytesIO(data), depth + 1, budget)
+                    problems += inner_problems
+                    spaced.append(inner_spaced)
+                    flat.append(inner_flat)
+                    continue
+                text = decode_text(data)
+                if "\0" in text:
+                    continue  # a binary part, passed over as it is outside a zip
+                if name.endswith(WORDS_ZIP_MARKUP):
+                    spaced.append(html.unescape(TAG_RX.sub(" ", text)))
+                    # and the markup itself, its attributes read: a link's target (`%20` and all), a
+                    # comment's author, which a person sees in Word as well as the text
+                    spaced.append(urllib.parse.unquote(html.unescape(text)))
+                    flat.append(html.unescape(TAG_RX.sub("", WORDS_ZIP_BREAKS.sub("\n", text))))
+                else:
+                    spaced.append(text)
+                    flat.append(text)
+    except (OSError, zipfile.BadZipFile, RuntimeError, ValueError, NotImplementedError, EOFError):
+        return "", problems + ["not a zip that opens"], ""
+    return "\n".join(spaced), problems, "\n".join(flat)
+
+
+def zip_text(source, depth: int = 0) -> str:
+    """The text of `zip_read` alone."""
+    return zip_read(source, depth)[0]
 
 
 def words_tree(view: View):
-    """Every tracked and staged file of the snapshot as text, JSON, code and scripts among them, and the
-    tree's workbooks and Word files by their text parts. Pictures, fonts and other binaries are passed over."""
+    """Every path of the snapshot as text, JSON, code and scripts among them, new files a patch adds
+    too, and the tree's workbooks, Word files and other zips by their text parts. Pictures, fonts and
+    other binaries are passed over."""
     readable = lambda rel: Path(rel).suffix.lower() not in CONFLICT_SKIP_SUFFIXES
     for label, text in view_texts(view, view.tracked, wanted=readable):
         if "\0" not in text:
             yield label, text
-    for rel in view.tracked:
-        if Path(rel).suffix.lower() in WORDS_ZIPS and (view.root / rel).is_file():
-            text = zip_text(view.root / rel)
-            if text:
-                yield rel, text
+    yield from view_zip_texts(view, view.tracked, joined=True)
 
 
 def check_participant_words(view: View, build: bool = True) -> tuple[bool, str, str | None]:
-    """No tracked file holds eight words running from a participant's words (the note above). Each file's
+    """No file of the tree holds eight words running from a participant's words (the note above). Each file's
     count is remembered by its content, so an unchanged file is not read for runs again."""
     known, key, said = words_known(build)
     if known is None:
@@ -1764,10 +1989,12 @@ def check_participant_words(view: View, build: bool = True) -> tuple[bool, str, 
         words_write(memo_path, json.dumps({"key": key, "files": fresh}).encode("utf-8"))
     except OSError:
         pass
-    if hits:
+    unread = zip_unread(view)
+    if hits or unread:
         return (False, f"[participant words] {len(hits)} file(s) hold a participant's words, "
-                       f"{said}\n" + "\n".join(hits), "participant-words")
-    return True, f"[participant words] clean, {scanned} tracked and staged files scanned, {said}", None
+                       f"{len(unread)} zip(s) unread, {said}\n" + "\n".join(hits + unread),
+                "participant-words" if hits else "zip-unread")
+    return True, f"[participant words] clean, {scanned} files scanned, {said}", None
 
 
 def check_participant_words_cached(view: View) -> tuple[bool, str, str | None]:
@@ -2118,11 +2345,11 @@ def commit_locked(messages: list[str], paths: list[str], work: Path) -> int:
         return commit_verdict(False, reason="nothing-to-commit")
     print(f"[commit] {len(changed)} path(s): {', '.join(changed)}")
 
-    # The fast checks, on the tree as it will stand: its text files and tests, from the index.
+    # The fast checks, on the tree as it will stand: every path the scans read, from the index.
     entries = index_entries(env)
     tree_dir = work / "tree"
     tree_dir.mkdir()
-    wanted = [p for p in entries if is_text(p) or p.startswith("tests/")]
+    wanted = [p for p in entries if scan_reads(p)]
     code, _, err = git_run("checkout-index", "-z", "--stdin", f"--prefix={tree_dir}/", env=env,
                            stdin="\0".join(wanted).encode("utf-8", "surrogateescape"))
     if code != 0:
@@ -2183,8 +2410,9 @@ def commit_locked(messages: list[str], paths: list[str], work: Path) -> int:
 
 
 def main() -> int:
-    signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGHUP, on_signal)
+    for number in STOPS:
+        if number != signal.SIGINT:
+            signal.signal(number, on_signal)
     argv = sys.argv[1:]
     if argv[:1] == ["--commit"]:
         return commit_main(argv[1:])

@@ -1,0 +1,16 @@
+# The weekly secret scan's rules (packaging/outside_check.py --weekly-scan): gitleaks' own rules, plus the test suite's
+# invented keys as they print in the Actions logs. The same values in the git history are listed by fingerprint in
+# outside_check.gitleaksignore, since a commit's file and line are fixed; a log's are not, so these are by shape.
+title = "Idiograph outside check"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Invented keys of the suite's Sift tests, and the random write token it gives its Zotero stub on each run"
+regexTarget = "match"
+regexes = [
+  '''oa-key-INVENTED7''',
+  '''pond-key-SECRET791''',
+  '''zotero-write-token': '[0-9a-f]{32}''',
+]

@@ -319,20 +319,16 @@ class Landing(unittest.TestCase):
             code = land.main()
         self.assertEqual(code, 1, out.getvalue())
         self.assertIn("LAND: RED", out.getvalue())
+        # landnits3: the RED named this stop as one during the commit and push, which never ran
+        self.assertIn(f"Signal {signal.SIGTERM} came during the apply", out.getvalue())
+        self.assertNotIn("commit and push", out.getvalue())
         self.assertEqual(self.file.read_text(), "before\n")
         self.assert_nothing_landed()
 
     def test_a_stop_after_a_red_is_met_with_the_patch_reversed(self):
         # idg-ki0n: the failure path cleared CRITICAL before it ignored signals, so a TERM between the two lines raised
         # past the reversal and left the patch applied. The signal is sent from inside `CRITICAL.clear()`, not timed.
-        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            self.addCleanup(signal.signal, number, signal.getsignal(number))
-        cwd = os.getcwd()
-        self.addCleanup(os.chdir, cwd)
-        os.chdir(self.repo)
-        loader = SourceFileLoader("land_under_test_red", str(self.repo / "land"))
-        land = module_from_spec(spec_from_loader(loader.name, loader))
-        loader.exec_module(land)
+        land = self.land_module("land_under_test_red")
 
         class Critical(list):
             armed = False
@@ -347,12 +343,9 @@ class Landing(unittest.TestCase):
             critical.armed = True
             raise ValueError("forced RED")
         land.gate = red
-        with mock.patch.dict(os.environ, self.env, clear=True), \
-                mock.patch.object(sys, "argv", ["land", "../change.patch", "-m", "first"]), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            code = land.main()
-        self.assertEqual(code, 1, out.getvalue())
-        self.assertIn("LAND: RED", out.getvalue())
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("LAND: RED", out)
         self.assertEqual(self.file.read_text(), "before\n")
         self.assert_nothing_landed()
 
@@ -415,6 +408,120 @@ class Landing(unittest.TestCase):
         code, out = self.run_land_in_process(land)
         self.assertEqual(code, 1, out)
         self.assertFalse(self.lock.exists())
+
+    def test_a_stop_as_main_starts_to_let_go_of_the_lock_still_lets_go_of_it(self):
+        # idg-yryv: a TERM that lands as the bare ignore_signals() of main's finally starts runs `stopped`, which
+        # raised out of the finally before the lock was let go. The signal is sent from inside that call, not timed.
+        land = self.land_module("land_under_test_lock_early")
+        real = land.ignore_signals
+        armed = []
+
+        def ignoring():
+            if armed:
+                armed.clear()
+                os.kill(os.getpid(), signal.SIGTERM)  # arrives as the finally starts, signals still live
+            real()
+        land.ignore_signals = ignoring
+
+        def fails(*args, **more):
+            armed.append(1)
+            raise ValueError("origin/main differs")  # run() fails before any failure path of its own ignores signals
+        land.run = fails
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertFalse(self.lock.exists())
+
+    def test_a_stop_while_the_owner_stamp_is_built_leaves_no_lock(self):
+        # idg-yryv: the stamp was built after LOCK.mkdir(), so a stop in its calls kept landing.lock with no owner file.
+        land = self.land_module("land_under_test_stamp")
+        real = land.time
+
+        class Clock:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def ctime(self, *args):
+                os.kill(os.getpid(), signal.SIGTERM)  # arrives while the stamp is built, signals live
+                return real.ctime(*args)
+        land.time = Clock()
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertFalse(self.lock.exists())
+
+    def test_a_half_written_owner_file_still_lets_go_of_the_lock(self):
+        # idg-yryv: the lock was let go only when the owner file read back as the stamp, so a write that failed partway kept it
+        land = self.land_module("land_under_test_owner")
+
+        def fails(*args, **more):
+            (self.lock / "owner").write_text("land pid=")  # what a full disk leaves
+            raise ValueError("forced RED")
+        land.run = fails
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertFalse(self.lock.exists())
+
+    def test_a_stop_put_off_is_named_in_a_red_too(self):
+        # idg-yryv: only the GREEN path said a stop had come during the commit and push; landnits3: and a RED must not
+        # say they finished. The TERM is sent from inside ./commit's call, which then fails, so nothing is pushed.
+        land = self.land_module("land_under_test_deferred")
+        real_gate = land.gate
+
+        def gate(*cmd, **more):
+            if cmd[0] == "./commit":
+                os.kill(os.getpid(), signal.SIGTERM)  # put off: the commit is under way
+                raise ValueError("forced RED")
+            return real_gate(*cmd, **more)
+        land.gate = gate
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"Signal {signal.SIGTERM} came during the commit and push and was put off", out)
+        self.assertIn("no push finished", out)
+        self.assertNotIn("finished first", out)
+        self.assertEqual(self.file.read_text(), "before\n")
+        self.assert_nothing_landed()
+
+    def test_a_stop_as_the_lock_is_made_leaves_no_lock(self):
+        # landnits3: a TERM met as Path.mkdir returned left landing.lock made and empty, before the finally that lets it go
+        land = self.land_module("land_under_test_mkdir")
+        real_mkdir = Path.mkdir
+
+        def mkdir(path, *args, **more):
+            real_mkdir(path, *args, **more)
+            if path == land.LOCK:
+                os.kill(os.getpid(), signal.SIGTERM)  # arrives once the folder exists, signals live
+        with mock.patch.object(Path, "mkdir", mkdir):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("while land took the lock", out)
+        self.assertFalse(self.lock.exists())
+        self.assert_nothing_landed()
+
+    def test_a_lock_removed_by_hand_after_the_push_leaves_the_land_green(self):
+        # landnits3: letting go of a lock already gone raised FileNotFoundError, a RED though origin/main had moved
+        land = self.land_module("land_under_test_gone")
+        real_git = land.git
+
+        def git(*args, **more):
+            result = real_git(*args, **more)
+            if args[0] == "push":
+                shutil.rmtree(self.lock)  # someone removes it by hand while the land runs
+            return result
+        land.git = git
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 0, out)
+        self.assertIn("LAND: GREEN", out)
+        self.assertEqual(self.call("git", "show", "origin/main:one file"), "after\n")
+
+    def test_a_red_after_the_push_says_the_push_finished(self):
+        # landnits3: a RED that came after the push said nothing of it, so a reader could land the patch again
+        land = self.land_module("land_under_test_pushed")
+        real_remote = land.remote
+        land.remote = lambda: "0" * 40 if land.PUSHED else real_remote()
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("LAND: RED could not confirm the pushed commit", out)
+        self.assertIn(f"The push of {land.PUSHED[0]} had finished", out)
+        self.assertEqual(self.call("git", "show", "origin/main:one file"), "after\n")
 
     def test_the_push_never_waits_for_a_terminal(self):
         # idg-ki0n: a push that needs a credential fails at once with git's own reason

@@ -70,6 +70,7 @@ ZZ = {
                     "themes.revision.named.statement_edited": "Zz {who} rewrote <{old}> as <{new}>",
                     "themes.step.aligned_centre": "Zz {n} to the middle line",
                     "themes.step.stacked": {"one": "Zz one stacked", "other": "Zz {n} stacked"}},
+    "review.json": {"review.draft.unreadable": "Zz: {name} would not read just now, Undo again soon."},
     "team.json": {"team.refused.replace_team": "Zz: this would leave its team, join anyway?",
                   "team.refused.relay_needs_approval": "Zz: the relay starts projects only for people it has approved."},
     "shell.json": {"shell.keys.cmd": "Zcmd", "shell.keys.ctrl": "Zctl"},
@@ -275,6 +276,13 @@ def test_refusal_codes(scratch: Path):
         # team.py raises it with, in the made-up language, answered as the server answers a refusal
         answers["replace_team"] = [409, errors.refusal(WorkbookError(i18n.t("team.refused.replace_team"),
                                                                       code="replace_team"))]
+        # the foot's Undo of a removed draft, refused for a file that will not read now or a lock another write holds,
+        # each offered again on its code (draftundo3): review.py's own line and the lock's, answered as the server
+        # answers a refusal
+        answers["unreadable_now"] = [409, errors.refusal(WorkbookError(i18n.t("review.draft.unreadable", {"name": "Wren"}),
+                                                                        code="unreadable_now"))]
+        answers["busy"] = [409, errors.refusal(WorkbookError(i18n.t("errors.another_write_these_files_under"),
+                                                              code="busy"))]
         zz_list = [formats.list_words(["Ash"]), formats.list_words(["Ash", "Bryn"]),
                    formats.list_words(["Ash", "Bryn", "Cole", "Dara"]), formats.list_words(["Ash", "Bryn", "Cole"], "or")]
         i18n.CHOSEN_FORMATS = lambda: {"dates": "dmy"}
@@ -313,6 +321,8 @@ def test_refusal_codes(scratch: Path):
         "progress_unreadable": [409, {"error": zz["server.progress_unreadable"].format(name=rounds_progress_name),
                                       "code": "progress_unreadable"}],
         "relay_needs_approval": [409, {"error": zz["team.refused.relay_needs_approval"], "code": "relay_needs_approval"}],
+        "unreadable_now": [409, {"error": zz["review.draft.unreadable"].format(name="Wren"), "code": "unreadable_now"}],
+        "busy": [409, {"error": zz["errors.another_write_these_files_under"], "code": "busy"}],
     }
     check("307: over HTTP in the made-up language the server answers each with its words and its code beside them: no "
           "such route, no such op of the rows, the boards and the AI help, the file no longer held, the board changed "

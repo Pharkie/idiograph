@@ -1,0 +1,83 @@
+# The outside check of Idiograph's live estate (outsidecheck, 18 December 2026, idg-sp2w): what a stranger can ask of
+# idiograph.app, its DNS and mail records, and the public repository, asked every day from GitHub's machines, and a
+# secret scan of every ref and the week's Actions logs once a week. packaging/outside_check.py is the whole of it, the
+# standard library only; docs/internals.md, "The outside check", says what it asks, how a failure reaches Adam and how
+# to add a check.
+#
+# A failed run is the alert: GitHub emails the failure to whoever last changed the schedule lines below (and to whoever
+# started a run by hand), so those lines are changed by Adam's own commit and the Actions notifications of Adam's account stay on. Nothing
+# here reads a secret: the only token is the run's own read-only GITHUB_TOKEN (contents and actions, read), which the
+# script sends to api.github.com alone. Every action is pinned to a commit (the same pin the check's own lint asks of
+# every workflow), and gitleaks is the release's file at a pinned version, its SHA-256 checked before it runs.
+name: Outside check
+
+on:
+  schedule:
+    - cron: "17 5 * * *"   # every day: the web, DNS, mail and repository checks
+    - cron: "41 5 * * 1"   # Mondays: the secret scan
+  workflow_dispatch:
+    inputs:
+      which:
+        description: "What to run"
+        type: choice
+        options: [all, daily, weekly]
+        default: all
+      prove_failure:
+        description: "Fail on purpose, to see that GitHub's failure email arrives"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: outside-check
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    if: github.event_name == 'workflow_dispatch' && inputs.which != 'weekly' || github.event.schedule == '17 5 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: The outside check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROVE_FAILURE: ${{ inputs.prove_failure }}
+        run: |
+          flags=""
+          if [ "$PROVE_FAILURE" = "true" ]; then flags="--prove-failure"; fi
+          python3 packaging/outside_check.py --verbose $flags
+
+  weekly:
+    if: github.event_name == 'workflow_dispatch' && inputs.which != 'daily' || github.event.schedule == '41 5 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install gitleaks 8.30.1, its SHA-256 checked
+        env:
+          VERSION: "8.30.1"
+          SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: The weekly secret scan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROVE_FAILURE: ${{ inputs.prove_failure }}
+        run: |
+          flags=""
+          if [ "$PROVE_FAILURE" = "true" ]; then flags="--prove-failure"; fi
+          python3 packaging/outside_check.py --secrets-only --verbose $flags
