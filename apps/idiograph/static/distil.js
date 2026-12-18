@@ -8560,10 +8560,12 @@ function drawStep() {
   down.disabled = after < 0;
   const prevIds = before < 0 ? [] : stmtIds(S.flat[S.stops[before]]);
   const nextIds = after < 0 ? [] : stmtIds(S.flat[S.stops[after]]);
-  up.title = keyName(before < 0 ? t('distil.step.no_previous') : t('distil.step.previous', { id: prevIds[prevIds.length - 1] }));
-  down.title = keyName(after < 0 ? t('distil.step.no_next') : t('distil.step.next', { id: nextIds[0] }));
-  up.setAttribute('aria-label', before < 0 ? t('distil.step.no_previous') : t('distil.step.previous_label', { id: prevIds[prevIds.length - 1] }));
-  down.setAttribute('aria-label', after < 0 ? t('distil.step.no_next') : t('distil.step.next_label', { id: nextIds[0] }));
+  const previous = prevIds[prevIds.length - 1] || t('distil.step.pending');
+  const next = nextIds[0] || t('distil.step.pending');
+  up.title = keyName(before < 0 ? t('distil.step.no_previous') : t('distil.step.previous', { id: previous }));
+  down.title = keyName(after < 0 ? t('distil.step.no_next') : t('distil.step.next', { id: next }));
+  up.setAttribute('aria-label', before < 0 ? t('distil.step.no_previous') : t('distil.step.previous_label', { id: previous }));
+  down.setAttribute('aria-label', after < 0 ? t('distil.step.no_next') : t('distil.step.next_label', { id: next }));
 }
 
 /* An arrow, or its key, goes to the previous or the next passage that holds a statement. It goes through `goTo`, so

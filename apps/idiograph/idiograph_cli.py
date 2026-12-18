@@ -415,7 +415,7 @@ def pick_board(data: dict | None, name: str | None, default: str = "chosen") -> 
 # ------------------------------------------------------------------ ids
 
 def ids_of(read: dict) -> tuple[dict, dict]:
-    """Each statement's short id by its key, and its key by its short id."""
+    """Established short ids by key and their inverse, including untouched legacy numbering."""
     sids = themes.short_ids(read["cards"])
     return sids, {v: k for k, v in sids.items()}
 
@@ -2857,7 +2857,7 @@ def statements_at(b: dict, book: Path) -> tuple:
         row = themes.row_key(c["sheet"], c["row"])
         own = themes.own_quote(read["quotes"], c["key"])
         # a statement carries its own quote, and a quote past the turn's statements stays its turn's
-        rows.append({"id": sids[c["key"]], "key": c["key"], "sheet": c["sheet"], "row": c["row"], "line": c["line"],
+        rows.append({"id": sids.get(c["key"]), "key": c["key"], "sheet": c["sheet"], "row": c["row"], "line": c["line"],
                      "time": c["time"], "text": c["text"], "turn": read["turns"].get(row, ""),
                      "quotes": [dict({"key": own["key"], "text": own["text"]},
                                      **{k: own[k] for k in ("time", "rows") if own.get("span")})] if own else [],
@@ -2883,7 +2883,7 @@ def statements_at(b: dict, book: Path) -> tuple:
             for q in (read["quotes"].get(themes.row_key(*turn)) or {}).get("quotes") or []:
                 if q["key"] not in stated:
                     lines.append("  " + i18n.t("cli.quote_alone", ref=q["key"], text=themes.quoted(q["text"])))
-        lines.append(f"  {r['id']} {r['key']}  {r['text']}")
+        lines.append(f"  {pair(r['key'], sids)}  {r['text']}")
         for q in r["quotes"]:
             # a quote that takes in the same speaker's passages next to its own says which (quotespan)
             ran = i18n.t("cli.said.rows", listed=listed([str(x) for x in q['rows']]), time=q['time']) if q.get("rows") else ""

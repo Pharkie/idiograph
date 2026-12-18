@@ -229,7 +229,10 @@ A participant goes by its pseudonym, `Rowan` or `P4 - Alder`, and where a folder
 longer shares that name, by the folder's whole label as the app shows it, `P4 - Alder`, or `P4`. `participant
 rename` is refused where the folder's label no longer gives the participant's name. Never write a participant's folder's second part
 anywhere. A statement goes by its short id, `ES12`, or its key, `Initial:12:0` (sheet, row, line),
-and every answer pairs the two. An existing workbook starts with ES1 onward in transcript order. New statements take the next unused
+and answers pair the two when the number is known. After an external edit, a read-only preview can
+show a key alone (`id` is `null` in the statements list). Open the participant’s statements in Idiograph
+to save the new numbers, then read the list again before citing one.
+An existing workbook starts with ES1 onward in transcript order. New statements take the next unused
 number within their interview timepoint. A deleted number is retired. An ES id travels with a statement
 when a quote edit moves it to another passage. Read the current row and line before writing. The
 app's Inspector shows the same id after a statement's timecode, so they can name one to you. A label

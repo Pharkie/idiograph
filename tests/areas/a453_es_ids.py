@@ -357,6 +357,7 @@ def _check_external_rows(root):
           and refreshed["boards"][0]["missing"] == [card_key])
 
     edit(2, ["replacement", "replacement"])
+    pending_bytes = path.read_bytes()
     pending = themes_mod.read_cards(path)
     transient = [c for c in pending["cards"] if c["row"] == 2]
     pending_outline = themes_mod.outline(pending, board)
@@ -367,6 +368,34 @@ def _check_external_rows(root):
           and all("sid" not in line for line in gets_mod.row_lines(path, "Initial", 2).values())
           and all("sid" not in st for st in pending_outline["unplaced"] if st["key"].startswith("Initial:2:"))
           and pending_snap["lines"]["Initial:3:0"].get("sid") == "ES2")
+
+    ids, keys = idiograph_cli.ids_of(pending)
+    answer, lines = idiograph_cli.statements_at({"case": folder.name}, path)
+    shown = idiograph_cli.shown_board(pending, board, ids)
+    check("453: CLI and MCP previews retain the stable id and use position keys for transient statements",
+          ids == {"Initial:3:0": "ES2"} and keys == {"ES2": "Initial:3:0"}
+          and {s["key"]: s["id"] for s in answer["statements"]}
+          == {"Initial:2:0": None, "Initial:2:1": None, "Initial:3:0": "ES2"}
+          and {s["key"]: s["id"] for s in shown["unplaced"]}
+          == {"Initial:2:0": None, "Initial:2:1": None, "Initial:3:0": "ES2"}
+          and all(any(line.startswith(f"  {c['key']}  ") for line in lines)
+                  and idiograph_cli.statement_key(c["sid"], pending, keys) is None
+                  and idiograph_cli.statement_key(c["key"], pending, keys) == c["key"]
+                  for c in transient)
+          and path.read_bytes() == pending_bytes)
+
+    background = idiograph_routes.case_payload(path)
+    check("453: read-only previews keep pending passage slots blank and omit transient Inspector ids",
+          background["numbers"] == {"Initial:2": ["", ""], "Initial:3": ["ES2"]}
+          and themes_mod.state(path, folder.name)["sids"] == {"Initial:3:0": "ES2"}
+          and path.read_bytes() == pending_bytes)
+
+    make([["legacy one"], ["legacy two"]], indexed=False)
+    legacy = themes_mod.read_cards(path)
+    legacy_answer, _ = idiograph_cli.statements_at({"case": folder.name}, path)
+    check("453: CLI and MCP preserve transcript-order ids for an untouched legacy workbook",
+          idiograph_cli.ids_of(legacy)[0] == {"Initial:2:0": "ES1", "Initial:3:0": "ES2"}
+          and [s["id"] for s in legacy_answer["statements"]] == ["ES1", "ES2"])
 
 
 def test_es_ids(scratch):
@@ -471,8 +500,13 @@ def test_es_ids(scratch):
         def change(src, dst, ps, **extra):
             return idiograph_routes.api_commit(dict(path=str(book), sheet=DEMO_SHEET, row=src["row"],
                 v=src["v"], pairs=ps, neighbours={str(dst["row"]): dst["v"]}, **extra))
+        # The fixture edited two already-numbered passages outside the app.
+        # Only the deliberate open can establish references for the new words.
+        opened = idiograph_routes.api_open({"path": str(book), "reconcile": True})
         a, b = passage(15), passage(17)
         original = numbers()[0]
+        check("453: moving an externally edited statement starts with a saved reference",
+              opened["numbers"] == original and bool(original[f"{DEMO_SHEET}:17"][0]))
         ref = original[f"{DEMO_SHEET}:17"][0]
         trimmed = [dict(b["pairs"][0], kq="early words")]
         snapshot = book.read_bytes()
@@ -600,6 +634,14 @@ def test_es_ids(scratch):
         except wb_mod.WorkbookError:
             pass
         check("453: a transfer combined with rewording another statement refuses the entire edit", heads() == snapshot)
+        # Both synthetic passages contain "words". The split quote can finish on either one.
+        for ambiguous in ("words", "early … words"):
+            original_target = passage(15)
+            ps = [dict(b["pairs"][0], kq=ambiguous), second]
+            stayed = change(passage(17), original_target, ps, refs=two_refs, expectedRefs=two_refs)
+            check(f"453: ambiguous quote {ambiguous!r} keeps its original passage and both ES references",
+                  not stayed.get("move") and passage(15) == original_target and passage(17)["pairs"] == ps
+                  and stayed["numbers"][f"{DEMO_SHEET}:17"] == two_refs)
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY, locks.WAIT = kept
 

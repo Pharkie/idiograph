@@ -348,6 +348,7 @@
   "distil.act.note_title": "Keep the interviewer note and go back to the passage",
   "distil.act.title_keys": "{title} (Cmd + Enter)",
   "distil.move.was_last": "That was the participant's last passage.",
+  "distil.step.pending": "number pending",
   "distil.step.next": "Next statement, {id} (Cmd + Shift + K)",
   "distil.step.previous": "Previous statement, {id} (Cmd + Shift + J)",
   "distil.step.id_label": "Statement {id}",

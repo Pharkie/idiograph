@@ -2857,7 +2857,9 @@ def statement_numbers(path: Path) -> dict[str, list[str]]:
         except (WorkbookError, OSError):
             return {}
         for c in cards:
-            out.setdefault(themes_mod.row_key(c["sheet"], c["row"]), []).append(ids[c["key"]])
+            # Keep the slot, so the next statement's number never slides onto it.
+            # A stale editor sending this blank in expectedRefs must reopen before saving.
+            out.setdefault(themes_mod.row_key(c["sheet"], c["row"]), []).append(ids.get(c["key"], ""))
     return out
 
 

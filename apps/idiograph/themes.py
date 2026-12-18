@@ -2340,7 +2340,10 @@ def keep_canvas(board: dict, state: dict, at: str | None = None) -> dict:
 
 def short_ids(cards: list[dict]) -> dict[str, str]:
     """Use saved references, adopting transcript order on an untouched legacy workbook."""
-    return {c["key"]: c.get("sid", f"ES{i}") for i, c in enumerate(cards, start=1)}
+    # An external change can get a different provisional number on the next read.
+    # Until a deliberate open has saved it, only its workbook key is public.
+    return {c["key"]: c.get("sid", f"ES{i}") for i, c in enumerate(cards, start=1)
+            if not c.get("sid_pending")}
 
 
 def ai_reasons(version: dict, cards: dict) -> dict[str, str]:
