@@ -512,6 +512,87 @@ class Landing(unittest.TestCase):
         self.assertIn("LAND: GREEN", out)
         self.assertEqual(self.call("git", "show", "origin/main:one file"), "after\n")
 
+    def test_a_stop_met_on_a_busy_lock_is_not_said_to_have_come_as_land_took_it(self):
+        # idg-ozaz: CRITICAL held "lock" when mkdir raised FileExistsError, so the RED said a stop came while land
+        # took a lock it never took; the other land's lock is left alone
+        land = self.land_module("land_under_test_busy")
+        self.lock.mkdir(parents=True)
+        (self.lock / "owner").write_text("land pid=1 other\n", encoding="utf-8")
+        real_mkdir = Path.mkdir
+
+        def mkdir(path, *args, **more):
+            if path == land.LOCK:
+                os.kill(os.getpid(), signal.SIGTERM)  # put off: the lock is being taken
+            return real_mkdir(path, *args, **more)
+        with mock.patch.object(Path, "mkdir", mkdir):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("LAND: RED landing busy: land pid=1 other", out)
+        self.assertNotIn("Signal", out)
+        self.assertEqual((self.lock / "owner").read_text(encoding="utf-8"), "land pid=1 other\n")
+
+    def test_a_land_whose_lock_was_removed_by_hand_leaves_another_lands_lock(self):
+        # idg-ozaz: after a hand removal another land made the folder; the first, finishing, removed that one too
+        land = self.land_module("land_under_test_taken")
+        real_git = land.git
+
+        def git(*args, **more):
+            result = real_git(*args, **more)
+            if args[0] == "push":
+                shutil.rmtree(self.lock)  # taken for stale and removed by hand
+                self.lock.mkdir()  # and another land takes it
+                (self.lock / "owner").write_text("land pid=99999 other\n", encoding="utf-8")
+            return result
+        land.git = git
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 0, out)
+        self.assertIn("LAND: GREEN", out)
+        self.assertEqual((self.lock / "owner").read_text(encoding="utf-8"), "land pid=99999 other\n")
+
+    def test_a_stop_as_the_scratch_folder_is_removed_leaves_no_tmp_folder(self):
+        # idg-3f9z: after a RED that came before the apply, signals were live while the TemporaryDirectory removed
+        # its folder (its finalizer is detached first), so a TERM there left .verify/tmp*
+        land = self.land_module("land_under_test_scratch")
+        real_rmtree = shutil.rmtree
+
+        def rmtree(*args, **more):
+            os.kill(os.getpid(), signal.SIGTERM)  # arrives as the scratch folder is removed, signals live
+            return real_rmtree(*args, **more)
+
+        def red(*args, **more):
+            raise ValueError("forced RED")
+        land.run = red
+        with mock.patch.object(shutil, "rmtree", rmtree):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(list(self.lock.parent.glob("tmp*")), [])
+        self.assertFalse(self.lock.exists())
+
+    def test_a_release_of_our_own_lock_that_fails_is_a_red_with_its_reason(self):
+        # nitsdec18 review nit 4: the guard on another land's lock must not make a failed release silent
+        land = self.land_module("land_under_test_release")
+        real_git = land.git
+
+        def git(*args, **more):
+            result = real_git(*args, **more)
+            if args[0] == "push":
+                (self.lock / ".DS_Store").write_text("stray", encoding="utf-8")  # the folder can no longer be removed
+            return result
+        land.git = git
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("LAND: RED", out)
+        self.assertIn("landing.lock", out)
+
+    def test_a_message_that_will_not_encode_keeps_no_lock(self):
+        # nitsdec18 review nit 2: the stamp is encoded once, before the lock is taken
+        land = self.land_module("land_under_test_surrogate")
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(sys, "argv", ["land", "../change.patch", "-m", "first \udcff"]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            land.main()
+        self.assertFalse(self.lock.exists(), out.getvalue())
+
     def test_a_red_after_the_push_says_the_push_finished(self):
         # landnits3: a RED that came after the push said nothing of it, so a reader could land the patch again
         land = self.land_module("land_under_test_pushed")
@@ -975,6 +1056,68 @@ class QueuedGate(unittest.TestCase):
                 main.requeue(self.queue, [])
         self.assertEqual(caught.exception.code, 128 + signal.SIGTERM)
         self.assertIn("VERIFY: RED", out.getvalue().splitlines()[-1])
+
+
+class PidAlive(unittest.TestCase):
+    """idg-vr5r: on Windows os.kill(pid, 0) ends the process, so the gate never signals a pid there."""
+
+    def module(self):
+        loader = SourceFileLoader("verify_under_test_pid", str(SOURCE / "verify"))
+        module = module_from_spec(spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        return module
+
+    def test_a_pid_is_never_signalled_on_windows(self):
+        verify = self.module()
+        asked = []
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.object(verify, "windows_pid_alive", lambda pid: asked.append(pid) or True), \
+                mock.patch.object(os, "kill", side_effect=AssertionError("os.kill on Windows ends the process")):
+            self.assertTrue(verify.pid_alive(4242))
+        self.assertEqual(asked, [4242])
+
+    def test_the_windows_answer_follows_what_the_system_says(self):
+        verify = self.module()
+        ACCESS_DENIED, STILL_ACTIVE = 5, 259
+
+        class Kernel:
+            def __init__(self, handle, exit_code, error=0, got=1):
+                self.handle, self.exit_code, self.error, self.got, self.closed = handle, exit_code, error, got, []
+
+            def __getattr__(self, name):
+                return lambda *args: getattr(self, "_" + name)(*args)
+
+            def _OpenProcess(self, *args):
+                return self.handle
+
+            def _GetExitCodeProcess(self, handle, ref):
+                ref._obj.value = self.exit_code
+                return self.got
+
+            def _CloseHandle(self, handle):
+                self.closed.append(handle)
+
+        def alive(kernel):
+            with mock.patch.object(sys, "platform", "win32"), \
+                    mock.patch.object(verify.ctypes, "WinDLL", lambda *a, **k: kernel, create=True), \
+                    mock.patch.object(verify.ctypes, "get_last_error", lambda: kernel.error, create=True):
+                return verify.pid_alive(7)
+        running = Kernel(11, STILL_ACTIVE)
+        self.assertTrue(alive(running))
+        self.assertEqual([h.value for h in running.closed], [11])  # the handle is let go
+        self.assertFalse(alive(Kernel(11, 0)))  # exited
+        self.assertFalse(alive(Kernel(0, 0, error=87)))  # no such process
+        self.assertTrue(alive(Kernel(0, 0, error=ACCESS_DENIED)))  # another user's
+        self.assertTrue(alive(Kernel(0, 0, error=6)))  # any other error is a doubt: alive
+        self.assertTrue(alive(Kernel(11, 0, got=0)))  # cannot be told: counts as alive
+
+    @unittest.skipUnless(os.name == "posix", "signal 0 is how it is asked here")
+    def test_a_pid_is_still_asked_by_signal_zero_elsewhere(self):
+        verify = self.module()
+        self.assertTrue(verify.pid_alive(os.getpid()))
+        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        proc.wait()
+        self.assertFalse(verify.pid_alive(proc.pid))
 
 
 class SuiteTotals(unittest.TestCase):

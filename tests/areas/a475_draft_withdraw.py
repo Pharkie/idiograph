@@ -602,6 +602,70 @@ def test_draft_withdraw(scratch: Path):
         page("curt", {"op": "draft_remove", "case": "Juno", "draft": pet_s["id"]})
         page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": was_m, "was_at": at_m})
         same_bytes = drafts_file.read_bytes() == file_before
+        # a read the system refused is said plainly, with no errno and no path (idg-1q83): a permission refusal on
+        # Juno's workbook, then on the GETs file, which a fault that mends by waiting (EDEADLK) tells apart from
+        import errno
+        import board_history
+        import gets as gets_mod
+        page("curt", {"op": "draft_remove", "case": "Juno", "draft": mid["id"]})
+        real_read_bytes = Path.read_bytes
+
+        def refused_read(self):
+            if Path(self).resolve() == book.resolve():  # the route reads it by its resolved path, as /var is /private/var here
+                raise PermissionError(errno.EACCES, "Permission denied", str(self))
+            return real_read_bytes(self)
+        try:
+            Path.read_bytes = refused_read
+            denied_book = restore_undo()
+        finally:
+            Path.read_bytes = real_read_bytes
+        plain = f"{book.name} could not be read."
+        denied_book_ok = denied_book == [[plain, ""]] * 2
+        gdata = gets_mod.load(C) or {}
+        gboards = [b for b in themes.boards_of(gdata) if not b.get(themes.OWN)]
+        gboard = next((b for b in gboards if b.get("id") == themes.chosen_of(gdata)), gboards[0] if gboards else {})
+        group = next(iter(gboard.get("groups") or []), None)
+        if group:
+            get_s = page("curt", {"op": "suggest", "text": "A GET title for the undo check",
+                                  "on": {"kind": "get", "key": group["id"], "words": group["label"], "board": gboard["id"]}})
+            get_out = page("curt", {"op": "draft_remove", "case": "", "draft": get_s["id"]})
+            get_file = gets_mod.gets_path(C)
+            before_gets = drafts_file.read_bytes()
+            real_read = board_history.read_board
+
+            def fails(code):
+                def read(path, *args, **more):
+                    if Path(path).name == get_file.name:
+                        raise OSError(code, os.strerror(code), str(path))
+                    return real_read(path, *args, **more)
+                return read
+            got = {}
+            for label, code in (("lasting", errno.EACCES), ("passing", errno.EDEADLK)):
+                board_history.read_board = fails(code)
+                got[label] = []
+                try:
+                    for dry_run in (True, False):
+                        try:
+                            page("curt", {"op": "draft_restore", "case": "", "draft_kind": "suggestion", "was": get_out["was"],
+                                          "was_at": get_out["was_at"], "dry_run": dry_run})
+                            got[label].append("written")
+                        except WorkbookError as exc:
+                            got[label].append([str(exc), exc.code])
+                finally:
+                    board_history.read_board = real_read
+            gets_ok = (got["lasting"] == [[f"{get_file.name} could not be read, so nothing was written.", ""]] * 2
+                       and [g[1] for g in got["passing"]] == ["unreadable_now"] * 2 and drafts_file.read_bytes() == before_gets)
+            page("curt", {"op": "draft_restore", "case": "", "draft_kind": "suggestion", "was": get_out["was"],
+                          "was_at": get_out["was_at"]})
+            gets_ok = gets_ok and any(x["id"] == get_s["id"] for x in review.load(C)["suggestions"])
+        else:
+            gets_ok = "no GET to suggest on"
+        page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": was_m, "was_at": at_m})
+        check("475: a workbook whose read the system refused is said plainly at Undo, with no errno and no path, and no "
+              "Undo again; a GETs file refused the same way, but one whose read fails for the moment (EDEADLK) is "
+              "unreadable_now and the retry, nothing written either way, the draft back once it reads",
+              denied_book_ok and "Errno" not in json.dumps(denied_book) and gets_ok is True,
+              json.dumps([denied_book, gets_ok, got if group else None])[:600])
         # a draft that is back already is said so before a target that has gone is, the dry run too
         early = []
         for dry_run in (True, False):

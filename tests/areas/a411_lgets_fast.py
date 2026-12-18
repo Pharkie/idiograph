@@ -10,7 +10,8 @@ byte what the old way writes.
 
 What is checked, on two copies of the longitudinal demo as a fresh clone fills it, each worked on as a project of its
 own with the clock and the History's ids frozen alike and each file it writes given a time of its own (`Stamped`,
-so Windows's coarse clock reads as the Mac's), one the new way and one with the old way put back: the same
+so Windows's coarse clock reads as the Mac's, and every reading taking the file's sha as Windows's does of a file just
+written, whatever the time since), one the new way and one with the old way put back: the same
 series of writes, the app's statement edit on a board (a statement in an LGET at the last timepoint, one at the first,
 the same words again, one just added and so in no LGET), the agents' `turn write` (reworded in place, a statement
 added, the passage's statements moved, the added one removed) and the statements screen's save, on a participant
@@ -192,12 +193,26 @@ class Stamped:
     `os.replace`, `locks.write_over`, `Path.write_text` and `write_bytes` and the agents' record's `append` (the
     series' only other writes, a restore point's copies apart, which keep their file's time), so the app's own read
     of the file's time after it, for a mark it keeps, sees it. A time is at least the file's own, so times keep
-    their order with the clock. Put back as they were on leaving."""
+    their order with the clock.
+
+    And where file times are coarse (`file_marks.COARSE`, Windows) a reading within `TICK_NS` (2 s) of a file's time
+    keeps the file's sha with its time and size, in a case's `seen` (`gets.seen_of`) and a restore point's marks
+    (`agent_changes.tracked`), the time since read off the real clock, which no series can freeze alike: on Windows
+    Nell's themes file, written in one step, was read in the next within 2 s of its write the new way and past it the
+    old, which does more work, so the new way's LPETs copy kept its sha and the old way's did not, and the LPETs file,
+    its copy in the restore point and the run file differed at every step after (CI run 50377935149, 18 December; on
+    the Mac the same reading comes about 0.45 s after the write, both ways). So
+    the series runs with the coarse marks on, on every system, and every reading counts as within a tick, each mark
+    kept with its sha whenever it is read; `late` puts the readings' clock that far on, as a slower run's would be,
+    which then changes nothing. Put back as they were on leaving."""
 
     STEP = 1_000_000
+    # past any time between a file's write and a reading of it, so every reading is within a tick
+    EVERY_TICK = 10 ** 30
 
-    def __init__(self):
+    def __init__(self, late: int = 0):
         self.last = 0
+        self.late = late
 
     def stamp(self, target) -> None:
         try:
@@ -211,10 +226,19 @@ class Stamped:
         os.utime(target, ns=(ns, ns))
 
     def __enter__(self):
+        import time
+        import types
         import agent_changes
+        import gets
         import locks
         self.locks, self.changes = locks, agent_changes
         self.saved = (os.replace, locks.write_over, Path.write_text, Path.write_bytes, agent_changes.append)
+        self.marks = [(m, m.COARSE, m.TICK_NS, m.time) for m in (gets, agent_changes)]
+        # the readings' clock, `late` on from the real one, the module's own `time` otherwise
+        reading = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("__")})
+        reading.time_ns = lambda: time.time_ns() + self.late
+        for m in (gets, agent_changes):
+            m.COARSE, m.TICK_NS, m.time = True, self.EVERY_TICK, reading
         real_replace, real_over, real_text, real_bytes, real_append = self.saved
         held = self
 
@@ -247,6 +271,8 @@ class Stamped:
 
     def __exit__(self, *exc):
         (os.replace, self.locks.write_over, Path.write_text, Path.write_bytes, self.changes.append) = self.saved
+        for m, coarse, tick, clock in self.marks:
+            m.COARSE, m.TICK_NS, m.time = coarse, tick, clock
         return False
 
 
@@ -372,7 +398,8 @@ def test_lgets_fast(scratch: Path):
             answers: dict = {}
             old_way(old)
             try:
-                with Frozen() as clock, Stamped():
+                # the old way's readings 3 s on from the new way's, as on a runner that much slower (`Stamped`)
+                with Frozen() as clock, Stamped(late=3_000_000_000 if old else 0):
                     routes.api_project({"root": str(root), "agents": True})
                     aligned(root, {"Hollis"})
 

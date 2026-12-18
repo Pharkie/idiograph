@@ -26,7 +26,7 @@ CODES = {
     "not_an_address": "the updates sign-up's address is not one, as the page's own check or the Worker's 400 says, so the field is marked",
     "progress_unreadable": "a participant's progress file will not read, so the page offers to move it aside and start their progress afresh",
     "busy": "another write holds the files' lock, so nothing was written",
-    "unreadable_now": "a file the op reads could not be read at that moment (an iCloud placeholder, a torn or locked file), so nothing was written and the same op can be tried again",
+    "unreadable_now": "a file the op reads could not be read at that moment (a file locked by another writer, one iCloud has not fetched yet, or a read that failed for the moment, never a torn file, which will not mend by waiting), so nothing was written and the same op can be tried again",
     "not_yours": "in a project worked on together another member works on that participant or GETs board",
     "replace_team": "a join would take the project out of its team into another, so it asks first and goes ahead on replace",
     "relay_needs_approval": "the relay at idiograph.app starts a project only for a computer its operator has approved, so a request is to be sent first",

@@ -775,8 +775,9 @@ def _target(root: Path, participant: str, on: dict, seen: str, strict: bool = Fa
     except (WorkbookError, OSError) as exc:
         if strict:
             # the themes or GETs file's own line, but for another writer's lock or a read that will mend
-            passing = (getattr(exc, "code", "") == "busy" if isinstance(exc, WorkbookError)
-                       else exc.errno in icli.PASSING_ERRNOS)
+            cause = exc.__cause__ if isinstance(exc, WorkbookError) else exc  # a file's own read fault, wrapped in its line
+            passing = ((isinstance(exc, WorkbookError) and getattr(exc, "code", "") == "busy")
+                       or (isinstance(cause, OSError) and cause.errno in icli.PASSING_ERRNOS))
             raise _unread(root, participant, passing, str(exc)) from None
         return {"gone": True}
     except (family_cli.Refused, team_mod.TeamError, ValueError):

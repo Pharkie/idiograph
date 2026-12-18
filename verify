@@ -358,7 +358,29 @@ def is_code(rel: str) -> bool:
     return Path(rel).suffix.lower() in CODE_SUFFIXES or rel in CODE_FILES or rel.startswith(CODE_PREFIXES)
 
 
+def windows_pid_alive(pid: int) -> bool:
+    """Whether a process lives, asked of Windows without signalling it: os.kill(pid, 0) there ends the process (or
+    raises a bare OSError for a dead one). A process that cannot be opened for want of rights is alive; one that
+    does not exist (error 87) is not."""
+    PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE, NO_SUCH_PROCESS = 0x1000, 259, 87
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+    if not handle:
+        return ctypes.get_last_error() != NO_SUCH_PROCESS  # dead only on a plain "no such process", alive on any other doubt
+    try:
+        code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code)):
+            return True  # alive as far as can be told: a lock is never cleared on a doubt
+        return code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
 def pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return windows_pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

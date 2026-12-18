@@ -383,6 +383,7 @@
   "cli.turns_of.is_not_a_transcript_sheet": "{sheet} is not a transcript sheet.",
   "cli.turns_of.no_sheet_called_the_sheets": "No sheet called {sheet}. The sheets: {list}.",
   "cli.turns_of.could_not_be_read": "{name} could not be read: {exc}",
+  "cli.turns_of.could_not_be_read_plain": "{name} could not be read.",
   "cli.gets_settings.saved_in_the_gets_file": "Saved in the GETs file:",
   "cli.gets_settings.dry_run_nothing_was_written_it": "Dry run, nothing was written. It would change:",
   "cli.gets_settings.the_studys_settings_are_so_already": "The study's settings are so already. Nothing was written.",

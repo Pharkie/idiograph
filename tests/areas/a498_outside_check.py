@@ -620,30 +620,33 @@ def test_outside_check():
                "GIT_COMMITTER_EMAIL": "t@example.invalid", "PATH": __import__("os").environ["PATH"]}
         subprocess.run(["git", "-C", str(origin), "add", "-A"], check=True, capture_output=True, env=env)
         subprocess.run(["git", "-C", str(origin), "commit", "-qm", "one"], check=True, capture_output=True, env=env)
-        stub = work / "gitleaks"
-        argv_log = work / "argv.txt"
-        stub.write_text('#!/bin/sh\necho "$@" >> "%s"\nreport=""\nwhile [ $# -gt 0 ]; do if [ "$1" = "--report-path" ]; then report="$2"; fi; shift; done\n'
-                        'if [ -f "%s" ]; then echo \'[{"RuleID":"generic-api-key","File":"x.py","StartLine":3,"Fingerprint":"abc:x.py:generic-api-key:3","Secret":"REDACTED"}]\' > "$report"; exit 7; fi\nexit 0\n'
-                        % (argv_log, work / "leak"), encoding="utf-8")
-        stub.chmod(0o755)
-        run = run_of(oc, FakeFetcher(oc, {}))
-        oc.check_secrets(run, str(stub), logs=False, source=str(origin))
-        flags = argv_log.read_text(encoding="utf-8")
-        check("498: the weekly scan reads every ref of a mirror with the fixture list and the config, redacted",
-              run.out and run.out[0].status == "ok" and "--log-opts=--all" in flags and "--redact" in flags
-              and "outside_check.gitleaksignore" in flags and "outside_check.gitleaks.toml" in flags and "--exit-code 7" in flags, flags)
-        (work / "leak").write_text("", encoding="utf-8")
-        run = run_of(oc, FakeFetcher(oc, {}))
-        oc.check_secrets(run, str(stub), logs=False, source=str(origin))
-        check("498: a finding fails, printing its rule, file, line and fingerprint and never the secret",
-              run.out[0].status == "FAIL" and "generic-api-key" in run.out[0].detail and "abc:x.py:generic-api-key:3" in run.out[0].detail
-              and "REDACTED" not in run.out[0].detail, run.out[0].detail)
         run = run_of(oc, FakeFetcher(oc, {}))
         oc.check_secrets(run, str(work / "no-gitleaks-here"), logs=False, source=str(origin))
         check("498: a runner with no gitleaks fails, since the scan was not done", run.out[0].status == "FAIL")
-        run = run_of(oc, FakeFetcher(oc, {}))
-        oc.check_secrets(run, str(stub), logs=False, source=str(work / "no-such-repo"))
-        check("498: a clone that fails is UNCHECKED, not a leak", run.out[0].status == "UNCHECKED", run.out[0].line())
+        if sys.platform == "win32":
+            support.skip("498: the weekly scan on a stub gitleaks", "the stub is a /bin/sh script, and the outside check runs on ubuntu alone")
+        else:
+            stub = work / "gitleaks"
+            argv_log = work / "argv.txt"
+            stub.write_text('#!/bin/sh\necho "$@" >> "%s"\nreport=""\nwhile [ $# -gt 0 ]; do if [ "$1" = "--report-path" ]; then report="$2"; fi; shift; done\n'
+                            'if [ -f "%s" ]; then echo \'[{"RuleID":"generic-api-key","File":"x.py","StartLine":3,"Fingerprint":"abc:x.py:generic-api-key:3","Secret":"REDACTED"}]\' > "$report"; exit 7; fi\nexit 0\n'
+                            % (argv_log, work / "leak"), encoding="utf-8")
+            stub.chmod(0o755)
+            run = run_of(oc, FakeFetcher(oc, {}))
+            oc.check_secrets(run, str(stub), logs=False, source=str(origin))
+            flags = argv_log.read_text(encoding="utf-8")
+            check("498: the weekly scan reads every ref of a mirror with the fixture list and the config, redacted",
+                  run.out and run.out[0].status == "ok" and "--log-opts=--all" in flags and "--redact" in flags
+                  and "outside_check.gitleaksignore" in flags and "outside_check.gitleaks.toml" in flags and "--exit-code 7" in flags, flags)
+            (work / "leak").write_text("", encoding="utf-8")
+            run = run_of(oc, FakeFetcher(oc, {}))
+            oc.check_secrets(run, str(stub), logs=False, source=str(origin))
+            check("498: a finding fails, printing its rule, file, line and fingerprint and never the secret",
+                  run.out[0].status == "FAIL" and "generic-api-key" in run.out[0].detail and "abc:x.py:generic-api-key:3" in run.out[0].detail
+                  and "REDACTED" not in run.out[0].detail, run.out[0].detail)
+            run = run_of(oc, FakeFetcher(oc, {}))
+            oc.check_secrets(run, str(stub), logs=False, source=str(work / "no-such-repo"))
+            check("498: a clone that fails is UNCHECKED, not a leak", run.out[0].status == "UNCHECKED", run.out[0].line())
         real = shutil.which("gitleaks")
         if real:
             # a real gitleaks on a repository holding a made-up key: it fails and prints a fingerprint; with that

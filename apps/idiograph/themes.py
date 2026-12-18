@@ -531,8 +531,8 @@ def read_file(path: Path, move: bool = True) -> dict | None:
         return None
     try:
         data = board_history.read_board(path)
-    except (OSError, ValueError):
-        raise WorkbookError(i18n.t("server.could_read_canvas_left_nothing", name=path.name))
+    except (OSError, ValueError) as exc:
+        raise WorkbookError(i18n.t("server.could_read_canvas_left_nothing", name=path.name)) from exc  # the cause tells review's Undo a passing fault
     if not isinstance(data, dict):
         raise WorkbookError(i18n.t("server.themes_file_nothing_written", name=path.name))
     data = board_history.place(path, migrate(data))

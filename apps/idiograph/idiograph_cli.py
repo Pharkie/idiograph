@@ -7743,7 +7743,10 @@ def turns_of(book: Path, sheet: str) -> tuple[list[dict], dict]:
         raise Unread(str(exc), code=code, passing=code == "busy") from None
     except Exception as exc:
         passing = board_history.dataless(book) or (isinstance(exc, OSError) and exc.errno in PASSING_ERRNOS)
-        raise Unread(i18n.t("cli.turns_of.could_not_be_read", name=book.name, exc=exc), passing=passing)
+        # a read the system refused or failed is said plainly: its errno and the file's whole path are no line for a person
+        said = (i18n.t("cli.turns_of.could_not_be_read_plain", name=book.name) if isinstance(exc, OSError)
+                else i18n.t("cli.turns_of.could_not_be_read", name=book.name, exc=exc))
+        raise Unread(said, passing=passing)
     try:
         if sheet not in wb.sheetnames:
             raise cli.Refused(i18n.t("cli.turns_of.no_sheet_called_the_sheets", sheet=sheet, list=', '.join(wb.sheetnames)))

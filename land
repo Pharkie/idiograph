@@ -217,10 +217,13 @@ def main():
         patch = args.patch.read_bytes()
         LOCK.parent.mkdir(exist_ok=True)
         stamp = f"land pid={os.getpid()} {time.ctime()} {args.patch.name} {args.message.splitlines()[0] if args.message else ''}\n"
+        stamp_bytes = stamp.encode("utf-8", "surrogateescape")  # once, before it is used: a stamp that will not encode keeps no lock
         CRITICAL.append("lock")  # a stop as the folder is made waits until the finally below is sure to let it go
         try:
             LOCK.mkdir()
         except FileExistsError:
+            CRITICAL.clear()  # the lock was never ours: a stop met here is no stop "while land took the lock"
+            DEFERRED.clear()
             raise ValueError("landing busy: " + (owner.read_text().strip() if owner.exists() else str(LOCK)))
         held = True  # ours from here: set at once after mkdir, so the lock is let go whatever the owner file holds
         try:
@@ -228,9 +231,16 @@ def main():
             if DEFERRED:
                 ignore_signals()
                 raise KeyboardInterrupt  # the stop that came while the lock was taken
-            owner.write_text(stamp)
+            owner.write_bytes(stamp_bytes)  # bytes, so the prefix test below holds on Windows too
             with tempfile.TemporaryDirectory(dir=LOCK.parent) as folder:
-                head = run(patch, args.message, Path(folder) / "index")
+                try:
+                    head = run(patch, args.message, Path(folder) / "index")
+                finally:
+                    # The folder is removed as this block ends: a stop met in that removal would leave .verify/tmp*.
+                    try:
+                        ignore_signals()
+                    except KeyboardInterrupt:
+                        ignore_signals()
         finally:
             # Nothing may break into letting go of the lock. A stop that lands as the first call starts runs `stopped`,
             # which ignores every signal and raises here: it is met, as in run()'s failure path, and the lock is still let go.
@@ -240,9 +250,14 @@ def main():
                 ignore_signals()
             CRITICAL.clear()
             if held:
-                owner.unlink(missing_ok=True)
-                with contextlib.suppress(FileNotFoundError):  # a lock removed by hand leaves a pushed land GREEN
-                    LOCK.rmdir()
+                # Only our own lock is let go. A land whose lock was removed by hand must not remove the folder another
+                # land has made since: its owner file is not our stamp (a half-written stamp is a prefix of ours, an empty one too).
+                # A release that fails is not silent: it is a RED with its reason.
+                text = owner.read_bytes() if owner.exists() else b""
+                if stamp_bytes.startswith(text):
+                    owner.unlink(missing_ok=True)
+                    with contextlib.suppress(FileNotFoundError):  # a lock removed by hand leaves a pushed land GREEN
+                        LOCK.rmdir()
     except (ValueError, OSError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
         print(f"LAND: RED {exc}")
         put_off()
