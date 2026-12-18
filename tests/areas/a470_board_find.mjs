@@ -106,8 +106,14 @@ try {
 
   // stepping through the cards the part word found: Next, Previous, Enter and Shift + Enter, the view panned to each
   await p.evaluate(() => { const w = document.getElementById('search-word'); w.checked = false; w.dispatchEvent(new Event('change', { bubbles: true })); });
+  // the board's find is the page's own and answers at once, the results list is the server's answer drawn a moment after (a
+  // debounce and a request), so the list is waited for by its own condition before Next is pressed: the server's own echo of
+  // this very question (the typed word, Whole word off: unticking it first ran the search again for the word then in the
+  // field, and that answer can land after the typing), with as many rows drawn as it holds (idg-y4eo)
   await type(pick.stem);
   await until('stepping ready', () => !document.getElementById('search-next').disabled && document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
+  await until('the results list drawn for the typed word', (st) => !!SEARCH.data && SEARCH.data.q === st && SEARCH.data.whole_word === false
+    && SEARCH.data.results.length > 0 && document.querySelectorAll('#search-list .search-hit').length === SEARCH.data.results.length, pick.stem);
   const total = (await card()).canvas;
   const at = () => p.evaluate(() => ({ at: TH.find.at, view: [Math.round(TH.view.x), Math.round(TH.view.y)], now: document.querySelectorAll('#th-world .find-now').length, said: document.getElementById('search-board-n').textContent }));
   // the results list's current row is the card the board stands on, after each Next and Previous (idg-ald)

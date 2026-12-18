@@ -474,9 +474,9 @@ def test_export_guard(scratch: Path):
             trash.TRASH = stand_in
             made[0].write_bytes(b"DRAFT KEPT")
             code, out, err = run("board", "export", "Rowan", *([board_name] if board_name else []), "--draft", "--dry-run")
-            check("485: its dry run says the old files would go to the Trash and writes nothing",
+            check("485: its dry run says the old files would go to the Trash by its own name on this system and writes nothing",
                   code == 0 and made[0].read_bytes() == b"DRAFT KEPT" and csv_file.read_bytes() == b"CSV KEPT"
-                  and "would go to the Bin first" in out.get("said", "") and "write over" not in out.get("said", ""),
+                  and f"would go to the {trash.where()} first" in out.get("said", "") and "write over" not in out.get("said", ""),
                   err + json.dumps(out)[:400])
         # the screen's own routes share the same writers
         held_srv = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
