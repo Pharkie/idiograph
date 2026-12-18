@@ -5,7 +5,7 @@
 import { launch } from '../../packaging/motion/chrome.mjs';
 import { guards } from './guard.mjs';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 
 const url = process.argv[2];
 const spec = JSON.parse(process.argv[3]);
@@ -55,10 +55,26 @@ try {
     return !!o;
   }, name);
   const key = async (name) => {
-    const code = { Enter: 13, Escape: 27, Tab: 9 }[name];
-    for (const type of [name === 'Enter' ? 'keyDown' : 'rawKeyDown', 'keyUp']) {
-      await p.cdp('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, text: type === 'keyDown' ? '\r' : undefined });
+    const code = { Enter: 13, Escape: 27, Tab: 9, e: 69, ' ': 32 }[name];
+    const typed = name.length === 1 ? name : '\r';
+    for (const type of [name === 'Enter' || name.length === 1 ? 'keyDown' : 'rawKeyDown', 'keyUp']) {
+      await p.cdp('Input.dispatchKeyEvent', { type, key: name, code: name === ' ' ? 'Space' : name, windowsVirtualKeyCode: code, text: type === 'keyDown' ? typed : undefined });
     }
+  };
+  // after the card has closed: where focus is, then the screen's own keys by their effect: E opens the editor on the turn in
+  // front, Space plays (the player's play is counted, since the bytes are invented)
+  const keysWork = async () => {
+    const focus = await p.evaluate(() => document.activeElement.id || document.activeElement.tagName);
+    await p.evaluate(() => { window.__plays = 0; document.getElementById('player').play = () => { window.__plays += 1; return Promise.resolve(); }; });
+    await key(' ');
+    await p.wait(150);
+    const got = await p.evaluate(() => ({ plays: window.__plays, card: !document.getElementById('recattach').hidden }));
+    await key('e');
+    await p.wait(150);
+    const editor = await p.evaluate(() => !!document.querySelector('#transcript-rows .turn-edit'));
+    await p.evaluate(() => { if (S.editing) closeEditor(); });
+    await p.evaluate(() => { delete document.getElementById('player').play; });
+    return { focus, editor, plays: got.plays, cardOpen: got.card };
   };
   const setOffset = (v) => p.evaluate((x) => { document.getElementById('recattach-offset').value = x; }, v);
   const toast = () => p.evaluate(() => ({ words: document.getElementById('toast').hidden ? '' : document.getElementById('toast').firstChild?.nodeValue || '',
@@ -75,6 +91,7 @@ try {
   // Cancel writes nothing and closes it
   await click('recattach-cancel');
   out.addCancelled = await card();
+  out.keysCancel = await keysWork();
   await click('player-rec');
   await until('the card again', `!document.getElementById('recattach').hidden && document.getElementById('recattach-file').options.length > 1`);
   out.chose = await choose(spec.junoFile);
@@ -86,6 +103,8 @@ try {
   out.addDone = await player();
   out.addDoneCard = await card();
   out.addToast = await toast();
+  out.keysAdd = await keysWork();
+  out.recTab = await p.evaluate(() => document.getElementById('player-rec').tabIndex);
 
   // ── the keyboard: Enter on the button opens the card with focus on Recording, Esc leaves it alone while the copy is being
   //    made and closes it otherwise, focus back on the button
@@ -101,6 +120,7 @@ try {
   await key('Escape');
   await until('the card shut by Esc', `document.getElementById('recattach').hidden`);
   out.keyShut = await p.evaluate(() => ({ focus: document.activeElement.id, ctx: RECATTACH.ctx === null }));
+  out.keysEsc = await keysWork();
   // an offset the field cannot read is refused in the card's line, never taken as 0: Replace with it cleared
   await click('player-rec');
   await until('the card', `!document.getElementById('recattach').hidden && document.getElementById('recattach-file').options.length > 1`);
@@ -139,6 +159,7 @@ try {
   await until('the player showing the new recording', `document.getElementById('player-note').textContent === ${JSON.stringify(spec.mabelNew)} && document.getElementById('recattach').hidden`);
   out.repDone = await player();
   out.repToast = await toast();
+  out.keysReplace = await keysWork();
 
   // ── the PETs board's player carries the same control (Rowan, no recording)
   await p.evaluate((path) => openThemes(path, 'work', 'Rowan'), spec.rowan);
@@ -188,6 +209,62 @@ try {
   await p.evaluate(() => document.querySelector('#toast .toast-undo').click());
   await until('the board player after the second Undo', `document.getElementById('th-pnote').textContent === ${JSON.stringify(spec.rowanName)} && document.getElementById('th-prec').textContent === 'Replace recording…'`);
   out.rowanUndo2 = { again: rowanAgain, replaced: rowanReplaced, undone: snap(spec.rowanDir) };
+
+  // ── the statements screen on Rowan, who has a recording now: the dry run says before Replace that another recording in the
+  //    sheet's folder would play first, and an Undo that comes after another participant is in front redraws nothing there
+  await p.evaluate((path) => openCase(path), spec.rowan);
+  await until('Rowan with their recording', `document.getElementById('player-rec').textContent === 'Replace recording…' && document.getElementById('player-note').textContent === ${JSON.stringify(spec.rowanName)}`);
+  const bigDir = `${spec.rowanDir}/Source/Initial/Source`;
+  const big = `${bigDir}/Big old.mp3`;
+  // a stray recording smaller than the one there now and larger than the copy: it plays first once the one there goes away
+  const heldSize = statSync(`${bigDir}/${spec.rowanName}`).size;
+  const copySize = statSync(`${spec.rowanDir}/${spec.rowanFile2}`).size;
+  out.sizes = { heldSize, copySize };
+  writeFileSync(big, Buffer.alloc(copySize + 1, 120));
+  const rowanFilesBefore = snap(spec.rowanDir);
+  await click('player-rec');
+  await until('the replace card', `!document.getElementById('recattach').hidden && document.getElementById('recattach-file').options.length > 1`);
+  await choose(spec.rowanFile2);
+  await until('the refusal before Replace', `!document.getElementById('recattach-said').hidden`);
+  out.winnerDry = await card();
+  out.winnerSame = JSON.stringify(snap(spec.rowanDir)) === JSON.stringify(rowanFilesBefore);
+  await click('recattach-cancel');
+  unlinkSync(big);
+  const rowanSnap0 = snap(spec.rowanDir);
+  const replaceOnRowan = async () => {
+    await click('player-rec');
+    await until('the replace card', `!document.getElementById('recattach').hidden && document.getElementById('recattach-file').options.length > 1`);
+    await choose(spec.rowanFile2);
+    await until('the copy line', `!document.getElementById('recattach-copy').hidden`);
+    await click('recattach-go');
+    await until('the player showing the second recording', `document.getElementById('player-note').textContent === ${JSON.stringify(spec.rowanName2)} && document.getElementById('recattach').hidden`);
+    await until('the Undo on the toast', `!!document.querySelector('#toast .toast-undo')`);
+  };
+  const countLoads = () => p.evaluate(() => { window.__loads = 0; window.__loadAudio = window.__loadAudio || window.loadAudio;
+    window.loadAudio = (...a) => { window.__loads += 1; return window.__loadAudio(...a); }; });
+  // the Undo pressed with Mabel in front, whose sheet has the same name
+  await replaceOnRowan();
+  // the toast may go as the case changes: the button is held and pressed all the same, as one pressed just before would be
+  await p.evaluate(() => { window.__undoBtn = document.querySelector('#toast .toast-undo'); });
+  await p.evaluate((path) => openCase(path), spec.mabel);
+  await until('Mabel in front', `document.getElementById('player-note').textContent === ${JSON.stringify(spec.mabelNew)}`);
+  out.otherSheet = await p.evaluate(() => S.audioSheet);
+  await countLoads();
+  out.otherToast = await p.evaluate(() => ({ undo: !!window.__undoBtn }));
+  await p.evaluate(() => { if (window.__undoBtn) window.__undoBtn.click(); });
+  await p.wait(1500);
+  out.otherUndo = await p.evaluate(() => ({ loads: window.__loads, note: document.getElementById('player-note').textContent, sheet: S.audioSheet }));
+  out.otherFiles = JSON.stringify(snap(spec.rowanDir)) === JSON.stringify(rowanSnap0);
+  // and the same Undo with Rowan still in front redraws their player
+  await p.evaluate((path) => openCase(path), spec.rowan);
+  await until('Rowan again', `document.getElementById('player-note').textContent === ${JSON.stringify(spec.rowanName)}`);
+  await replaceOnRowan();
+  await countLoads();
+  await p.evaluate(() => document.querySelector('#toast .toast-undo').click());
+  await p.wait(1500);
+  out.sameUndo = await p.evaluate(() => ({ loads: window.__loads, note: document.getElementById('player-note').textContent }));
+  out.sameFiles = JSON.stringify(snap(spec.rowanDir)) === JSON.stringify(rowanSnap0);
+  await p.evaluate(() => { window.loadAudio = window.__loadAudio; });
   await settle();
   out.errors = p.errors.slice(0, 3);
 } catch (e) {

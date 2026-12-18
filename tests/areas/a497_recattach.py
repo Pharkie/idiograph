@@ -294,10 +294,28 @@ def test_recattach(scratch: Path):
     check("497: and each Undo takes the attach's line out of History's imports, the one Add left standing",
           [(r.get("recording"), r.get("replaced")) for r in rowan_imports] == [("Rowan.m4a", None)], rowan_imports)
     check("497: the keyboard opens the card with Enter on the button, focus on Recording, Esc leaves it while the copy is being "
-          "made and closes it otherwise with focus back on the button, and the shell holds it against a click out while busy",
+          "made and closes it otherwise with focus back on the transcript, and the shell holds it against a click out while busy",
           o["keyFocus"] == "player-rec" and o["keyOpen"] == {"focus": "recattach-file", "title": "Replace recording"}
-          and o["keyBusy"] == {"open": True, "held": True} and o["keyShut"] == {"focus": "player-rec", "ctx": True},
+          and o["keyBusy"] == {"open": True, "held": True} and o["keyShut"] == {"focus": "transcript", "ctx": True},
           {k: o[k] for k in ("keyFocus", "keyOpen", "keyBusy", "keyShut")})
+    # idg-ffe6: after the card closes by Cancel, Esc, Add or Replace the screen's keys work at once (E opens the editor, Space
+    # plays), focus is not left on the button that swallows them and reopens the card, and the button is still in the Tab order
+    works = {"focus": "transcript", "editor": True, "cardOpen": False}
+    check("497: after Cancel, Esc, Add and Replace close the card the screen's keys work at once: focus on the transcript, E opens "
+          "the editor, Space plays the recording and does not reopen the card",
+          all({k: o[n][k] for k in works} == works for n in ("keysCancel", "keysAdd", "keysEsc", "keysReplace"))
+          and o["keysAdd"]["plays"] == 1 and o["keysEsc"]["plays"] == 1 and o["keysReplace"]["plays"] == 1,
+          {n: o[n] for n in ("keysCancel", "keysAdd", "keysEsc", "keysReplace")})
+    check("497: the player's Add and Replace button stays in the Tab order for a keyboard user", o["recTab"] == 0, o["recTab"])
+    check("497: the card says before Replace that another recording in the sheet's folder would play first, names it, holds "
+          "Replace and shows no copy line, and the dry run moved nothing",
+          o["winnerDry"]["open"] and "Big old.mp3" in o["winnerDry"]["said"] and o["winnerDry"]["goOff"] and not o["winnerDry"]["copy"]
+          and o["winnerSame"], o["winnerDry"])
+    check("497: an Undo pressed with another participant's player in front, a sheet of the same name, is done on disk and redraws "
+          "nothing there, while the same Undo with the participant in front redraws their player",
+          o["otherToast"]["undo"] and o["otherUndo"]["loads"] == 0 and o["otherUndo"]["note"] == "Mabel.mp3" and o["otherFiles"]
+          and o["sameUndo"]["loads"] == 1 and o["sameUndo"]["note"] == "Rowan.m4a" and o["sameFiles"],
+          {k: o[k] for k in ("otherToast", "otherUndo", "otherFiles", "sameUndo", "sameFiles")})
     check("497: an offset the field cannot read is refused in the card's line, the card kept open, never taken as 0: Juno's offset "
           "stays 1.5",
           o["noOffset"]["open"] and "seconds" in o["noOffset"]["said"] and audio_mod.offset_for(juno, "Initial") == 1.5, o["noOffset"])
@@ -487,6 +505,50 @@ def test_recattach(scratch: Path):
             if "has changed since" not in bad:
                 break
         check("497: a malformed Undo token of any shape is refused in the one plain line, never an error", "has changed since" in bad, bad)
+        # idg-ffe6: the dry run says before Replace what Replace would refuse (another file in the sheet's folder plays first), and
+        # an Undo token whose id is no uuid's hex, or whose aside folder is already there, is the one plain line
+        big2 = sheet_dir_odd / "Big old.mp3"
+        big2.write_bytes(b"ID3 " + b"x" * 400)
+        try:
+            route(file=str(tiny), offset="4", replace=True, dry_run=True)
+            dry_said = ""
+        except WorkbookError as exc:
+            dry_said = str(exc)
+        check("497: the dry run refuses a Replace whose copy would not be the recording the player finds, naming that file, the "
+              "same line the Replace gives", "Big old.mp3" in dry_said and dry_said == wins_said, dry_said)
+        big2.unlink()
+        fits = route(file=str(tiny), offset="4", replace=True, dry_run=True)
+        check("497: and the dry run of one that would be the recording answers as before", fits.get("dry_run") is True
+              and fits.get("attached") is False and fits["recording"].endswith(".m4a"), fits)
+        base_attach = route(file=str(other), offset="3", replace=True)
+        state_attach = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
+                        (sheet_dir_odd / "offset.json").read_bytes())
+        shapes = {}
+        for shape, bad_id in (("slash", "../" + base_attach["undo"]["id"]), ("dots", ".." ), ("empty", ""), ("not hex", "zz" * 16)):
+            try:
+                route(op="undo", undo=dict(base_attach["undo"], id=bad_id))
+                shapes[shape] = ""
+            except WorkbookError as exc:
+                shapes[shape] = str(exc)
+            except Exception as exc:                    # noqa: BLE001
+                shapes[shape] = "RAISED " + type(exc).__name__
+        left = sheet_dir_odd / f".undo-{base_attach['undo']['id'][:8]}"
+        left.mkdir()
+        try:
+            route(op="undo", undo=base_attach["undo"])
+            left_said = ""
+        except WorkbookError as exc:
+            left_said = str(exc)
+        except Exception as exc:                        # noqa: BLE001
+            left_said = "RAISED " + type(exc).__name__
+        kept_folder = left.is_dir()
+        left.rmdir()
+        check("497: an Undo token with an id that is no uuid's hex (a slash, dots, nothing) or whose aside folder was left by an "
+              "Undo that was interrupted is refused in the one plain line, nothing moves, and the folder left there stays",
+              all("has changed since" in v for v in shapes.values()) and "has changed since" in left_said and kept_folder
+              and (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
+                   (sheet_dir_odd / "offset.json").read_bytes()) == state_attach, [shapes, left_said])
+        route(op="undo", undo=base_attach["undo"])
         # an Undo that cannot finish leaves everything as it was: the Trash refusing it
         last = route(file=str(other), offset="7", replace=True)
         before_undo = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),

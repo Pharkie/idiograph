@@ -37,23 +37,42 @@ def source_folder(workbook: Path, sheet: str) -> Path:
     return case / "Source" / str(sheet) / "Source"
 
 
+def _recordings(folder: Path) -> list[tuple[str, int]]:
+    """The recordings in a sheet's folder as (name, size), in name order."""
+    return [(p.name, p.stat().st_size) for p in sorted(Path(folder).iterdir())
+            if p.is_file() and p.suffix.lower() in CONTENT_TYPES and not p.name.startswith(".")]
+
+
+def _pick(files: list[tuple[str, int]], sheet: str, tag: str = "") -> str | None:
+    """The name `choose` gives among `files`, (name, size) pairs in name order."""
+    if not files:
+        return None
+    if tag:
+        exact = [n for n, _ in files if Path(n).stem == f"{tag}-{sheet}"]
+        if exact:
+            return exact[0]
+    mixed = [(n, size) for n, size in files if "-track-" not in n]
+    if not mixed:
+        return None
+    return max(mixed, key=lambda f: (f[1], f[0]))[0]
+
+
 def choose(folder: Path, sheet: str, tag: str = "") -> Path | None:
     """The recording for one sheet, by the rule in the module docstring."""
     folder = Path(folder)
     if not folder.is_dir():
         return None
-    files = [p for p in sorted(folder.iterdir())
-             if p.is_file() and p.suffix.lower() in CONTENT_TYPES and not p.name.startswith(".")]
-    if not files:
-        return None
-    if tag:
-        exact = [p for p in files if p.stem == f"{tag}-{sheet}"]
-        if exact:
-            return exact[0]
-    mixed = [p for p in files if "-track-" not in p.name]
-    if not mixed:
-        return None
-    return max(mixed, key=lambda p: (p.stat().st_size, p.name))
+    name = _pick(_recordings(folder), sheet, tag)
+    return folder / name if name else None
+
+
+def would_choose(folder: Path, sheet: str, tag: str, put: str, size: int, take_away: str | None = None) -> str | None:
+    """The name `choose` would give once a copy called `put` of `size` bytes is in the folder and the file called
+    `take_away` is out of it (an attach's dry run says whether the copy would be the recording the player finds)."""
+    folder = Path(folder)
+    files = _recordings(folder) if folder.is_dir() else []
+    files = [f for f in files if f[0] not in (put, take_away)] + [(put, size)]
+    return _pick(sorted(files), sheet, tag)
 
 
 def for_sheet(workbook: Path, sheet: str) -> Path | None:

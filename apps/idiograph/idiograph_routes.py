@@ -8695,6 +8695,12 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
     answer = {"case": label, "sheet": sheet, "timepoint": n, "recording": name, "offset": seconds,
               "writes": srv.rel_path(folder / name), "replaces": held.name if held is not None else None}
     if dry_run:
+        # the check the copy meets once it is made, said before: another file in the sheet's folder that would play first
+        # is no replacement (idg-ffe6)
+        winner = audio_mod.would_choose(folder, sheet, audio_mod.case_tag(path), name, audio.stat().st_size,
+                                        held.name if held is not None else None)
+        if winner != name:
+            raise WorkbookError(i18n.t("server.attach_other_wins", label=label, sheet=sheet, other=winner or name))
         return dict(answer, dry_run=True, attached=False)
     case_folder = wb_mod.case_folder(path)
     moved: tuple[Path, Path] | None = None
@@ -8779,7 +8785,9 @@ def undo_token(undo) -> dict | None:
         return None
     text = lambda v: isinstance(v, str)
     maybe = lambda v: v is None or isinstance(v, str)
+    # `id` is the hex of a uuid: it names the folder an Undo sets the copy aside in, so no other shape is one
     if not (text(undo.get("recording")) and maybe(undo.get("held")) and maybe(undo.get("kept")) and text(undo.get("id"))
+            and re.fullmatch(r"[0-9a-f]{8,64}", undo["id"])
             and isinstance(undo.get("stat"), list) and len(undo["stat"]) == 4 and all(text(v) for v in undo["stat"])
             and text(undo.get("offset_after")) and maybe(undo.get("offset_was"))
             and isinstance(undo.get("dirs", []), list) and all(text(v) for v in undo.get("dirs", []))):
@@ -8840,7 +8848,12 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
         aside = aside_dir / now.name
         done: list = []                         # the steps taken, each put back if a later one fails
         try:
-            aside_dir.mkdir()
+            # a folder of that name left from an Undo that was interrupted is never taken over, nor removed
+            try:
+                aside_dir.mkdir()
+            except OSError:
+                aside_dir = None
+                raise refuse
             shutil.move(str(now), str(aside))
             done.append("aside")
             if keep is not None:
@@ -8870,8 +8883,9 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
                     shutil.move(str(folder / held_name), str(keep))
                 if "aside" in done and aside.exists():
                     shutil.move(str(aside), str(now))
-            with contextlib.suppress(OSError):
-                aside_dir.rmdir()
+            if aside_dir is not None:
+                with contextlib.suppress(OSError):
+                    aside_dir.rmdir()
             raise
         with contextlib.suppress(OSError):
             aside_dir.rmdir()

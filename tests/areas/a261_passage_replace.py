@@ -267,13 +267,13 @@ AGENT_ONLY = {
     "copies rekey": (None, ("copies", "rekey"),
                      "a repair for a copy holding statements the workbook no longer has, which a person rarely meets"),
     "copies prune": (None, ("copies", "prune"), "the same repair's second step, which a person rarely needs"),
-    # four more an agent runs that no screen calls (found in passing by agentonly, named here at the orchestrator's word)
     # importing PETs, LPETs or GETs from a table, Adam's ruling of 17 December 2026 (recattach, idg-iqy): the matching of each
     # row to a statement needs an agent's judgement, so a screen version would fall short and is not a feature of the app
     "board import": (None, ("board", "import"),
                      "the matching of each row to a statement needs an agent's judgement, and a screen version would fall short"),
     "gets import": (None, ("gets", "import"),
                     "the matching of each row to a statement needs an agent's judgement, and a screen version would fall short"),
+    # four more an agent runs that no screen calls (found in passing by agentonly, named here at the orchestrator's word)
     "turn shift-times": ("/api/shift-times", ("turn", "shift-times"),
                          "agents only by ruling (timeshift, 16 November 2026)"),
     "turn skip": ("/api/skip", ("turn", "skip"), "the page's Skip is the passage's save with no field"),

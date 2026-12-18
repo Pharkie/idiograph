@@ -447,7 +447,7 @@ place of the one there, which goes to the participant's `_Archive/` as `Wren T2 
 answers `recording`, the name the copy will take, `writes`, its path, `replaces`, the recording it would
 displace, `sheet` and `timepoint`. A write takes `--note` and is kept in the participant's progress file under
 `imports`, with the copy's name, never the source's. MCP's tool is `audio_attach`, with `case`, `file`,
-`timepoint`, `interview`, `replace` and `offset`. Attach only on their word. A demo participant's interview is refused in one line, since the player plays the demo's own recording there whatever is put beside it.
+`timepoint`, `interview`, `replace` and `offset`. Attach only on their word. A demo participant's interview is refused in one line, since the player plays the demo's own recording there whatever is put beside it. So is an attach, or a replace, whose copy would not be the recording the player plays, because another recording in the sheet's folder would play first (the dry run says so too), and nothing is written.
 
 The researcher does the same on the statements screen (17 December 2026, Adam's choice): under the transcript, where the
 player stands, a sheet with no recording says so and offers Add a recording…, and one with a recording offers Replace

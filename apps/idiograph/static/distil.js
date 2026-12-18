@@ -9773,10 +9773,12 @@ async function recAttachUndo(ctx, undo) {
   }
 }
 
-/* focus goes back to the button that opened the card, as every card of the app returns it */
+/* focus goes back to `ctx.opener`, as every card of the app returns it. The statements screen names its transcript, not the
+   button: the screen's key handler leaves every key to a control inside the player, so focus left on Add or Replace would
+   swallow E, Q, C and the rest and let Space reopen the card (idg-ffe6). The button stays in the Tab order. */
 function recAttachFocusBack(ctx) {
   const opener = ctx && ctx.opener ? $(ctx.opener) : null;
-  if (opener && !opener.hidden) opener.focus();
+  if (opener && !opener.hidden) opener.focus({ preventScroll: true });
 }
 
 function recAttachShut() {
@@ -9792,11 +9794,13 @@ function recAttachShut() {
 function pressRecButton() {
   if (!S.data || !S.audioSheet) return;
   const sheet = S.audioSheet;
+  const path = S.data.path;
   openRecAttach({
-    path: S.data.path, sheet, who: String(S.data.case || '').replace(/^P\d+\s*-\s*/, ''), held: $('player-rec').dataset.held || '',
-    offset: S.audioOffset || 0, opener: 'player-rec',
+    path, sheet, who: String(S.data.case || '').replace(/^P\d+\s*-\s*/, ''), held: $('player-rec').dataset.held || '',
+    offset: S.audioOffset || 0, opener: 'transcript',
     done: async (was) => {
-      if (S.audioSheet !== was) return;
+      // only while the participant and the sheet the card was opened on are still in front (an Undo may come later)
+      if (S.audioSheet !== was || !S.data || S.data.path !== path) return;
       const now = current();
       S.audioSheet = null;
       await loadAudio(was, now && now.sheet === was ? now.seconds : null);
