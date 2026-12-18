@@ -39,8 +39,16 @@ def source_folder(workbook: Path, sheet: str) -> Path:
 
 def _recordings(folder: Path) -> list[tuple[str, int]]:
     """The recordings in a sheet's folder as (name, size), in name order."""
-    return [(p.name, p.stat().st_size) for p in sorted(Path(folder).iterdir())
-            if p.is_file() and p.suffix.lower() in CONTENT_TYPES and not p.name.startswith(".")]
+    found = []
+    for p in sorted(Path(folder).iterdir()):
+        if p.suffix.lower() in CONTENT_TYPES and not p.name.startswith("."):
+            try:
+                # a file iCloud takes away between the listing and the look is not one
+                if p.is_file():
+                    found.append((p.name, p.stat().st_size))
+            except OSError:
+                continue
+    return found
 
 
 def _pick(files: list[tuple[str, int]], sheet: str, tag: str = "") -> str | None:

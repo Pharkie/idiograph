@@ -553,6 +553,27 @@ def test_recattach(scratch: Path):
         last = route(file=str(other), offset="7", replace=True)
         before_undo = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
                        (sheet_dir_odd / "offset.json").read_bytes())
+        # idg-41x7: only a folder already there is "changed since"; any other trouble making the aside folder is its own plain line
+        real_mkdir = Path.mkdir
+        def mkdir_refused(self, *a, **k):
+            if self.name.startswith(".undo-"):
+                raise PermissionError(13, "Permission denied")
+            return real_mkdir(self, *a, **k)
+        Path.mkdir = mkdir_refused
+        try:
+            route(op="undo", undo=last["undo"])
+            mk_said = ""
+        except WorkbookError as exc:
+            mk_said = str(exc)
+        except Exception as exc:                        # noqa: BLE001
+            mk_said = "RAISED " + type(exc).__name__
+        finally:
+            Path.mkdir = real_mkdir
+        check("497: an Undo whose aside folder cannot be made (not because one is there) says so in its own plain line, never that "
+              "the sheet has changed, and nothing moves",
+              mk_said and "has changed since" not in mk_said and "recording of" in mk_said and "could not be set aside" in mk_said and not mk_said.startswith("RAISED")
+              and (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
+                   (sheet_dir_odd / "offset.json").read_bytes()) == before_undo, mk_said)
         real_trash = trash_mod.TRASH
         def refuses(_path):
             raise OSError("no")
@@ -589,6 +610,63 @@ def test_recattach(scratch: Path):
             rounds_mod.save_progress = real_save
         check("497: a failure after the copy rolls back with the step's own error, the copy gone and no recording left",
               boom_said == "RuntimeError: boom" and audio_mod.for_sheet(fresh_book, "Initial") is None, boom_said)
+        # idg-41x7: the dry run of a Replace says what the real one says when another file already has the copy's name (the held
+        # one is moved out first and does not count), and a recording gone between the listing and the look is skipped
+        clash = base / "Clash"
+        make_project(clash, server_mod, ("Juno",))
+        server_mod.ROOT_OVERRIDE = clash
+        clash_book = clash / "Juno" / "Juno - EN & ES.xlsx"
+        clash_dir = audio_mod.source_folder(clash_book, "Initial")
+        clash_dir.mkdir(parents=True, exist_ok=True)
+        (clash_dir / "held.m4a").write_bytes(b"\x00\x00\x00\x18ftypM4A" + b"x" * 500)
+        clash_new = clash / "Juno" / "New.m4a"
+        clash_new.write_bytes(b"\x00\x00\x00\x18ftypM4A.")
+        call = lambda **kw: routes.api_audio_attach(dict({"path": rel(clash_book), "sheet": "Initial", "file": str(clash_new),
+                                                          "offset": "1", "replace": True}, **kw))
+        clear = call(dry_run=True)
+        check("497: the dry run of a Replace with no other file of the copy's name answers as before",
+              clear.get("dry_run") is True and clear["replaces"] == "held.m4a", clear)
+        for how, blocker_name in (("the same name", clear["recording"]), ("the name in other letters", clear["recording"].swapcase())):
+            blocker = clash_dir / blocker_name
+            blocker.write_bytes(b"\x00\x00\x00\x18ftypM4A!")
+            said = {}
+            for kind, kw in (("dry", {"dry_run": True}), ("real", {})):
+                try:
+                    call(**kw)
+                    said[kind] = ""
+                except WorkbookError as exc:
+                    said[kind] = str(exc)
+            names_left = sorted(f.name for f in clash_dir.iterdir())
+            blocker.unlink()
+            if how == "the same name":
+                check("497: the dry run of a Replace refuses when another file has the same name, in the line the Replace gives, and "
+                      "the held recording stays",
+                      "another " in said["dry"] and said["dry"] == said["real"] and "held.m4a" in names_left, [said, names_left])
+            else:
+                # whatever the disk says of letter case (a Mac's same file, a case-sensitive disk's other one), the dry run and the
+                # real Replace agree, in the line too
+                check("497: the dry run of a Replace and the real one agree when a file has the name in other letters, whatever the disk",
+                      said["dry"] == said["real"] and (said["dry"] == "" or "another " in said["dry"]), [said, names_left])
+        # a recording that goes between the listing and the look is skipped, not an error
+        gone_dir = base / "Gone"
+        gone_dir.mkdir()
+        (gone_dir / "a.m4a").write_bytes(b"\x00\x00\x00\x18ftypM4A a")
+        (gone_dir / "b.m4a").write_bytes(b"\x00\x00\x00\x18ftypM4A bb")
+        real_stat, real_is_file = Path.stat, Path.is_file
+        def stat_gone(self, *a, **k):
+            if self.name == "a.m4a":
+                raise FileNotFoundError(2, "gone", str(self))
+            return real_stat(self, *a, **k)
+        Path.stat, Path.is_file = stat_gone, (lambda self, *a, **k: True if self.name == "a.m4a" else real_is_file(self, *a, **k))
+        try:
+            listed = audio_mod._recordings(gone_dir)
+            chosen = audio_mod.choose(gone_dir, "Initial")
+        except Exception as exc:                        # noqa: BLE001
+            listed, chosen = "RAISED " + repr(exc), None
+        finally:
+            Path.stat, Path.is_file = real_stat, real_is_file
+        check("497: a recording that is gone between the listing and the look is skipped, the others still listed",
+              isinstance(listed, list) and [n for n, _ in listed] == ["b.m4a"] and chosen is not None and chosen.name == "b.m4a", [listed, chosen])
     finally:
         server_mod.ROOT_OVERRIDE = prev_override
     check("497: the page raised no error", not o.get("errors"), o.get("errors"))

@@ -1025,9 +1025,10 @@ class MachinePlace:
             time.sleep(poll)
             if caller_gone():
                 # As the queue's own path leaves when nobody reads (idg-1z6l): an orphaned gate
-                # that waits for ever holds a place in the line for no one. The waiter goes with
-                # gate()'s release.
+                # that waits for ever holds a place in the line for no one. The waiter goes first, so a
+                # failed removal's line never follows the verdict (gate()'s own release then has nothing left).
                 print("[machine] the caller has gone; leaving the wait without running", flush=True)
+                self.release()  # before the verdict, so a failed removal's line never follows it: the verdict is the last line
                 emit(verdict(False, "full", head_sha(), tree_state(), "queue-left-caller-gone"))
                 raise SystemExit(75)
             if time.monotonic() - looked < MACHINE_POLL:

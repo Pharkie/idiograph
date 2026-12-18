@@ -8697,6 +8697,11 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
     if dry_run:
         # the check the copy meets once it is made, said before: another file in the sheet's folder that would play first
         # is no replacement (idg-ffe6)
+        # and a file already called as the copy would be, by `place_audio`'s own test (the disk's say on letter case and
+        # spelling), other than the held one, which the Replace moves out first: it refuses with this line
+        there = folder / name
+        if there.exists() and not (held is not None and there.samefile(held)):
+            raise WorkbookError(i18n.t("server.another_s_recordings_already_2", name=name, label=label))
         winner = audio_mod.would_choose(folder, sheet, audio_mod.case_tag(path), name, audio.stat().st_size,
                                         held.name if held is not None else None)
         if winner != name:
@@ -8851,9 +8856,12 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
             # a folder of that name left from an Undo that was interrupted is never taken over, nor removed
             try:
                 aside_dir.mkdir()
-            except OSError:
+            except FileExistsError:
                 aside_dir = None
                 raise refuse
+            except OSError:
+                aside_dir = None
+                raise WorkbookError(i18n.t("server.attach_undo_not_made", label=case_label(path), sheet=sheet))
             shutil.move(str(now), str(aside))
             done.append("aside")
             if keep is not None:

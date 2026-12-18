@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -226,9 +227,33 @@ class Landing(unittest.TestCase):
         proc = subprocess.Popen(["./land", "../change.patch", "-m", "first"], cwd=self.repo,
                                 env=dict(self.env, MODE=mode), stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, start_new_session=True)
-        self.addCleanup(proc.kill)
+        self.addCleanup(self.kill_land_group, proc)
         self.addCleanup(self.stop_land)
         return proc
+
+    @staticmethod
+    def kill_land_group(proc):
+        """Everything land started that shares its group (the gate), by the group's id, never a pattern: land leads
+        a group of its own there, so its pid is the group's."""
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def test_a_checks_cleanup_takes_the_gate_land_started_with_it(self):
+        # the fake gate shares land's group; killing land alone left it running in the scratch folder
+        proc = self.land_in_its_own_session("slow")
+        self.assertTrue(self.wait_for(self.repo / ".verify" / "gate-started"))
+        self.kill_land_group(proc)
+        proc.wait(timeout=10)
+        for _ in range(15):  # the group is gone well inside the gate's three seconds
+            try:
+                os.killpg(proc.pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("the gate land started is still running")
 
     def slow_push(self):
         """The upstream takes its time over the push, so a check can send its signal in the middle of it."""
@@ -296,6 +321,116 @@ class Landing(unittest.TestCase):
         self.assertIn("LAND: RED", out.getvalue())
         self.assertEqual(self.file.read_text(), "before\n")
         self.assert_nothing_landed()
+
+    def test_a_stop_after_a_red_is_met_with_the_patch_reversed(self):
+        # idg-ki0n: the failure path cleared CRITICAL before it ignored signals, so a TERM between the two lines raised
+        # past the reversal and left the patch applied. The signal is sent from inside `CRITICAL.clear()`, not timed.
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.repo)
+        loader = SourceFileLoader("land_under_test_red", str(self.repo / "land"))
+        land = module_from_spec(spec_from_loader(loader.name, loader))
+        loader.exec_module(land)
+
+        class Critical(list):
+            armed = False
+
+            def clear(self):
+                super().clear()
+                if self.armed:
+                    os.kill(os.getpid(), signal.SIGTERM)  # arrives just as the failure path has cleared CRITICAL
+        land.CRITICAL = critical = Critical()
+
+        def red(*args, **more):
+            critical.armed = True
+            raise ValueError("forced RED")
+        land.gate = red
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(sys, "argv", ["land", "../change.patch", "-m", "first"]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = land.main()
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("LAND: RED", out.getvalue())
+        self.assertEqual(self.file.read_text(), "before\n")
+        self.assert_nothing_landed()
+
+    def land_module(self, name):
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.repo)
+        loader = SourceFileLoader(name, str(self.repo / "land"))
+        land = module_from_spec(spec_from_loader(loader.name, loader))
+        loader.exec_module(land)
+        return land
+
+    def run_land_in_process(self, land):
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(sys, "argv", ["land", "../change.patch", "-m", "first"]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            return land.main(), out.getvalue()
+
+    def test_a_stop_before_the_failure_path_ignores_signals_still_reverses_the_patch(self):
+        # idg-ki0n: on a RED with CRITICAL empty, a TERM before ignore_signals ran raised out of the except block
+        land = self.land_module("land_under_test_early")
+        real = land.ignore_signals
+        armed = []
+
+        def ignoring():
+            if armed:
+                armed.clear()
+                os.kill(os.getpid(), signal.SIGTERM)  # arrives as the failure path starts
+            real()
+        land.ignore_signals = ignoring
+
+        def red(*args, **more):
+            armed.append(1)
+            raise ValueError("forced RED")
+        land.gate = red
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.file.read_text(), "before\n")
+        self.assert_nothing_landed()
+
+    def test_a_stop_while_main_lets_go_of_the_lock_still_lets_go_of_it(self):
+        # idg-ki0n: main's finally cleared CRITICAL before it ignored signals, so a TERM then kept landing.lock
+        land = self.land_module("land_under_test_lock")
+
+        class Critical(list):
+            armed = False
+
+            def clear(self):
+                super().clear()
+                if self.armed:
+                    os.kill(os.getpid(), signal.SIGTERM)
+        land.CRITICAL = critical = Critical()
+
+        def fails(*args, **more):
+            critical.armed = True
+            raise ValueError("origin/main differs")
+        land.run = fails
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertFalse(self.lock.exists())
+
+    def test_the_push_never_waits_for_a_terminal(self):
+        # idg-ki0n: a push that needs a credential fails at once with git's own reason
+        fake = self.repo.parent / "bin"
+        fake.mkdir()
+        seen = self.repo.parent / "prompt-seen"
+        seen_remote = self.repo.parent / "prompt-seen-remote"
+        (fake / "git").write_text(f'#!/bin/sh\ncase "$1" in push) echo "[$GIT_TERMINAL_PROMPT]" > "{seen}" ;; ls-remote) echo "[$GIT_TERMINAL_PROMPT]" > "{seen_remote}" ;; esac\n'
+                                  f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+        (fake / "git").chmod(0o755)
+        proc = subprocess.run(["./land", "../change.patch", "-m", "first"], cwd=self.repo, text=True,
+                              env=dict(self.env, PATH=f"{fake}:{self.env['PATH']}"),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertIn("LAND: GREEN", proc.stdout)
+        self.assertEqual(seen.read_text().strip(), "[0]")
+        self.assertEqual(seen_remote.read_text().strip(), "[0]")
 
     def test_commit_guard(self):
         self.lock.mkdir(parents=True)
@@ -567,9 +702,13 @@ class QueuedGate(unittest.TestCase):
         # caller gone at the first look and left the queue after two seconds
         out = self.dir / "out-init"
         env = {**self.env, "FAKE_QUEUE_MODE": "waiting"}
-        # the shell has ended when the gate starts (it execs after a second), so init is its parent from the start
-        subprocess.run(["sh", "-c", f'( sleep 1; exec "{sys.executable}" "{self.gate}" > "{out}" 2>&1 ) &'],
+        # the shell has ended when the gate starts (it execs once the file the check makes after the shell has gone is
+        # there), so init is its parent from the start, however long the shell took to end
+        go = self.dir / "go-init"
+        subprocess.run(["sh", "-c", f'( while [ ! -e "{go}" ]; do sleep 0.1; done; exec "{sys.executable}" "{self.gate}" > "{out}" 2>&1 ) &'],
                        cwd=self.dir, env=env, timeout=30)
+        self.addCleanup(go.touch)  # a subshell left waiting by a failure ends
+        go.touch()
         self.addCleanup(self.stop_queue_group)
         for _ in range(100):  # the queue has started, so the gate is up and has looked at its parent
             if self.pidfile.exists() and self.pidfile.read_text().strip():
@@ -594,12 +733,13 @@ class QueuedGate(unittest.TestCase):
              "startedAt": int(time.time() * 1000)}) + "\n")
         return folder
 
-    def waiting_gate(self, folder, out, pids, **more):
-        """A gate on its own wait (no queue command) whose shell stays until the gate says it waits, then ends."""
+    def waiting_gate(self, folder, out, pids, after="", **more):
+        """A gate on its own wait (no queue command) whose shell stays until the gate says it waits, then ends
+        (`after` is run by the shell first)."""
         env = {**self.env, "IDIOGRAPH_MACHINE_LOAD": str(folder), **more}
         env.pop("IDIOGRAPH_QUEUE_COMMAND", None)
         subprocess.run(["sh", "-c", f'"{sys.executable}" "{self.gate}" > "{out}" 2>&1 & echo $! > "{pids}"; '
-                        f'while ! grep -q "waiting:" "{out}" 2>/dev/null; do sleep 0.1; done'],
+                        f'while ! grep -q "waiting:" "{out}" 2>/dev/null; do sleep 0.1; done; {after}'],
                        cwd=self.dir, env=env, timeout=30)
         self.addCleanup(self.stop_gate, pids)
 
@@ -609,6 +749,18 @@ class QueuedGate(unittest.TestCase):
             os.kill(int(pids.read_text().split()[0]), signal.SIGKILL)
         except (OSError, ValueError, IndexError):
             pass
+
+    def test_the_own_waits_verdict_is_the_last_line_even_when_its_waiter_file_will_not_go(self):
+        # idg-ki0n: release() ran after the verdict, so a failed removal printed its line below it
+        folder, out, pids = self.held_place(), self.dir / "out-last", self.dir / "last.pid"
+        waiting = folder / "waiting"
+        self.addCleanup(waiting.chmod, 0o755)
+        self.waiting_gate(folder, out, pids, after=f'chmod 555 "{waiting}"')  # the file cannot be unlinked from now on
+        text = self.look_for(out)
+        self.assertIn("reason=queue-left-caller-gone", text)
+        time.sleep(0.5)  # a line that follows the verdict has been printed by now
+        text = out.read_text()
+        self.assertEqual(text.splitlines()[-1].split()[0:2], ["VERIFY:", "RED"], text)
 
     def test_the_own_wait_leaves_when_its_caller_has_gone(self):
         # idg-1z6l: with no queue command the wait went on for ever once its caller had gone

@@ -56,8 +56,10 @@ def ignore_signals():
         signal.signal(number, signal.SIG_IGN)
 
 
-def git(*args, index=None, data=None, own_session=False):
+def git(*args, index=None, data=None, own_session=False, prompts=True):
     env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
+    if not prompts:
+        env["GIT_TERMINAL_PROMPT"] = "0"  # a push with no terminal fails at once with git's own reason, never waits for one
     if index:
         env["GIT_INDEX_FILE"] = str(index)
     return subprocess.check_output(["git", *args], cwd=ROOT, env=env, input=data, start_new_session=own_session)
@@ -68,7 +70,7 @@ def sha(name="HEAD"):
 
 
 def remote():
-    return git("ls-remote", "--exit-code", "origin", "refs/heads/main").split()[0].decode()
+    return git("ls-remote", "--exit-code", "origin", "refs/heads/main", prompts=False).split()[0].decode()
 
 
 def require(ok, reason):
@@ -152,8 +154,13 @@ def run(patch, message, index):
                 and sha(head + "^") == base and sha(head + "^{tree}") == tree,
                 "commit or tree verification failed")
     except (Exception, KeyboardInterrupt):
+        # A stop that lands before the first instruction of this call runs `stopped`, which ignores every signal and raises
+        # here: it is met, and the reversal below still happens. CRITICAL is cleared after, never before, the signals are ignored.
+        try:
+            ignore_signals()
+        except KeyboardInterrupt:
+            ignore_signals()
         CRITICAL.clear()
-        ignore_signals()
         if applied and on_main(base) and not git("diff", "--cached", "--name-only"):
             # Never reverse a changed path or disturb unrelated work. Git applies atomically.
             git("read-tree", base, index=index)
@@ -165,7 +172,7 @@ def run(patch, message, index):
         raise
     require(on_main(head) and clean(), "commit made, checkout changed before push")
     print(f"Local commit {head}. If push fails, inspect origin/main and retry the push, not the patch.", flush=True)
-    git("push", "origin", head + ":refs/heads/main", own_session=True)
+    git("push", "origin", head + ":refs/heads/main", own_session=True, prompts=False)
     require(remote() == head, "could not confirm the pushed commit")
     ignore_signals()  # the work is done: a stop now must not turn it into a RED
     CRITICAL.clear()
@@ -200,8 +207,8 @@ def main():
             with tempfile.TemporaryDirectory(dir=LOCK.parent) as folder:
                 head = run(patch, args.message, Path(folder) / "index")
         finally:
+            ignore_signals()  # nothing may break into letting go of the lock, so before CRITICAL is cleared
             CRITICAL.clear()
-            ignore_signals()  # nothing may break into letting go of the lock
             if owner.exists() and owner.read_text() == stamp:
                 owner.unlink()
                 LOCK.rmdir()
