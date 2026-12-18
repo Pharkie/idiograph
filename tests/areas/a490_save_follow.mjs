@@ -60,6 +60,42 @@ try {
   await p.evaluate(() => document.querySelector('#hp-list [data-act="statements"]').click());
   await wait('the passage', () => !$('work').hidden && !!S.data && S.flat.length);
 
+  // Change the words and quote in one real save. Juno's ES10 moves from 21 to 19.
+  const mixed = await p.evaluate(async () => {
+    const start = S.at;
+    const src = rowByKey('Initial:21');
+    const dst = rowByKey('Initial:19');
+    const before = [moveVersion(src), moveVersion(dst)];
+    const old = rowPairs(src)[0];
+    const id = stmtIds(src)[0];
+    S.at = src.pos;
+    drawTurn();
+    const text = 'Worrying while the dog enjoys the field';
+    pairEls()[0].querySelector('.pair-es').value = text;
+    pairEls()[0].querySelector('.pair-kq').value = 'But there is something about how much she is enjoying it.';
+    S.dirty = true;
+    await commit(src, false);
+    const entry = S.undoStack.at(-1);
+    const moved = () => rowPairs(dst).some((pair, i) => pair.es === text && stmtIds(dst)[i] === id);
+    if (!entry?.move || !moved()) return { moved: false, id, refused: S.refusedWith, dirty: S.dirty, src: rowPairs(src), move: entry?.move, path: S.data.path.split('/').pop() };
+    const target = rowPairs(dst)[entry.move.line];
+    dst.pairs[entry.move.line].es = 'Another edit';
+    let refused = false;
+    try { await reverseTransfer(entry, true); } catch { refused = true; }
+    dst.pairs[entry.move.line].es = target.es;
+    await reverseTransfer(entry, true);
+    const restored = moveVersion(src) === before[0] && moveVersion(dst) === before[1]
+      && rowPairs(src)[0].es === old.es && rowPairs(src)[0].kq === old.kq;
+    await reverseTransfer(entry, false);
+    const redone = moved();
+    await reverseTransfer(entry, true);
+    S.at = start;
+    drawTurn();
+    return { moved: true, refused, restored, redone };
+  });
+  c('a reworded statement moves with its quote, refuses stale undo and reverses both edits together',
+    mixed.moved && mixed.refused && mixed.restored && mixed.redone, mixed);
+
   // helpers in the page
   await p.evaluate(`
     window.__real = window.fetch;

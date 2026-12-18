@@ -45,7 +45,7 @@ const S = { data: { path: 'walks/P1 Ada/P1 Ada - EN & ES.xlsx', name: 'P1 Ada - 
 const current = () => S.flat[S.stops[S.at]];
 const tpList = () => null, tpHere = () => null;
 let FAIL = false;
-let NO_API = false, torn = false, consent = false;
+let notice = false, NO_API = false, torn = false, consent = false;
 const askSure = async () => { calls.push(['confirm']); return consent; };
 let GETS_BACK = null;
 const commit = async () => { calls.push(['commit']); S.dirty = FAIL; };
@@ -57,11 +57,12 @@ const openCase = (path) => calls.push(['openCase', path]);
 const closeFind = () => calls.push(['closeFind']);
 const measureBand = noop, centreCurrent = noop;
 const focusEntry = () => calls.push(['focus']);
-const say = noop, unsay = noop, needsRestart = () => false;
+const say = line => { if (notice) calls.push(line); }, unsay = noop, needsRestart = () => false;
 const OPENING_LINE = 'Opening.', RESTART_LINE = 'Restart.';
 const api = async (route, body) => { calls.push(['api', route, body.path || body.workbook]);
   if (route === '/api/progress-aside') { torn = false; return { kept: 'archive' }; }
   if (torn) throw Object.assign(new Error('torn'), { code: 'progress_unreadable' });
+  if (notice && body.reconcile === true) return { path: body.path, esBackup: 'original.xlsx' };
   if (NO_API) throw new Error('gone'); return { path: body.path }; };
 const startCase = (data, opts) => calls.push(['case', data.path, opts.at || null]);
 """ + "\n".join(whole(app, n) for n in ("esStep", "esToGets", "openParticipantData", "openStatements")) + r"""
@@ -85,6 +86,9 @@ const startCase = (data, opts) => calls.push(['case', data.path, opts.at || null
   consent = true;
   out.retry = [await openStatements(S.data.path, how('gets')), take(), S.backTo.to];
   NO_API = false; const kept = S.data; S.data = null; esStep('pets'); out.none = take(); S.data = kept;
+  notice = true;
+  await openParticipantData({ path: S.data.path });
+  out.notice = take();
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(String(e && e.stack || e)); process.exit(1); });
 """
@@ -93,6 +97,8 @@ const startCase = (data, opts) => calls.push(['case', data.path, opts.at || null
         run = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8", timeout=60)
         o = json.loads(run.stdout) if run.returncode == 0 and run.stdout.strip() else {}
         book = "walks/P1 Ada/P1 Ada - EN & ES.xlsx"
+        check("177: deliberate open requests reconciliation and shows the archive filename",
+              len(o.get("notice", [])) == 2 and "original.xlsx" in o["notice"][1], str(o.get("notice")))
         check("177: in node, PETs on the statements bar opens this case's PETs from the statements, and where the screen "
               "was opened from a PETs card it is the way back to that board",
               o.get("pets") == [["pets", book, "work", "P1 Ada - EN & ES"]] and o.get("petsBack") == [["back"]],

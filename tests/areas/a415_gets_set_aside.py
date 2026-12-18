@@ -57,6 +57,19 @@ def test_gets_set_aside(scratch: Path):
     import os
     import server as server_mod
 
+    import gets
+
+    old = {"Before:2:0": {"text": "same", "sid": "ES4", "at": "T1"},
+           "Before:2:1": {"text": "same", "sid": "ES5", "at": "T1"},
+           "After:2:0": {"text": "same", "sid": "ES4", "at": "T2"}}
+    fresh = {"Before:2:0": {"text": "same", "sid": "ES6", "at": "T1"},
+             "Before:2:1": {"text": "reworded", "sid": "ES4", "at": "T1"},
+             "After:2:0": old["After:2:0"]}
+    keys = [gets.card_of("Wren", "es", k) for k in old]
+    remapped = gets.board_follow("Wren", dict.fromkeys(keys, {}), old, fresh)
+    check("415: a copied card follows its own ES across an edit and leaves a replacement unclaimed",
+          remapped == {keys[0]: keys[1], keys[1]: gets.card_of("Wren", "es", "Before:2:2")}, str(remapped))
+
     base = scratch / "gets-aside-415"
     shutil.rmtree(base, ignore_errors=True)
     lroot = base / "Allotment"

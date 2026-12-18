@@ -144,6 +144,231 @@ def _check_restore(book, numbers):
         bk.close()
 
 
+def _check_external_rows(root):
+    import openpyxl
+    from copy import deepcopy
+
+    import zipfile
+    from unittest.mock import patch
+
+    folder = root / "Synthetic external edits"
+    folder.mkdir()
+    path = folder / "Synthetic.xlsx"
+    def make(rows, indexed=True):
+        book = openpyxl.Workbook()
+        ws = book.active
+        ws.title = "Initial"
+        ws.append(wb_mod.HEADER)
+        for i, statements in enumerate(rows, 1):
+            ws.append(["Synthetic", f"00:00:{i:02}", wb_mod.join_entries(statements),
+                       f"Synthetic transcript {i}"])
+        state = wb_mod.indexed_statements(book, path) if indexed else {}
+        if indexed:
+            wb_mod.write_es_index(book, state)
+        book.save(path)
+        book.close()
+        return deepcopy(state.get("1"))
+
+    def edit(row, entries):
+        book = openpyxl.load_workbook(path)
+        book["Initial"].cell(row, 3).value = wb_mod.join_entries(entries)
+        book.save(path)
+        book.close()
+
+    def stored():
+        book = openpyxl.load_workbook(path)
+        try:
+            return wb_mod.es_index(book)["1"]
+        finally:
+            book.close()
+
+    for before, after in ((["same", "same"], ["same"]), (["same"], ["same", "same"])):
+        original = make([before, ["stable"]])
+        edit(2, after)
+        book = openpyxl.load_workbook(path)
+        try:
+            state = wb_mod.indexed_statements(book, path)["1"]
+        finally:
+            book.close()
+        check("453: external duplicate count change retires every ambiguous reference",
+              all(state["retired"].get(f"ES{rec[1]}") == rec for key, rec in original["live"].items()
+                  if key.startswith("Initial:2:"))
+              and all(state["live"][f"Initial:2:{i}"][1] > original["last"] for i in range(len(after)))
+              and state["live"]["Initial:3:0"] == original["live"]["Initial:3:0"])
+
+    original = make([["same", "same"], ["same"]])
+    edit(2, ["same"])
+    book = openpyxl.load_workbook(path)
+    try:
+        state = wb_mod.indexed_statements(book, path)["1"]
+    finally:
+        book.close()
+    check("453: external duplicate deletion does not retire the same text at another passage",
+          state["live"]["Initial:2:0"][1] > original["last"]
+          and state["live"]["Initial:3:0"] == original["live"]["Initial:3:0"])
+
+    original = make([["before"], ["changed"], ["surviving"]])
+    edit(3, ["replacement"])
+    snapshot = path.read_bytes()
+    cut = wb_mod.trim_rows(path, "Initial", 3, "before")
+    state = stored()
+    replacement = state["retired"].get("ES4")
+    check("453: trim retires the reconciled external replacement and preserves the surviving identity",
+          state["live"] == {"Initial:2:0": original["live"]["Initial:4:0"]}
+          and state["retired"].get("ES2") == original["live"]["Initial:3:0"]
+          and replacement is not None and replacement[2] == wb_mod.es_digest("replacement"))
+    edit(2, ["changed survivor"])
+    wb_mod.restore_trim(path, "Initial", 2, cut["count"], cut["backup"])
+    restored = stored()
+    check("453: undo reconciles a survivor edited after trim and restores exact archived identities",
+          restored["live"]["Initial:2:0"] == original["live"]["Initial:2:0"]
+          and replacement is not None and restored["live"]["Initial:3:0"] == replacement
+          and restored["live"]["Initial:4:0"][1:] == [5, wb_mod.es_digest("changed survivor")]
+          and restored["retired"].get("ES3") == original["live"]["Initial:4:0"]
+          and cut["backup"].read_bytes() == snapshot)
+
+    def archives():
+        return set((folder / "_Archive").glob("*.xlsx"))
+
+    make([["legacy"]], indexed=False)
+    snapshot, prior_archives = path.read_bytes(), archives()
+    check("453: deliberately opening a legacy workbook leaves its bytes and archives unchanged",
+          wb_mod.reconcile_open(path) is None and path.read_bytes() == snapshot and archives() == prior_archives)
+
+    original = make([["first"], ["stable"]])
+    snapshot, prior_archives = path.read_bytes(), archives()
+    check("453: deliberately opening an unchanged indexed workbook writes nothing",
+          wb_mod.reconcile_open(path) is None and path.read_bytes() == snapshot and archives() == prior_archives)
+
+    previous = original["live"]["Initial:2:0"]
+    for number, new in enumerate(("second", "third", "first"), start=3):
+        edit(2, [new])
+        snapshot, prior_archives = path.read_bytes(), archives()
+        backup = wb_mod.reconcile_open(path)
+        state = stored()
+        check("453: participant open reconciles an external edit, with its own exact archive and fresh identity",
+              backup is not None and backup.read_bytes() == snapshot and archives() == prior_archives | {backup}
+              and state["live"]["Initial:2:0"][1:] == [number, wb_mod.es_digest(new)]
+              and state["retired"].get(f"ES{previous[1]}") == previous
+              and state["live"]["Initial:3:0"] == original["live"]["Initial:3:0"])
+        previous = state["live"]["Initial:2:0"]
+        snapshot, prior_archives = path.read_bytes(), archives()
+        check("453: reopening the reconciled workbook does not write or archive it again",
+              wb_mod.reconcile_open(path) is None and path.read_bytes() == snapshot and archives() == prior_archives)
+
+    edit(2, ["outside the app"])
+    snapshot, prior_archives = path.read_bytes(), archives()
+    request = {"path": str(path)}
+    background = idiograph_routes.api_open(dict(request, reconcile="true"))
+    check("453: a refresh or query string leaves an externally changed workbook alone",
+          "esBackup" not in background and path.read_bytes() == snapshot and archives() == prior_archives)
+    opened = idiograph_routes.api_open(dict(request, reconcile=True))
+    saved = folder / "_Archive" / opened["esBackup"]
+    with zipfile.ZipFile(saved) as old, zipfile.ZipFile(path) as new:
+        check("453: the deliberate open names the backup, returns permanent numbers and changes only properties",
+              not wb_mod.written_here(path) and saved.read_bytes() == snapshot and opened["numbers"]["Initial:2"] == ["ES6"]
+              and old.namelist() == new.namelist()
+              and all(old.read(name) == new.read(name) for name in old.namelist() if name != "docProps/custom.xml"))
+
+    edit(2, ["interrupted"])
+    write = wb_mod.write_protected
+    def competing_edit(*args, **kwargs):
+        edit(2, ["a later edit"])
+        return write(*args, **kwargs)
+
+    with patch.object(wb_mod, "write_protected", competing_edit):
+        try:
+            wb_mod.reconcile_open(path)
+        except wb_mod.WorkbookError:
+            refused = True
+        else:
+            refused = False
+    book = openpyxl.load_workbook(path)
+    try:
+        check("453: an edit arriving after the backup is never overwritten",
+              refused and book["Initial"].cell(2, 3).value == "a later edit" and stored()["last"] == 6)
+    finally:
+        book.close()
+
+    edit(2, ["Excel holds this edit"])
+    snapshot, prior_archives = path.read_bytes(), archives()
+    lock = wb_mod.lock_file(path)
+    lock.write_bytes(b"pretend Excel lock")
+    refused = False
+    try:
+        wb_mod.reconcile_open(path)
+    except wb_mod.WorkbookError:
+        refused = True
+    finally:
+        lock.unlink()
+    check("453: open reconciliation refuses while Excel holds the workbook, before any archive or mutation",
+          refused and path.read_bytes() == snapshot and archives() == prior_archives)
+
+    project_file = root / "idiograph-project.json"
+    project_bytes = project_file.read_bytes()
+    project_file.write_text(json.dumps(dict(json.loads(project_bytes), method="ta")), encoding="utf-8")
+    try:
+        check("453: deliberate open never reconciles references in a thematic analysis project",
+              wb_mod.reconcile_open(path) is None and path.read_bytes() == snapshot and archives() == prior_archives)
+    finally:
+        project_file.write_bytes(project_bytes)
+
+    import gets as gets_mod
+    import themes as themes_mod
+
+    make([["first"], ["stable"]])
+    edit(2, ["replacement"])
+    check("453: sparse ES fixture reconciles its replacement", wb_mod.reconcile_open(path) is not None)
+    read = themes_mod.read_cards(path)
+    board = themes_mod.blank_version(read["cards"])
+    outline = themes_mod.outline(read, board)
+    sparse = {"Initial:2:0": "ES3", "Initial:3:0": "ES2"}
+    snap = gets_mod.snapshot_read(path)
+    check("453: PET outline, GET snapshot and incremental row copy carry persisted sparse references",
+          {s["key"]: s.get("sid") for s in outline["unplaced"]} == sparse
+          and {k: line.get("sid") for k, line in snap["lines"].items()} == sparse
+          and gets_mod.row_lines(path, "Initial", 2)["Initial:2:0"].get("sid") == "ES3")
+    card_key = gets_mod.card_of(folder.name, "es", "Initial:2:0")
+    card = {"text": "replacement", "x": 0, "y": 0}
+    shown = gets_mod.cards_shown({"cards": {card_key: card}}, {"cases": {folder.name: snap}})
+    item = gets_mod.item_of(snap, card_key, card)
+    check("453: copied statement reference appears on both GET card and table item",
+          shown[0].get("sid") == item.get("sid") == "ES3")
+
+    legacy_copy = deepcopy(snap)
+    for line in legacy_copy["lines"].values():
+        line.pop("sid", None)
+    check("453: absent references leave older GETs hashes and copy identities untouched",
+          gets_mod.snap_hash(legacy_copy) == gets_mod.snap_hash(snap)
+          and not gets_mod.changed_references(legacy_copy, snap)
+          and "sid" not in gets_mod.item_of(legacy_copy, card_key, card))
+    replacement_copy = deepcopy(snap)
+    replacement_copy["lines"]["Initial:2:0"]["sid"] = "ES4"
+    check("453: equal words with a different persisted identity still mark a copy changed",
+          gets_mod.changed_references(snap, replacement_copy)
+          and gets_mod.copy_counts(folder.name, snap, replacement_copy, {})["statements_changed"] == [card_key])
+
+    data = {"cases": {folder.name: replacement_copy},
+            "boards": [{"id": "b1", "cards": {card_key: card}}]}
+    with patch.object(gets_mod, "held_of", return_value=(data, [{"case": folder.name}])):
+        refreshed = gets_mod.copies_refreshed(root, path, gets_mod.workbook_lines(path), dry=True)
+    check("453: refreshing a copy never overwrites a different ES at the same position",
+          refreshed["missing"] == ["Initial:2:0"] and not refreshed["statements"]
+          and refreshed["boards"][0]["missing"] == [card_key])
+
+    edit(2, ["replacement", "replacement"])
+    pending = themes_mod.read_cards(path)
+    transient = [c for c in pending["cards"] if c["row"] == 2]
+    pending_outline = themes_mod.outline(pending, board)
+    pending_snap = gets_mod.snapshot_read(path)
+    check("453: a transient reconciliation never supplies permanent references to new copied slots",
+          len(transient) == 2 and all(c.get("sid_pending") for c in transient)
+          and all("sid" not in line for line in pending_snap["lines"].values() if line["row"] == 2)
+          and all("sid" not in line for line in gets_mod.row_lines(path, "Initial", 2).values())
+          and all("sid" not in st for st in pending_outline["unplaced"] if st["key"].startswith("Initial:2:"))
+          and pending_snap["lines"]["Initial:3:0"].get("sid") == "ES2")
+
+
 def test_es_ids(scratch):
     print("\n453. A statement's number is its ES id, and the card steps from statement to statement")
     import locks
@@ -184,6 +409,7 @@ def test_es_ids(scratch):
               and all(re.fullmatch(r"[^:]+:\d+", k) for k in got))
 
         _check_restore(book, numbers)
+        _check_external_rows(root)
         # a passage holding two or more statements, and one after it, to delete a statement from
         case = wb_mod.read_case(book)
         sheet = next(s for s in case["sheets"] if s["name"] == DEMO_SHEET)
@@ -224,7 +450,11 @@ def test_es_ids(scratch):
         group = next(g["id"] for g in board["groups"] if source_key in g["members"])
         board["picks"][group] = [source_key]
         board["stacks"] = {source_key: ["Initial:17:1"]}
+        board["cards"][source_key]["text"] = "statement 17"
         pet_file.write_text(json.dumps(pet_data), encoding="utf-8")
+        get_data = json.loads(get_file.read_text(encoding="utf-8"))
+        get_data["cases"]["Juno"]["lines"][source_key]["text"] = "statement 17"
+        get_file.write_text(json.dumps(get_data), encoding="utf-8")
         wb = openpyxl.load_workbook(book)
         ws = wb[DEMO_SHEET]
         cols = wb_mod.detect_columns(ws)
@@ -270,6 +500,65 @@ def test_es_ids(scratch):
         change(passage(17), passage(15), trimmed)
         extended = change(passage(15), passage(17), a["pairs"] + b["pairs"])
         check("453: extending to the following passage keeps its reference", extended["numbers"] == original)
+        earlier = [dict(b["pairs"][0], kq="The early words")]
+        placed = change(passage(17), passage(15), earlier, refs=[ref], expectedRefs=[ref])
+        ordered = placed["numbers"][f"{DEMO_SHEET}:15"]
+        check("453: an earlier first word inserts before the existing quote and moves its neighbour's ID",
+              placed["move"]["line"] == 0 and ordered == [ref] + original[f"{DEMO_SHEET}:15"]
+              and passage(15)["pairs"] == earlier + a["pairs"])
+        change(passage(15), passage(17), b["pairs"] + a["pairs"], refs=ordered, expectedRefs=ordered,
+               restoreMove={"row": 17, "line": 0, "ref": ref, "expectedRefs": []})
+        check("453: undo reverses the insertion and restores both passages in order", numbers()[0] == original)
+        mixed = [{"es": "reworded statement 17", "kq": "early words"}]
+        heads = lambda: (book.read_bytes(), pet_file.read_bytes(), get_file.read_bytes())
+        snapshot = heads()
+        stale = change(passage(17), passage(15), mixed, refs=[ref], expectedRefs=["ES0"])
+        check("453: a mixed move with stale source ES identity refuses all writes",
+              stale.get("status") == 409 and heads() == snapshot)
+        try:
+            change(passage(17), dict(passage(15), v="stale"), mixed, refs=[ref], expectedRefs=[ref])
+        except wb_mod.WorkbookError:
+            pass
+        check("453: a mixed move with stale destination refuses all writes", heads() == snapshot)
+        held_copy = get_file.read_bytes()
+        outdated = json.loads(held_copy)
+        outdated["cases"]["Juno"]["lines"][source_key]["sid"] = "ES99999"
+        get_file.write_text(json.dumps(outdated), encoding="utf-8")
+        snapshot = heads()
+        try:
+            change(passage(17), passage(15), mixed, refs=[ref], expectedRefs=[ref])
+        except wb_mod.WorkbookError:
+            pass
+        check("453: a different ES in the board copy never inherits the moved words or reference", heads() == snapshot)
+        get_file.write_bytes(held_copy)
+        combined = change(passage(17), passage(15), mixed, refs=[ref], expectedRefs=[ref])
+        check("453: rewording and trimming the same statement move its original ES with both changes",
+              combined["move"]["beforeEs"] == b["pairs"][0]["es"]
+              and combined["move"]["afterEs"] == mixed[0]["es"]
+              and passage(15)["pairs"] == a["pairs"] + mixed and not passage(17)["pairs"]
+              and combined["numbers"][f"{DEMO_SHEET}:15"][-1] == ref and numbers()[0] == combined["numbers"])
+        board = json.loads(pet_file.read_text(encoding="utf-8"))["boards"][0]
+        copy = json.loads(get_file.read_text(encoding="utf-8"))["cases"]["Juno"]["lines"]
+        check("453: the moved PET card, stack, quote pick and GET copy take the combined edit",
+              board["cards"][target_key]["text"] == mixed[0]["es"]
+              and board["picks"][group] == [target_key] and target_key in board["stacks"]
+              and copy[target_key]["text"] == mixed[0]["es"] and copy[target_key]["quotes"][1] == "early words")
+        receiving_refs = combined["numbers"][f"{DEMO_SHEET}:15"]
+        snapshot = heads()
+        try:
+            change(passage(15), passage(17), a["pairs"] + b["pairs"], refs=receiving_refs, expectedRefs=receiving_refs,
+                   restoreMove={"row": 17, "line": 0, "ref": ref, "expectedRefs": ["ES0"]})
+        except wb_mod.WorkbookError:
+            pass
+        check("453: reversing a mixed move with stale destination identity refuses all writes", heads() == snapshot)
+        reversed_move = change(passage(15), passage(17), a["pairs"] + b["pairs"], refs=receiving_refs,
+                               expectedRefs=receiving_refs,
+                               restoreMove={"row": 17, "line": 0, "ref": ref, "expectedRefs": []})
+        copy = json.loads(get_file.read_text(encoding="utf-8"))["cases"]["Juno"]["lines"]
+        check("453: reversing a mixed move restores words, quote and original ES, including the GET copy",
+              passage(15)["pairs"] == a["pairs"] and passage(17)["pairs"] == b["pairs"]
+              and reversed_move["numbers"] == original and numbers()[0] == original
+              and copy[source_key]["text"] == b["pairs"][0]["es"])
         first = passage(15)
         changed = change(first, passage(17), [{"es": "new early entry", "kq": ""}] + first["pairs"],
                          refs=[""] + original[f"{DEMO_SHEET}:15"])
@@ -296,6 +585,21 @@ def test_es_ids(scratch):
         stale = change(passage(15), passage(17), same, refs=refs, expectedRefs=refs[::-1])
         check("453: a stale identity-only edit is refused even when cell text still agrees",
               stale.get("status") == 409 and prior == book.read_bytes())
+        second = {"es": "another later statement", "kq": "later words"}
+        added = change(passage(17), passage(15), b["pairs"] + [second], refs=[ref, ""], expectedRefs=[ref])
+        two_refs = added["numbers"][f"{DEMO_SHEET}:17"]
+        snapshot = heads()
+        try:
+            change(passage(17), passage(15), mixed + [dict(second, kq="here")], refs=two_refs, expectedRefs=two_refs)
+        except wb_mod.WorkbookError:
+            pass
+        check("453: a save with two detectable transfers refuses the entire edit", heads() == snapshot)
+        try:
+            change(passage(17), passage(15), mixed + [dict(second, es="another edited statement")],
+                   refs=two_refs, expectedRefs=two_refs)
+        except wb_mod.WorkbookError:
+            pass
+        check("453: a transfer combined with rewording another statement refuses the entire edit", heads() == snapshot)
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY, locks.WAIT = kept
 

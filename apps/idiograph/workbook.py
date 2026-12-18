@@ -32,6 +32,7 @@ import shutil
 import time
 import zipfile
 import zlib
+from collections import Counter
 from pathlib import Path
 
 import openpyxl
@@ -1155,7 +1156,7 @@ def protect(path: Path, old: bytes) -> Path | None:
                                     full=True)
 
 
-def write_protected(path: Path, data: bytes, guard=None, put_back: bool = False) -> None:
+def write_protected(path: Path, data: bytes, guard=None, put_back: bool = False, *, expected=None) -> None:
     """A workbook's bytes written into the file in place (`locks.write_over`) with the old bytes kept until the new
     are flushed and closed: room checked first, the old copy made before the first destructive write, and every copy
     of this workbook taken away once the write is whole. A write that fails leaves the copy, unless the file reads as
@@ -1176,6 +1177,8 @@ def write_protected(path: Path, data: bytes, guard=None, put_back: bool = False)
     kept: dict = {}
 
     def keep(old: bytes) -> None:
+        if expected is not None and old != expected:
+            raise WorkbookError(i18n.t("server.es_open_changed"))
         kept["old"] = old
         kept["copy"] = protect(path, old)
 
@@ -1303,8 +1306,15 @@ def reconcile_es(scope, current):
     """An external edit has no identity token. Never give a replacement a
     deleted reference merely because it occupies the same cell or sounds alike."""
     live = scope["live"]
+    # Equal statements in another passage do not make this passage ambiguous.
+    def occurrence(key, digest):
+        return key.rsplit(":", 1)[0], digest
+
+    before = Counter(occurrence(k, rec[2]) for k, rec in live.items())
+    after = Counter(occurrence(k, digest) for k, digest in current.items())
     for key, rec in list(live.items()):
-        if current.get(key) != rec[2]:
+        group = occurrence(key, rec[2])
+        if current.get(key) != rec[2] or before[group] != after[group]:
             scope["retired"][f"ES{rec[1]}"] = live.pop(key)
     for key, digest in current.items():
         if key not in live:
@@ -1339,19 +1349,99 @@ def _uses_references(path):
     return not (isinstance(project, dict) and project.get("method") == "ta")
 
 
+def _reindexed_bytes(source, state):
+    """Replace only ES properties. An automatic open must not round-trip Excel's
+    sheets, drawings or unsupported custom properties through openpyxl."""
+    from xml.dom import minidom
+
+    out = io.BytesIO()
+    part = "docProps/custom.xml"
+    with zipfile.ZipFile(io.BytesIO(source)) as src, zipfile.ZipFile(out, "w") as dest:
+        doc = minidom.parseString(src.read(part))
+        root = doc.documentElement
+        props = [node for node in root.childNodes if node.nodeType == node.ELEMENT_NODE]
+        ours = [node for node in props if node.getAttribute("name").startswith(_REF_PREFIX)]
+        template = ours[0]
+        pid = max([1] + [int(node.getAttribute("pid")) for node in props])
+        for node in ours:
+            root.removeChild(node)
+        raw = json.dumps(state, separators=(",", ":"))
+        for i in range(0, len(raw), 240):
+            node = template.cloneNode(True)
+            node.setAttribute("name", f"{_REF_PREFIX}{i:09}")
+            pid += 1
+            node.setAttribute("pid", str(pid))
+            value = next(child for child in node.childNodes if child.nodeType == child.ELEMENT_NODE)
+            for child in list(value.childNodes):
+                value.removeChild(child)
+            value.appendChild(doc.createTextNode(raw[i:i + 240]))
+            root.appendChild(node)
+        dest.comment = src.comment
+        for info in src.infolist():
+            dest.writestr(info, doc.toxml(encoding="utf-8") if info.filename == part else src.read(info))
+    return out.getvalue()
+
+
+def reconcile_open(path: Path) -> Path | None:
+    """Only a deliberate open of an already numbered IPA workbook can commit
+    changes seen outside the app. Never adopt a legacy workbook on a read."""
+    if not _uses_references(path):
+        return None
+    source = whole(path).getvalue()
+    with zipfile.ZipFile(io.BytesIO(source)) as src:
+        if "docProps/custom.xml" not in src.namelist():
+            return None
+    book = openpyxl.load_workbook(io.BytesIO(source), rich_text=True)
+    try:
+        prior = es_index(book)
+        if not prior:
+            return None
+        state = indexed_statements(book, path)
+        if state == prior:
+            return None
+    finally:
+        book.close()
+
+    def changed():
+        raise WorkbookError(i18n.t("server.es_open_changed"))
+
+    with case_held(path):
+        boards_pass_check(path)
+        guard_lock(path)
+        if path.read_bytes() != source:
+            changed()
+        data = _reindexed_bytes(source, state)
+        check = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
+        try:
+            if es_index(check) != state:
+                changed()
+        finally:
+            check.close()
+        backup = archive_copy(path, "pre-ES-reconciliation")
+        if backup.read_bytes() != source:
+            changed()
+        guard_lock(path)
+        # Keep the edit marked as external so boards still ask before taking it.
+        write_protected(path, data, guard=changed, expected=source)
+        return backup
+
+
 def _adopt_before_rows(book, path, backup):
-    """Number a legacy interview before rows move. The unchanged pre-edit
-    archive and original slot reproduce the same identity on undo, even
-    for two identical statements. Never write into the archive."""
-    if es_index(book) or not _uses_references(path):
+    """Reconcile the interview before rows move. The unchanged pre-edit
+    archive and original slot reproduce newly allocated identities on undo.
+    Existing identities stand, and the archive is never written into."""
+    if not _uses_references(path):
         return
+    previous = es_index(book)
     state = indexed_statements(book, path)
-    if not any(scope["live"] for scope in state.values()):
+    if not previous and not any(scope["live"] for scope in state.values()):
         return
     seed = hashlib.sha256(Path(backup).read_bytes()).digest()
-    for scope in state.values():
+    for n, scope in state.items():
+        last = previous.get(n, {}).get("last", 0)
         for key, record in scope["live"].items():
-            record[0] = hashlib.sha256(seed + key.encode()).hexdigest()[:32]
+            if record[1] > last:
+                record[0] = hashlib.sha256(seed + key.encode()).hexdigest()[:32]
     write_es_index(book, state)
 
 
@@ -1475,7 +1565,7 @@ def shift_references(book, path, sheet, first, before, after, backup=None):
     write_es_index(book, state)
 
 
-def quote_owner(spoken, home, quote, who):
+def unique_quote_span(spoken, home, quote, who):
     """Only a unique match can change ownership. Include the neighbouring
     passages when a trim has removed every word of the original passage."""
     run, _ = speakers_run(spoken, home, who, 8)
@@ -1493,10 +1583,27 @@ def quote_owner(spoken, home, quote, who):
         found.add(tuple(pieces))
     if len(found) != 1:
         return None
-    return spoken[next(iter(found))[-1][0]]["row"]
+    return next(iter(found))
 
 
-def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None):
+def quote_owner(spoken, home, quote, who):
+    pieces = unique_quote_span(spoken, home, quote, who)
+    return spoken[pieces[-1][0]]["row"] if pieces else None
+
+
+def quote_insertion(spoken, home, quote, who, dest, other):
+    """Insert by first quoted word, leaving ties, ambiguous quotes and existing order alone."""
+    span = unique_quote_span(spoken, home, quote, who)
+    if span:
+        for j, held in enumerate(other):
+            prior = unique_quote_span(spoken, dest - 2, held["kq"], who)
+            if prior and prior[0][:2] > span[0][:2]:
+                return j
+    return len(other)
+
+
+def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None, *,
+                   refs=None, current_refs=None, identity_change=False, state=None):
     """Prepare both rows and their references in one workbook, before any writes."""
     import themes
     sheet = ws.title
@@ -1504,15 +1611,35 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None):
         return turn_now(*(ws.cell(r, cols[k]).value if k in cols else None for k in ("es", "en", "kq")))
     source = read(row)
     old = source["pairs"]
-    if len(old) != len(pairs) or any(a["es"] != b["es"] or not a["es"] for a, b in zip(old, pairs)):
-        return None
-    changed = [i for i, p in enumerate(pairs) if old[i]["kq"] != p["kq"]]
-    if len(changed) != 1:
-        return None
-    i = changed[0]
     spoken = themes.sheet_cells(ws, cols, saved=True)[0]
     who = interviewer_name(path)
-    dest = quote_owner(spoken, row - 2, pairs[i]["kq"], who)
+    # Transfers require an unchanged order of ES identities. Still identify a cross-row quote
+    # in an unsupported combination, so the whole save can be refused before any write.
+    old_by_ref = dict(zip(current_refs or [], old))
+    same_order = not identity_change and len(old) == len(pairs) and all(p["es"] for p in old + pairs)
+    changed = []
+    for i, pair in enumerate(pairs):
+        if same_order:
+            prior = old[i]
+        elif refs is not None and i < len(refs):
+            prior = old_by_ref.get(refs[i])
+        else:
+            matches = [p for p in old if p["es"] and p["es"] == pair["es"]]
+            prior = matches[0] if len(matches) == 1 else None
+        if prior is not None and prior["kq"] != pair["kq"]:
+            changed.append(i)
+    destinations = {i: dest for i in changed
+                    if (dest := quote_owner(spoken, row - 2, pairs[i]["kq"], who)) not in (None, row)}
+    if not destinations and not restore:
+        return None
+    if not same_order or len(changed) != 1:
+        raise WorkbookError(i18n.t("server.es_move_separate"))
+    i = changed[0]
+    if any(a != b for j, (a, b) in enumerate(zip(old, pairs)) if j != i):
+        raise WorkbookError(i18n.t("server.es_move_separate"))
+    if old[i]["es"] != pairs[i]["es"] and refs is None and not restore:
+        raise WorkbookError(i18n.t("server.es_move_reference"))
+    dest = destinations.get(i)
     if restore:
         run, _ = speakers_run(spoken, row - 2, who, 8)
         dest = int(restore["row"])
@@ -1525,21 +1652,28 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None):
         raise WorkbookError("The destination passage has changed. Reload before moving the statement.")
     other = target["pairs"]
     if any(not p["es"] for p in other):
-        return None
-    j = int(restore["line"]) if restore else len(other)
+        raise WorkbookError(i18n.t("server.es_move_pair"))
+    j = (int(restore["line"]) if restore else
+         quote_insertion(spoken, row - 2, pairs[i]["kq"], who, dest, other))
     if not 0 <= j <= len(other):
         raise WorkbookError("The destination statement order has changed.")
     initial = not any(prop.name.startswith(_REF_PREFIX) for prop in book.custom_doc_props)
-    state = indexed_statements(book, path)
+    if state is None:
+        state = indexed_statements(book, path)
     scope = state[str(themes.placed_sheets(path).get(sheet, 1))]
     key = lambda r, n: themes.card_key(sheet, r, n)
     origin = [key(row, n) for n in range(len(old))]
     receiving = [key(dest, n) for n in range(len(other))]
+    if restore and "expectedRefs" in restore:
+        receiving_refs = [f"ES{scope['live'][k][1]}" for k in receiving]
+        if restore["expectedRefs"] != receiving_refs:
+            raise WorkbookError(i18n.t("server.es_move_refs"))
     moved = origin.pop(i)
     receiving.insert(j, moved)
     ref = f"ES{scope['live'][moved][1]}"
-    if restore and restore["ref"] != ref:
+    if (restore and restore["ref"] != ref) or (refs is not None and refs[i] != ref):
         raise WorkbookError("The statement reference has changed.")
+    scope["live"][moved][2] = es_digest(pairs[i]["es"])
     mapping = {k: key(r, n) for r, keys in [(row, origin), (dest, receiving)]
                for n, k in enumerate(keys) if k != key(r, n)}
     remapped = {to: scope["live"].pop(k) for k, to in mapping.items()}
@@ -1556,7 +1690,8 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None):
                 raise WorkbookError("Moving the statement would exceed Excel's cell limit.")
             ws.cell(r, cols[role]).value = value
     return {"map": mapping, "row": dest, "line": j, "from": i, "ref": ref,
-            "before": old[i]["kq"], "after": pairs[i]["kq"], "target": read(dest)}
+            "before": old[i]["kq"], "after": pairs[i]["kq"],
+            "beforeEs": old[i]["es"], "afterEs": pairs[i]["es"], "target": read(dest)}
 
 
 def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs=None,
@@ -1612,8 +1747,12 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     # Compare the original identities too, including for a stale second window.
     identity_change = False
     ref_state = None
-    if refs is not None and "es" in given and not seed and _uses_references(path):
+    current_refs = None
+    if (refs is not None or expected_refs is not None) and "es" in given and not seed and _uses_references(path):
         import themes
+        if refs is not None and (not isinstance(refs, list) or not all(isinstance(ref, str) for ref in refs)):
+            wb.close()
+            raise WorkbookError("Invalid ES references.")
         ref_state = indexed_statements(wb, path)
         scope = ref_state[str(themes.placed_sheets(path).get(sheet, 1))]
         current_refs = [f"ES{scope['live'][themes.card_key(sheet, row, i)][1]}"
@@ -1622,7 +1761,7 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
             now = turn_now(held("es"), held("en"), held("kq"))
             wb.close()
             raise StaleTurn(dict(now, sheet=sheet, row=row))
-        identity_change = refs != current_refs
+        identity_change = refs is not None and refs != current_refs
     if (todo or identity_change) and was is not None and passage_version(held("es"), held("en"), held("kq")) != str(was):
         now = turn_now(held("es"), held("en"), held("kq"))
         wb.close()
@@ -1630,11 +1769,12 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     # the statements as they read before, when the save changes them, for the boards' History (histreplace)
     es_was = split_entries(held("es")) if "es" in todo or identity_change else None
     kq_was = quote_entries(held("kq")) if "kq" in todo else None
-    if es_was is not None and not seed:
-        lines = update_references(wb, path, sheet, row, es_was, split_entries(cells["es"]), refs, lines, state=ref_state)
     move = None
-    if not identity_change and neighbours and was and pairs and "kq" in todo and "es" not in todo and transfer:
-        move = transfer_quote(wb, path, ws, cols, row, pairs, neighbours, restore)
+    if neighbours and was and pairs and "kq" in todo and transfer:
+        move = transfer_quote(wb, path, ws, cols, row, pairs_of(cells["es"], cells["kq"]), neighbours, restore,
+                              refs=refs, current_refs=current_refs, identity_change=identity_change, state=ref_state)
+    if not move and es_was is not None and not seed:
+        lines = update_references(wb, path, sheet, row, es_was, split_entries(cells["es"]), refs, lines, state=ref_state)
     if restore and not move:
         raise WorkbookError("The statement could not be moved back. Reload the workbook.")
     for role, value in todo.items():
@@ -1656,7 +1796,7 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     if move:
         out["move"] = move
         written.update(es=es_now or "", kq=kq_now or "")
-    if es_was is not None:
+    if es_was is not None and not move:
         out["statements"] = {"before": es_was, "after": split_entries(es_now)}
         if refs is not None:
             out["statements"]["lines"] = lines
@@ -2561,7 +2701,8 @@ def passage_cells(path: Path, places) -> dict[tuple[str, int], dict]:
 
 def row_cells(path: Path, sheet: str, row: int) -> tuple:
     """One row's cells of a transcript sheet, read-only as `themes.read_cards` reads them, with the sheet's columns
-    and their width, or no columns for a sheet with no statements (copiesadd, 16 November 2026: a statement a save
+    and their width, plus matching persisted ES references by key, or no columns for a sheet with no statements
+    (copiesadd, 16 November 2026: a statement a save
     adds joins the copies from its row alone)."""
     path = Path(path)
     guard_place(path)
@@ -2573,16 +2714,33 @@ def row_cells(path: Path, sheet: str, row: int) -> tuple:
         raise WorkbookError(i18n.t("server.could_read", name=path.name, exc=getattr(exc, "strerror", None) or type(exc).__name__))
     try:
         if sheet not in book.sheetnames:
-            return (), None, 0
+            return (), None, 0, {}
         ws = book[sheet]
         cols = detect_columns(ws)
         if not {"name", "ts", "transcript", "es"} <= set(cols):
-            return (), None, 0
+            return (), None, 0, {}
         width = max(cols.values())
         values = next(ws.iter_rows(min_row=int(row), max_row=int(row), max_col=width, values_only=True), ())
+        values = tuple(values) + (None,) * (width - len(values))
+        refs = {}
+        state = es_index(book)
+        if state:
+            import themes
+            point = str(themes.placed_sheets(path).get(sheet, 1))
+            scope = state.get(point, {"last": 0, "live": {}, "retired": {}})
+            prefix = f"{sheet}:{int(row)}:"
+            live = {k: v for k, v in scope["live"].items() if k.startswith(prefix)}
+            current = {themes.card_key(sheet, int(row), i): es_digest(text)
+                       for i, text in enumerate(split_entries(values[cols["es"] - 1]))}
+            # Reconciliation is passage-local. A matching repeated slot is not
+            # certain if another occurrence was added or removed from the row.
+            previous_counts = Counter(rec[2] for rec in live.values())
+            current_counts = Counter(current.values())
+            refs = {k: f"ES{rec[1]}" for k, rec in live.items() if current.get(k) == rec[2]
+                    and previous_counts[rec[2]] == current_counts[rec[2]]}
     finally:
         book.close()
-    return tuple(values) + (None,) * (width - len(values)), cols, width
+    return values, cols, width, refs
 
 
 def _note_column(ws) -> int:
@@ -3049,6 +3207,9 @@ def restore_trim(path: Path, sheet: str, first: int, count: int, backup: Path) -
         for now, was in ((first - 1, first - 1), (first, first + count)):
             if _text_at(ws, cols, now) != _text_at(bws, cols, was):
                 raise WorkbookError(i18n.t("server.rows_beside_cut_have_changed"))
+        if es_index(wb):
+            write_es_index(wb, indexed_statements(wb, path))
+            _adopt_before_rows(bk, path, backup)
         ws.insert_rows(first, count)
         _shift_row_heights(ws, first, count, inserted=True)
         width = max(ws.max_column, bws.max_column)
@@ -3058,8 +3219,6 @@ def restore_trim(path: Path, sheet: str, first: int, count: int, backup: Path) -
             height = bws.row_dimensions[r].height if r in bws.row_dimensions else None
             if height is not None:
                 ws.row_dimensions[r].height = height
-        if es_index(wb):
-            _adopt_before_rows(bk, path, backup)
         shift_references(wb, path, sheet, first, 0, count, bk)
         _atomic_save(wb, path)
     finally:
@@ -3565,6 +3724,9 @@ def restore_rows(path: Path, sheet: str, first: int, before: int, after: int, ba
                     elif not (role == "kq" and no_quote(entry)):
                         # "(no quote)" holds a place the merge gave it, and is never a quote written since
                         extras[role].append(entry)
+        if es_index(wb):
+            write_es_index(wb, indexed_statements(wb, path))
+            _adopt_before_rows(bk, path, backup)
         if after > before:
             ws.delete_rows(first + before, after - before)
             _shift_row_heights(ws, first + before, after - before)
@@ -3586,8 +3748,6 @@ def restore_rows(path: Path, sheet: str, first: int, before: int, after: int, ba
                 cell = ws.cell(target, cols[role])
                 cell.value = join_entries(split_entries(cell.value) + lines)
                 appended += len(lines)
-        if es_index(wb):
-            _adopt_before_rows(bk, path, backup)
         shift_references(wb, path, sheet, first, after, before, bk)
         _atomic_save(wb, path)
         texts = _block_texts(ws, cols, first, before)

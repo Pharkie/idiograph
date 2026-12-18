@@ -1,4 +1,5 @@
 {
+  "distil.es_reconciled": "Statements changed outside Idiograph. ES numbers have been updated. The original workbook is in _Archive as {kept}.",
   "distil.progress_aside.confirm": "{name} could not be read. Move it aside into this participant's _Archive folder and start their progress afresh? Nothing is deleted.",
   "distil.progress_aside.done": "Moved aside as {kept}, in this participant's _Archive folder. Their progress starts afresh.",
   "distil.minimap_way.auto": "Minimap: auto",

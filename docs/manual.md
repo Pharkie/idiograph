@@ -186,7 +186,7 @@ passage can have any number. Statements are what PETs are made from. Each saved 
 
 The coloured numbers start at 1 in each passage and follow the first words you quoted. Your ES references stay with the statements. If you add a statement between ES2 and ES3, it gets the next unused number, even if that is ES147. Deleting a statement retires its number. Undo brings it back. Each interview timepoint has its own numbering.
 
-When you first change the statements in an existing workbook, Idiograph adopts the numbers you already see. Keep the workbook with its project when you make a copy. Editing statement cells in another program or removing the workbook’s custom properties can break the link to these numbers.
+When you first change the statements in an existing workbook, Idiograph adopts the numbers you already see. Keep the workbook with its project when you make a copy. If you change statements in Excel after that, the next time you open the participant’s statements in Idiograph it saves a copy in the participant’s `_Archive` folder and tells you its name. Changed or moved statements can receive new numbers. If you add or remove one of several identical statements in a passage, the remaining copies get fresh numbers because Excel cannot tell Idiograph which one you kept. For edits that keep the same reference, use Idiograph. Removing the workbook’s custom properties removes its record of ES numbers.
 
 The up and down arrows at the foot of the card go to the previous and the next passage that has a statement, saving what you have typed first.
 
@@ -204,7 +204,10 @@ Idiograph starts another pair and keeps the existing quote.
 The quotation marks around the field are part of the display. Select and copy just the words inside. When
 you edit a saved quote, its statement belongs with the last passage it still quotes. For example, if you
 trim a quote from two passages down to the first, the statement moves up when you save. Its ES reference
-and board links go with it. Exploratory notes stay with their passages. If the words could belong in more
+and board links go with it. You can reword that statement in the same save. Undo puts both the statement
+and its quote back. Save changes to other statements separately when moving a quote. Idiograph uses the
+first quoted word to place the statement among the destination’s quotes when it can match the words.
+Exploratory notes stay with their passages. If the words could belong in more
 than one place, check the highlight and select a more distinctive phrase.
 
 ### Interviewer note

@@ -5445,15 +5445,20 @@ async function openCase(path, opts = {}) {
 /* Only on a deliberate open. Keep the caller's exact passage, timepoint and way back,
    and never prompt again if the one retry fails. The server rechecks the file before moving it. */
 async function openParticipantData(body) {
+  const open = async () => {
+    const data = await api('/api/open', { ...body, reconcile: true });
+    if (data.esBackup) say(t('distil.es_reconciled', { kept: data.esBackup }), 12000);
+    return data;
+  };
   try {
-    return await api('/api/open', body);
+    return await open();
   } catch (err) {
     if (err.code !== 'progress_unreadable') throw err;
     if (!(await askSure(t('distil.progress_aside.confirm', { name: String(body.path).split(/[\\/]/).pop().replace(/\.xlsx$/i, '') + '.progress.json' })))) throw err;
     const done = await api('/api/progress-aside', { workbook: body.path });
     unsay(OPENING_LINE);
     say(t('distil.progress_aside.done', { kept: done.kept }), 9000);
-    return api('/api/open', body);
+    return open();
   }
 }
 
@@ -9880,6 +9885,10 @@ function markListening() { markTurnAt(heardAt($('player').currentTime || 0)); }
 
 /* ───────────────────────────────────────────────────────── commits ── */
 
+function moveVersion(row) {
+  return JSON.stringify([row.v, stmtIds(row)]);
+}
+
 async function reverseTransfer(entry, back) {
   // the Undo of a move lands on the other passage, which would put away the card holding their words (savefollow)
   const held = heldStays();
@@ -9889,14 +9898,19 @@ async function reverseTransfer(entry, back) {
   const row = rowByKey(back ? entry.dest : entry.source);
   const other = rowByKey(back ? entry.source : entry.dest);
   const move = entry.move;
+  if (!row || !other) throw new Error(t('distil.save.stale'));
   const i = back ? move.line : move.from;
   const pairs = rowPairs(row);
-  if (stmtIds(row)[i] !== move.ref || pairs[i]?.kq !== (back ? move.after : move.before)) {
+  const refs = stmtIds(row);
+  if (moveVersion(row) !== entry.rowVersion || moveVersion(other) !== entry.otherVersion ||
+      refs[i] !== move.ref || pairs[i]?.kq !== (back ? move.after : move.before) ||
+      pairs[i]?.es !== (back ? move.afterEs : move.beforeEs)) {
     throw new Error(t('distil.save.stale'));
   }
+  pairs[i].es = back ? move.beforeEs : move.afterEs;
   pairs[i].kq = back ? move.before : move.after;
   const data = await api('/api/commit', { path: S.data.path, sheet: row.sheet, row: row.row, pairs, v: row.v,
-    neighbours: { [other.row]: other.v }, restoreMove: { row: other.row, line: back ? move.from : move.line, ref: move.ref } });
+    refs, expectedRefs: refs, neighbours: { [other.row]: other.v }, restoreMove: { row: other.row, expectedRefs: stmtIds(other), line: back ? move.from : move.line, ref: move.ref } });
   if (!data.move) throw new Error(t('distil.save.stale'));
   row.pairs = data.pairs;
   row.es = data.pairs.map((p) => p.es).join('\n');
@@ -9905,6 +9919,8 @@ async function reverseTransfer(entry, back) {
   row.unpaired = data.unpaired;
   Object.assign(other, data.move.target);
   S.data.numbers = data.numbers;
+  entry.rowVersion = moveVersion(other);
+  entry.otherVersion = moveVersion(row);
   S.data.progress = data.progress;
   S.at = other.pos;
   drawTurn({ keepPlayer: true });
@@ -9995,6 +10011,7 @@ async function commit(row, advance) {
       }
       markKeyQuotes();
       const entry = { anywhere: true, what: move.ref, move, source: row.key, dest: other.key,
+        rowVersion: moveVersion(other), otherVersion: moveVersion(row),
         undo: (e) => reverseTransfer(e, true), redo: (e) => reverseTransfer(e, false) };
       undoPush(entry);
     }

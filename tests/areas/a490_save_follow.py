@@ -72,6 +72,8 @@ def test_save_follow(scratch: Path):
     base = scratch / "savefollow-490"
     shutil.rmtree(base, ignore_errors=True)
     root, cfg = make_project(base, server_mod)
+    # Match the shipped demo's interviewer so Juno's adjacent turns are recognised.
+    cfg.write_text(json.dumps(dict(json.loads(cfg.read_text(encoding="utf-8")), interviewer="Adam")), encoding="utf-8")
     report = drive(base, root, cfg, node, chrome)
     if "unreadable" in report:
         check("490: the driver reports its results", False, report["unreadable"])

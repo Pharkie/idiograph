@@ -782,6 +782,8 @@ def snapshot_read(workbook: Path) -> dict:
                            "quotes": row_places((read["quotes"].get(row) or {}).get("quotes") or []),
                            "notes": list(read["explored"].get(row) or []),
                            "pet": owners.get(at), "discarded": at in thrown or at in hidden}
+        if c.get("sid") and not c.get("sid_pending"):
+            lines[c["key"]]["sid"] = c["sid"]
         if c["key"] in tops:
             lines[c["key"]]["stacked"] = tops[c["key"]]
     pets = []
@@ -832,7 +834,22 @@ def kept_time(v):
         return v
     out = dict(v)
     retimed(out, KEPT_AS)
+    # The optional ES reference does not invalidate a legacy snapshot hash.
+    # Known identity changes are checked separately when comparing copies.
+    out.pop("sid", None)
     return out
+
+
+def changed_reference(old, fresh):
+    """A known copied identity no longer agrees at its own statement key."""
+    return bool(old.get("sid") and (old["sid"] != fresh.get("sid")
+                                    or (old.get("at") and old["at"] != fresh.get("at"))))
+
+
+def changed_references(old, fresh):
+    before, after = old.get("lines") or {}, fresh.get("lines") or {}
+    return any(changed_reference(line, after[key]) for key, line in before.items()
+               if key in after and isinstance(line, dict) and isinstance(after[key], dict))
 
 
 def record(snap: dict, workbook: Path, when: str) -> dict:
@@ -944,7 +961,7 @@ def survey_cases(books: list[dict], data: dict, light: bool = False) -> list[dic
             continue
         if rec is None:
             entry["status"] = "pending"
-        elif snap_hash(entry["fresh"]) != rec.get("hash"):
+        elif snap_hash(entry["fresh"]) != rec.get("hash") or changed_references(rec, entry["fresh"]):
             entry["status"] = "changed"
         out.append(entry)
     return out
@@ -1402,6 +1419,10 @@ def cards_shown(board: dict, data: dict) -> list[dict]:
             else:
                 item.update(text=line["text"], time=line.get("time") or "", sheet=line.get("sheet") or "",
                             seconds=line.get("seconds"), pet=line.get("pet"))
+                if line.get("sid"):
+                    item["sid"] = line["sid"]
+                if line.get("at"):
+                    item["at"] = line["at"]
             if k["copy"]:
                 item["copy"] = k["copy"]
         else:
@@ -2218,7 +2239,8 @@ def kept_in(held: dict, entries: list[dict], before: dict) -> list[str]:
             fresh = fresh_of(e)
         except (WorkbookError, OSError):
             continue
-        if snap_hash(fresh) == snap_hash(rec) and (rec.get("seen") != fresh["seen"] or rec.get("hash") != snap_hash(rec)):
+        if (snap_hash(fresh) == snap_hash(rec) and not changed_references(rec, fresh)
+                and (rec.get("seen") != fresh["seen"] or rec.get("hash") != snap_hash(rec))):
             rec["seen"] = dict(fresh["seen"])
             rec["hash"] = snap_hash(rec)
             kept.append(e["case"])
@@ -2550,6 +2572,8 @@ def workbook_lines(workbook: Path) -> dict[str, dict]:
         for c in read["cards"]:
             row = (read["quotes"].get(themes.row_key(c["sheet"], c["row"])) or {}).get("quotes") or []
             out[c["key"]] = {"text": c["text"], "quotes": row_places(row)}
+            if c.get("sid") and not c.get("sid_pending"):
+                out[c["key"]].update(sid=c["sid"], at=f"T{n}")
     return out
 
 
@@ -2583,7 +2607,9 @@ def copies_refreshed(root: Path, workbook: Path, truth: dict, books: list[dict] 
             if not isinstance(line, dict):
                 continue
             now = truth.get(key)
-            if now is None:
+            # The same slot may have been filled by a new statement. The
+            # board must take that change before a refresh can copy its words.
+            if now is None or changed_reference(line, now):
                 missing.append(key)
                 continue
             if themes.words(line.get("text")) != themes.words(now["text"]):
@@ -2601,7 +2627,8 @@ def copies_refreshed(root: Path, workbook: Path, truth: dict, books: list[dict] 
             if k["kind"] != "es" or k["case"] not in mine or not isinstance(card, dict) or "text" not in card:
                 continue
             now = truth.get(k["ident"])
-            if now is None:
+            copied = (held[k["case"]].get("lines") or {}).get(k["ident"]) or {}
+            if now is None or changed_reference(copied, now):
                 gone.append(ck)
             elif themes.words(card.get("text")) != themes.words(now["text"]):
                 took.append(ck)
@@ -3219,13 +3246,13 @@ def row_lines(workbook: Path, sheet: str, row: int, cite: str = "") -> dict[str,
     # .get, never a test then an index, as another project's save may empty it between the two (copiesfix)
     got = ROWS_HELD.get(held_key) if held_key is not None else None
     if got is not None:
-        values, cols, width = got
+        values, cols, width, refs = got
     else:
         from workbook import row_cells
-        values, cols, width = row_cells(workbook, sheet, row)
+        values, cols, width, refs = row_cells(workbook, sheet, row)
         if held_key is not None:
             ROWS_HELD.clear()
-            ROWS_HELD[held_key] = (values, cols, width)
+            ROWS_HELD[held_key] = (values, cols, width, refs)
     if cols is None:
         return {}
     entries = themes.split_entries(values[cols["es"] - 1])
@@ -3254,6 +3281,8 @@ def row_lines(workbook: Path, sheet: str, row: int, cite: str = "") -> dict[str,
         out[key] = {"sheet": sheet, "row": int(row), "time": time, "seconds": seconds,
                     **({"span": list(took["span"])} if took else {}), "text": text, "quotes": list(places),
                     "notes": list(notes), "pet": None, "discarded": False}
+        if key in refs:
+            out[key]["sid"] = refs[key]
     return out
 
 
@@ -3946,7 +3975,7 @@ def copies_pruned(root: Path, workbook: Path, truth: dict, books: list[dict] | N
 
 
 def lines_followed(case: str, cards: dict, old_lines: dict, fresh_lines: dict) -> dict[str, str]:
-    """Where each statement card of a case goes when its changes are taken, by its words, as a PETs
+    """Where each statement card goes on a take, by its reference or, for legacy cards, its words, as a PETs
     board's cards follow theirs (see `themes.follow`): a card whose line still holds the words it came
     in with stays, one whose words now stand on another line, as when a write removed a statement
     before it in its passage (20 October), moves to that line, its own row first and the nearest
@@ -3962,13 +3991,31 @@ def lines_followed(case: str, cards: dict, old_lines: dict, fresh_lines: dict) -
     mine = {key: split_key(key)["ident"] for key in cards
             if split_key(key)["case"] == case and split_key(key)["kind"] == "es"}
     live = {k: themes.words(line.get("text")) for k, line in fresh_lines.items()}
+    # LPET copies on an LGET can repeat a number across interviews. Reserve
+    # each known identity first, even when its words and its slot both changed.
+    by_ref = {}
+    for ident, line in fresh_lines.items():
+        if line.get("sid"):
+            by_ref.setdefault((line.get("at"), line["sid"]), []).append(ident)
     to: dict[str, str] = {}
+    numbered = set()
+    claimed = set()
     for key, ident in mine.items():
-        if ident in live and live[ident] == said(ident, key):
+        was = old_lines.get(ident) or {}
+        if was.get("sid"):
+            numbered.add(key)
+            matches = by_ref.get((was.get("at"), was["sid"]), [])
+            if len(matches) == 1 and matches[0] not in claimed:
+                to[key] = matches[0]
+                claimed.add(matches[0])
+    for key, ident in mine.items():
+        if key not in numbered and ident not in claimed and ident in live and live[ident] == said(ident, key):
             to[key] = ident
-    claimed = set(to.values())
+            claimed.add(ident)
     movers = sorted((k for k in mine if k not in to), key=lambda k: themes._order(mine[k]))
     for key in movers:
+        if key in numbered:
+            continue
         ident, w = mine[key], said(mine[key], key)
         sheet, row, line = themes.split_card_key(ident)
         found = [x for x, lw in live.items() if w and lw == w and x not in claimed and themes.split_card_key(x)[0] == sheet]
@@ -3980,7 +4027,7 @@ def lines_followed(case: str, cards: dict, old_lines: dict, fresh_lines: dict) -
         to[key] = pick
         claimed.add(pick)
     for key in movers:
-        if key not in to and mine[key] not in claimed:
+        if key not in to and mine[key] not in claimed and (key not in numbered or mine[key] not in live):
             to[key] = mine[key]
             claimed.add(mine[key])
     for key in movers:
@@ -4359,7 +4406,8 @@ def copy_counts(case: str, old: dict, fresh: dict, pairs: dict[str, str]) -> dic
         was = old_lines.get(k)
         if not isinstance(was, dict) or not isinstance(line, dict):
             continue
-        if themes.words(was.get("text")) != themes.words(line.get("text")) or list(was.get("quotes") or []) != list(line.get("quotes") or []):
+        if (changed_reference(was, line) or themes.words(was.get("text")) != themes.words(line.get("text"))
+                or list(was.get("quotes") or []) != list(line.get("quotes") or [])):
             s_changed.append(card_of(case, "es", k))
         if place(was, True) != place(line, False):
             s_moved.append(card_of(case, "es", k))
@@ -4875,7 +4923,9 @@ def item_of(rec: dict, key: str, card: dict, within=()) -> dict:
                         row=None, quotes=[], notes=[], line=k["ident"])
         return dict(base, kind="es", text=line["text"], sheet=line.get("sheet") or "", time=line.get("time") or "",
                     seconds=line.get("seconds"), row=line.get("row"), quotes=line_quotes(line, k["ident"]),
-                    notes=list(line.get("notes") or []), line=k["ident"])
+                    notes=list(line.get("notes") or []), line=k["ident"],
+                    **({"sid": line["sid"]} if line.get("sid") else {}),
+                    **({"at": line["at"]} if line.get("at") else {}))
     pet = next((p for p in rec.get("pets") or [] if p["id"] == k["ident"]), None)
     if pet is None:
         return dict(base, kind="pet", gone=True, title=str(card.get("text") or themes.UNTITLED), note="", lines=[],

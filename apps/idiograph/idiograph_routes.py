@@ -8232,6 +8232,13 @@ def api_open(body: dict) -> dict:
     at = body.get("passage")
     if isinstance(at, dict) and not passage_in(payload, at):
         raise WorkbookError(i18n.t("server.statement_s_passage_longer_transcript"))
+    # Only a JSON boolean from a deliberate open, never a GET or an automatic refresh.
+    if body.get("reconcile") is True:
+        with srv._lock:
+            backup = wb_mod.reconcile_open(path)
+            if backup:
+                payload = case_payload(path)
+                payload["esBackup"] = backup.name
     remember(path)
     return payload
 
@@ -9063,7 +9070,11 @@ def transfer_links(path, sheet, source, move, save):
     mapping = move["map"]
     root, kinds = statement_copies(path)
     when = themes_mod.now_iso()
-    with themes_mod.scoped(themes_mod.placed_sheets(path).get(sheet, 1)):
+    tp = themes_mod.placed_sheets(path).get(sheet, 1)
+    key_after = themes_mod.card_key(sheet, move["row"], move["line"])
+    reword = {key_after: (move["beforeEs"], move["afterEs"])} if move["beforeEs"] != move["afterEs"] else {}
+    said = edit_lines(path, reword) if reword else {}
+    with themes_mod.scoped(tp):
         files = {path, themes_mod.themes_path(path)}
         for kind in kinds:
             with copy_scope(kind, path, root):
@@ -9091,28 +9102,40 @@ def transfer_links(path, sheet, source, move, save):
                             board["quoted"][key] = move["after"]
                 data["updated"] = when
                 themes_mod.write(path, data)
+                if reword:
+                    themes_mod.statement_edited(path, sheet, move["row"], move["line"],
+                                                *reword[key_after], said=said[key_after])
             for kind in kinds:
                 with copy_scope(kind, path, root):
-                    books = timepoint_sheets_of(path) if kind == "lpets" else None
+                    books = ([b for b in timepoint_sheets_of(path) if b["timepoint"] == tp]
+                             if kind == "lpets" else None)
                     data, entries = gets_mod.held_of(root, path, books)
                     if not entries:
                         continue
                     for entry in entries:
                         case = entry["case"]
                         rec = data["cases"][case]
+                        # A stale destination must never silently absorb the incoming statement.
+                        lines = rec.get("lines") or {}
+                        if any(to in lines and to not in mapping and lines[to].get("sid") for to in mapping.values()):
+                            raise WorkbookError(i18n.t("server.es_move_refresh"))
                         gets_mod.remap_case(data, case, mapping, mapping)
                         for r in (source, move["row"]):
                             fresh = gets_mod.row_lines(path, sheet, r, rec.get("cite") or "")
                             for key, details in fresh.items():
                                 line = rec.get("lines", {}).get(key)
                                 if line is not None:
+                                    if gets_mod.changed_reference(line, dict(details, at=f"T{tp}")):
+                                        raise WorkbookError(i18n.t("server.es_move_refresh"))
                                     line.pop("span", None)
-                                    line.update({k: v for k, v in details.items() if k not in ("text", "pet", "discarded")})
+                                    line.update({k: v for k, v in details.items() if k not in ("text", "pet", "discarded", "sid")})
                         rec["hash"] = gets_mod.snap_hash(rec)
                     for board in gets_mod.boards_of(data):
                         board["updated"] = when
                     data["updated"] = when
                     gets_mod.write(root, data)
+                    if reword:
+                        gets_mod.statements_followed(root, path, reword, {}, books, said=said)
         except Exception:
             for file, original in before.items():
                 # a put-back that fails never stops the others, nor replaces the error that sent us here (idg-ect)

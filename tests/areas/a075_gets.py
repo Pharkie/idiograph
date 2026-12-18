@@ -159,8 +159,16 @@ def test_gets(scratch):
               and rec["workbook"] == books["Wren"].name and rec["board"] == "v2" and rec["state"] == "in"
               and data["cases"]["Fern"]["state"] == "none" and rec["came"][:2] == "20")
         snap = gets_mod.snapshot(books["Wren"])
-        check("75: hash is the copy's hash as themes.state_hash makes one",
-              rec["hash"] == themes_mod.state_hash({k: snap[k] for k in gets_mod.SNAP_KEYS}) == gets_mod.snap_hash(snap))
+        # Optional ES references are compared separately so an old copy keeps its original hash.
+        legacy = {k: snap[k] for k in gets_mod.SNAP_KEYS}
+        legacy["lines"] = {key: {k: v for k, v in line.items() if k != "sid"}
+                           for key, line in snap["lines"].items()}
+        check("75: hash is the copy's legacy content hash with or without ES references",
+              rec["hash"] == themes_mod.state_hash(legacy) == gets_mod.snap_hash(snap) == gets_mod.snap_hash(legacy))
+        changed_id = json.loads(json.dumps(snap))
+        next(iter(changed_id["lines"].values()))["sid"] = "ES999999"
+        check("75: a changed ES reference is detected separately from an unchanged content hash",
+              gets_mod.snap_hash(changed_id) == rec["hash"] and gets_mod.changed_references(changed_id, snap))
         b1 = data["boards"][0]
         check("75: a board keeps its cards by case and kind, a PET's card with no words while its case has it",
               b1["id"] == "b1" and b1["groups"][0]["members"] == ["Wren/g1", "Ash/g1"]

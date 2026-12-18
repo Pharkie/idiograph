@@ -892,9 +892,15 @@ def read_cards(workbook: Path, explore: bool = False, turns: bool = False, form:
             spread_quotes(ws.title, spoken, quotes, cards, form, workbook)
         if index:
             scope = index.get(str(here), {"last": 0, "live": {}, "retired": {}})
+            # A handed index may be shared by other reads of this workbook.
+            scope = dict(scope, live=dict(scope["live"]), retired=dict(scope["retired"]))
+            last = scope["last"]
             wb_mod.reconcile_es(scope, {c["key"]: wb_mod.es_digest(c["text"]) for c in cards})
             for card in cards:
-                card["sid"] = "ES" + str(scope["live"][card["key"]][1])
+                number = scope["live"][card["key"]][1]
+                card["sid"] = f"ES{number}"
+                if number > last:
+                    card["sid_pending"] = True
     finally:
         if book is not None:
             book.close()
@@ -7011,6 +7017,8 @@ def _outline(read: dict, version: dict) -> dict:
         gone = bool(c.get("missing"))
         out = {"key": key, "sheet": c["sheet"], "time": c.get("time") or "", "text": c["text"],
                "missing": gone, "quote": "" if gone or key not in quotes else quotes[key][1]}
+        if c.get("sid") and not c.get("sid_pending"):
+            out["sid"] = c["sid"]
         # a top whose stack has a chosen quote carries that one, cited with its own statement's place (idg-j9g)
         said = stack_quote_of(merged, key) if top else key
         if said != key and said in cards and said in quotes and not cards[said].get("missing"):

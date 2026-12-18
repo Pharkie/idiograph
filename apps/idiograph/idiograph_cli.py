@@ -2862,8 +2862,15 @@ def statements_at(b: dict, book: Path) -> tuple:
                                      **{k: own[k] for k in ("time", "rows") if own.get("span")})] if own else [],
                      "notes": list(read["explored"].get(row) or []),
                      "boards": [dict({"board": x["id"], "name": x["name"]}, **x["where"][c["key"]]) for x in placed]})
-    lines, last = [i18n.t("cli.statements_head", case=b["case"], n=len(rows)) if rows
-                   else i18n.t("cli.no_statements", case=b["case"])], None
+    # Retired numbers leave gaps and later additions can precede earlier ones.
+    sequential = all(r["id"] == f"ES{i}" for i, r in enumerate(rows, 1))
+    if not rows:
+        heading = i18n.t("cli.no_statements", case=b["case"])
+    elif sequential:
+        heading = i18n.t("cli.statements_head", case=b["case"], n=len(rows))
+    else:
+        heading = i18n.t("cli.statements_count", case=b["case"], n=len(rows))
+    lines, last = [heading], None
     stated = {c["key"] for c in read["cards"]}
     for r in rows:
         turn = (r["sheet"], r["row"])
@@ -6106,7 +6113,9 @@ def gets_tree(answer: dict, board: dict, data: dict) -> dict:
 
     def card(k: str) -> dict:
         c = cards[k]
-        return {"key": k, "kind": c.get("kind"), "case": c.get("case"), "text": c.get("text"), "time": c.get("time") or "",
+        return {"key": k, **({"sid": c["sid"]} if c.get("sid") else {}),
+                **({"at": c["at"]} if c.get("at") else {}),
+                "kind": c.get("kind"), "case": c.get("case"), "text": c.get("text"), "time": c.get("time") or "",
                 "sheet": c.get("sheet") or "", "gone": bool(c.get("gone"))}
 
     def theme(gid: str, seen: frozenset) -> dict:
@@ -6425,6 +6434,7 @@ def bring_ins(p: Project, ops: list, kept: dict, data: dict) -> list[dict]:
         if lp and other and other.lower() not in (mine.lower(), gets_mod.who(mine).lower(), mine.lower().split(" - ")[0]):
             problems.append(i18n.t("cli.bring_in.other_participant", n=n, other=other, who=gets_mod.who(mine)))
             continue
+        live_card = None
         try:
             if "/es/" in said:
                 case, _, ident = said.partition("/es/")
@@ -6436,6 +6446,7 @@ def bring_ins(p: Project, ops: list, kept: dict, data: dict) -> list[dict]:
                     with themes.scoped(at):
                         read = themes.read_cards(Path(entry["workbook"]))
                     ident = ids_of(read)[1].get(f"ES{int(SID.match(said).group(1))}") or said
+                    live_card = next((c for c in read["cards"] if c["key"] == ident), None)
         except cli.Refused as exc:
             problems += [x for x in exc.lines if x != i18n.t("cli.said.nothing_was_written")]
             continue
@@ -6446,6 +6457,13 @@ def bring_ins(p: Project, ops: list, kept: dict, data: dict) -> list[dict]:
                 problems.append(i18n.t("cli.bring_in.not_theirs", n=n, statement=said, who=gets_mod.who(mine)))
             else:
                 problems.append(i18n.t("cli.bring_in.not_a_statement", n=n, statement=said, whose=bring_in_whose(case)))
+            continue
+        # A copied slot can still hold the previous occupant. Never bring it
+        # onto the board under a different statement's permanent number.
+        if live_card and (live_card.get("sid_pending") or line.get("sid") != live_card.get("sid")
+                          or (gets_mod.in_lgets() and line.get("at") != f"T{at}")
+                          or line.get("text") != live_card.get("text")):
+            problems.append(i18n.t("cli.bring_in.stale_es", n=n, statement=said))
             continue
         shown = f"'{line.get('text') or said}'"
         if key in kept["cards"]:

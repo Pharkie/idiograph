@@ -1,4 +1,10 @@
 {
+  "server.es_move_separate": "Move one statement at a time, and save other edits separately.",
+  "server.es_move_reference": "Identify the statement by its ES reference before moving it.",
+  "server.es_move_pair": "Pair the destination passage's quotes before moving the statement.",
+  "server.es_move_refs": "The destination statement references have changed.",
+  "server.es_move_refresh": "Refresh the board copy before moving this statement.",
+  "server.es_open_changed": "The workbook changed while Idiograph was checking ES numbers. Please open it again.",
   "server.offset_undo_changed": "The recording or its offset has changed, or Undo has expired. Nothing was written.",
   "server.primary_board_required": "Choose a primary board. Nothing changed.",
   "server.selection_inside_passage_select_phrase": "That selection is not inside this passage. Select the phrase again.",

@@ -359,6 +359,32 @@ def test_timepoint_boards(scratch):
         _fields_kept(scratch, call, run, book, lfile, lboard, lpid,
                      {"asking": akey, "shed": f"T1/es/{themes.card_key('Before', r1[1], 0)}", "order": order_key, "soil": skey},
                      t2["version"]["id"])
+
+        # Sparse numbers are scoped to one interview, including in the human-readable MCP reply.
+        wb_mod.save_turn(book, "Before", r1[0], "Trusting the packet", "", "", refs=["ES2"])
+        wb_mod.save_turn(book, "Before", r1[0], "An early addition\nTrusting the packet", "", "", refs=["", "ES2"])
+        snapshot = book.read_bytes()
+        expected = [(1, "ES4"), (1, "ES2"), (1, "ES3"), (2, "ES1"), (2, "ES2")]
+        code, listed, err = run("statements", "Wren")
+        reply = srv.receive(json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
+            "name": "statements", "arguments": {"case": "Wren"}}}))["result"]
+        check("235: CLI and MCP keep sparse ES references in transcript order and number T2 independently",
+              code == 0 and not reply.get("isError") and all(
+                  [(r["timepoint"], r["id"]) for r in answer["statements"]] == expected
+                  for answer in [listed, reply["structuredContent"]]), err)
+        words = reply["content"][0]["text"]
+        check("235: the summary does not promise a retired number or omit the new one",
+              "ES1 to ES3" not in words and "ES4 Before:" in words and book.read_bytes() == snapshot, words[:240])
+
+        # T1's old copy still has the former occupant of the first box.
+        before_bytes = lfile.read_bytes()
+        bring.write_text(json.dumps({"operations": [{"op": "bring_in", "statement": "ES4",
+                                                     "timepoint": "T1"}]}), encoding="utf-8")
+        code, result, err = run("gets", "apply", lpid, "--lpets", "Wren", "--ops", str(bring),
+                                "--note", "Check the copied statement")
+        check("235: a live ES number cannot bring in the previous occupant of its copied slot",
+              code == 1 and "cannot confirm that reference" in err + json.dumps(result)
+              and lfile.read_bytes() == before_bytes and book.read_bytes() == snapshot, err or str(result)[:300])
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_PATH, server_mod.STATE_MEMORY = kept
 

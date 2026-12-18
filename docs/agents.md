@@ -843,6 +843,9 @@ onto the board, never the rest of its PET's statements, into the GET or LPET `to
 or onto the canvas in none when `to` is left out. Name the statement by its card's key, the case, `/es/` and its
 key, `T2/es/Midsummer:5:0`, or by its id or its key as `statements` gives them, with `timepoint` on LPETs, each
 timepoint's ids its own, or `participant` on GETs and LGETs, and on LGETs `timepoint` too for an id.
+When the board’s copy cannot confirm an ES reference, open the participant’s statements and review
+the changes on the board. If an older copy has no ES numbers, check its words and use the full
+card key to name that copy explicitly.
 
 ```
 [{"op": "bring_in", "statement": "ES12", "timepoint": "T2", "to": "G1"}]

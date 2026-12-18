@@ -38,6 +38,10 @@
     "one": "{case}: {n} statement, short ids ES1 to ES{n}",
     "other": "{case}: {n} statements, short ids ES1 to ES{n}"
   },
+  "cli.statements_count": {
+    "one": "{case}: {n} statement",
+    "other": "{case}: {n} statements"
+  },
   "cli.no_statements": "{case}: no statements yet",
   "cli.quote_alone": "Quote {ref}, with no statement: {text}",
   "cli.quote": "Quote {ref}: {text}",
@@ -1115,6 +1119,7 @@
   "cli.gets_import.cells_unmatched": "   Nothing proposed at {at}.",
   "cli.gets_import.dry": "Dry run, nothing was written. From {source}: {lpets}, {members} proposed, {none} with none. It would make the LPETs board {name} on {case}. Each LPET's text at each timepoint would be in its note, and every other card in Unplaced.",
   "cli.gets_import.made": "Made the LPETs board {name} on {case} from {source}: {lpets}, {members} proposed and {none} with none. The researcher confirms the proposals on the canvas. Each LPET's text at each timepoint is in its note, and every other card is in Unplaced. {canvas}.",
+  "cli.bring_in.stale_es": "Operation {n} names {statement}, but the board’s copy cannot confirm that reference. Open the participant’s statements, then review the changes on the board before trying again.",
   "cli.bring_in.unit_lpet": "LPET",
   "cli.bring_in.unit_lget": "LGET",
   "cli.bring_in.unit_get": "GET",
