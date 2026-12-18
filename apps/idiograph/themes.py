@@ -3078,6 +3078,10 @@ def merge(cards: list[dict], version: dict, quotes=None) -> dict:
     for card in cards:
         key = card["key"]
         item = dict(card)
+        # The canvas and revision view may expose only saved references. Keep
+        # the provisional identity in the original workbook read for its guards.
+        if item.pop("sid_pending", False):
+            item.pop("sid", None)
         if key in stored:
             item.update(x=stored[key]["x"], y=stored[key]["y"])
             if stored[key].get(LOOSE):

@@ -385,9 +385,16 @@ def _check_external_rows(root):
           and path.read_bytes() == pending_bytes)
 
     background = idiograph_routes.case_payload(path)
+    preview = themes_mod.state(path, folder.name, read=pending)
+    merged = themes_mod.merge(pending["cards"], board, pending["quotes"])
     check("453: read-only previews keep pending passage slots blank and omit transient Inspector ids",
           background["numbers"] == {"Initial:2": ["", ""], "Initial:3": ["ES2"]}
-          and themes_mod.state(path, folder.name)["sids"] == {"Initial:3:0": "ES2"}
+          and preview["sids"] == {"Initial:3:0": "ES2"}
+          and all({c["key"]: c["sid"] for c in shown["cards"] if "sid" in c}
+                  == {"Initial:3:0": "ES2"}
+                  and all("sid_pending" not in c for c in shown["cards"])
+                  for shown in (preview, merged))
+          and all(c.get("sid") and c.get("sid_pending") for c in transient)
           and path.read_bytes() == pending_bytes)
 
     make([["legacy one"], ["legacy two"]], indexed=False)
