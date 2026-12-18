@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Land one trusted, reviewed git patch on main using the shared verification gate.
 
-A land stops, reverses the patch and lets go of its lock when its caller goes (its parent changes) or on TERM
-or HUP, but once `./commit` is green it always finishes the push. A land started already under init (nohup,
+A land stops, reverses the patch and lets go of its lock when its caller goes (its parent changes) or on TERM,
+HUP or INT, but once `./commit` is green it always finishes the push. The patch is applied under the same
+deferral, so a stop never leaves it applied with nothing to reverse it, and `./commit` and the push each run
+in a session of their own (the apply too), so a TERM or HUP sent to land's whole process group (a tool that
+kills the group) reaches land alone and they finish (idg-3vxe). Limits: a closed terminal can still stop land
+before the push when land's own output goes to that terminal (the write fails), so a train logs land's output to a
+file; and `./commit` and the push have no controlling terminal, so neither can prompt for a credential. A land started already under init (nohup,
 `( ... & )`) has no caller to lose: its starter chose to run it unwatched, and it is never stopped for that."""
 import argparse
 import os
@@ -29,14 +34,14 @@ def caller_gone():
     return PARENT != 1 and os.getppid() != PARENT and os.environ.get("HEAVY_DETACHED") != "1"
 
 
-STOPS = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
-CRITICAL = []  # non-empty while ./commit and the push run: a TERM or HUP waits for them
+STOPS = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name)]
+CRITICAL = []  # non-empty while the patch is applied, and while ./commit and the push run: a stop waits for them
 DEFERRED = []
 
 
 def stopped(signum, _frame):
-    """TERM and HUP: stop, reverse the patch and let go of the lock, as an interrupt does. While
-    ./commit and the push run they are put off until those end (a gated commit that main did not
+    """TERM, HUP and INT: stop, reverse the patch and let go of the lock. While the patch is applied
+    and while ./commit and the push run they are put off until those end (a gated commit that main did not
     follow to origin leaves main ahead), and once one is acted on the rest are ignored, so
     nothing interrupts the cleanup."""
     if CRITICAL:
@@ -51,11 +56,11 @@ def ignore_signals():
         signal.signal(number, signal.SIG_IGN)
 
 
-def git(*args, index=None, data=None):
+def git(*args, index=None, data=None, own_session=False):
     env = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
     if index:
         env["GIT_INDEX_FILE"] = str(index)
-    return subprocess.check_output(["git", *args], cwd=ROOT, env=env, input=data)
+    return subprocess.check_output(["git", *args], cwd=ROOT, env=env, input=data, start_new_session=own_session)
 
 
 def sha(name="HEAD"):
@@ -83,7 +88,7 @@ def gate(*cmd, watch=True, **expected):
     # The last stdout line is authoritative. Keep the full output in the caller's log.
     last = ""
     done = threading.Event()
-    with subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True,
+    with subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True, start_new_session=not watch,
                           env=dict(os.environ, IDIOGRAPH_LAND_PID=str(os.getpid()), **expected)) as process:
         def watch_caller():  # a caller that has gone takes the gate out of the queue, or stops it
             while not done.wait(POLL):
@@ -121,8 +126,15 @@ def run(patch, message, index):
         require(ignored.returncode == 1, "patch adds an ignored file")
     tree = git("write-tree", index=index).decode().strip()
     require(on_main(base) and clean(), "checkout changed before apply")
-    git("apply", "-", data=patch)
+    applied = False
     try:
+        CRITICAL.append(1)  # a stop during the apply waits for it, so the patch is never left applied unreversed
+        git("apply", "-", data=patch, own_session=True)  # a signal to the group stops land, never the apply
+        applied = True
+        CRITICAL.clear()
+        if DEFERRED:
+            ignore_signals()
+            raise KeyboardInterrupt  # the stop that came meanwhile, now the patch can be reversed
         verdict = gate("./verify")
         require(not caller_gone(), "the caller has gone")
         require(re.fullmatch(r"VERIFY: GREEN merge=yes mode=full sha=[a-f0-9]+ tree=\S+ snap=" + tree, verdict),
@@ -142,7 +154,7 @@ def run(patch, message, index):
     except (Exception, KeyboardInterrupt):
         CRITICAL.clear()
         ignore_signals()
-        if on_main(base) and not git("diff", "--cached", "--name-only"):
+        if applied and on_main(base) and not git("diff", "--cached", "--name-only"):
             # Never reverse a changed path or disturb unrelated work. Git applies atomically.
             git("read-tree", base, index=index)
             git("add", "-Af", "--", *files, index=index)
@@ -153,7 +165,7 @@ def run(patch, message, index):
         raise
     require(on_main(head) and clean(), "commit made, checkout changed before push")
     print(f"Local commit {head}. If push fails, inspect origin/main and retry the push, not the patch.", flush=True)
-    git("push", "origin", head + ":refs/heads/main")
+    git("push", "origin", head + ":refs/heads/main", own_session=True)
     require(remote() == head, "could not confirm the pushed commit")
     ignore_signals()  # the work is done: a stop now must not turn it into a RED
     CRITICAL.clear()

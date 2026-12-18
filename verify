@@ -61,9 +61,11 @@ inside takes the locks and the snapshot once the queue starts it. A TERM, HUP or
 passed to the queue's whole group, so the run inside stops and lets go of its locks at once. A queue
 that leaves without running it (a cancel) leaves the gate's last line RED, reason=queue-left-<exit
 code>, and so does a TERM, HUP or INT while it waits (exit 143, the queue's own, with that line, where
-the gate once ended with none). A gate reparented to init while it waits leaves the queue, RED,
+the gate once ended with none). A gate whose parent changes while it waits (reparented to init, say) leaves the queue, RED,
 reason=queue-left-caller-gone, exit 75, unless HEAVY_DETACHED=1 (./land watches its own caller and
-stops its gate). The run inside holds the read end of a pipe whose write end the outer gate keeps, and
+stops its gate); a gate started with init as its parent, as by `( ./verify & )` or a launchd job, has no
+caller to lose and is never stopped for that, as ./land counts it (idg-3vxe). The gate's own wait
+below leaves the same way (idg-1z6l), looking at the caller every IDIOGRAPH_VERIFY_POLL seconds (2). The run inside holds the read end of a pipe whose write end the outer gate keeps, and
 stops its whole group at EOF, however the outer gate went, so it never holds the run lock unwatched. The queue sets HEAVY_RUN for what it starts, and a run that finds
 HEAVY_RUN already set (a caller that wrapped it in the queue, or a run it started itself) is inside a
 place and does not queue again. It then keeps no count and announces nothing of its own.
@@ -584,11 +586,16 @@ def test_env_set() -> str | None:
     return next((name for name in TEST_ENV if os.environ.get(name, "").strip()), None)
 
 
+PARENT = os.getppid()  # whoever started this gate, taken at its start (idg-3vxe): it changes when that one goes
+
+
 def caller_gone() -> bool:
-    """Whether whoever started this gate has gone: it was reparented to init. (A ./land whose own
-    caller has gone watches for that itself and stops the gate.) A run meant to outlive its caller
-    sets HEAVY_DETACHED=1, as the queue's own rule has it."""
-    return os.environ.get("HEAVY_DETACHED") != "1" and os.getppid() == 1
+    """Whether whoever started this gate has gone: its parent is no longer the one it started under
+    (it was reparented, to init or to a subreaper). A gate started with init as its parent, as by
+    `( ./verify & )` or a launchd job, has no caller to lose, as ./land counts it: its starter chose
+    to run it unwatched. (A ./land whose own caller has gone watches for that itself and stops the
+    gate.) A run meant to outlive its caller sets HEAVY_DETACHED=1, as the queue's own rule has it."""
+    return PARENT != 1 and os.getppid() != PARENT and os.environ.get("HEAVY_DETACHED") != "1"
 
 
 def is_pipe(fd: int) -> bool:
@@ -1012,8 +1019,20 @@ class MachinePlace:
             return
         self.say_waiting(why)
         overdue = False
+        poll = min(env_seconds(POLL, 2.0) or 2.0, MACHINE_POLL)
+        looked = time.monotonic()  # a clock set back must not skip the looks
         while why:
-            time.sleep(MACHINE_POLL)
+            time.sleep(poll)
+            if caller_gone():
+                # As the queue's own path leaves when nobody reads (idg-1z6l): an orphaned gate
+                # that waits for ever holds a place in the line for no one. The waiter goes with
+                # gate()'s release.
+                print("[machine] the caller has gone; leaving the wait without running", flush=True)
+                emit(verdict(False, "full", head_sha(), tree_state(), "queue-left-caller-gone"))
+                raise SystemExit(75)
+            if time.monotonic() - looked < MACHINE_POLL:
+                continue
+            looked = time.monotonic()
             was, why = why, self.busy()
             if why and why != was:
                 self.say_waiting(why)

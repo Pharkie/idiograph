@@ -1,6 +1,7 @@
 """Exercise the shared landing command with temporary local remotes only."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -152,6 +153,13 @@ class Landing(unittest.TestCase):
             time.sleep(0.1)
         return False
 
+    def stop_land(self):
+        """Stop the land a check left running, by the pid its lock names: never a pattern kill."""
+        try:
+            os.kill(int((self.lock / "owner").read_text().split("pid=")[1].split()[0]), signal.SIGTERM)
+        except (OSError, ValueError, IndexError):
+            pass
+
     def assert_nothing_landed(self):
         self.assertEqual(self.call("git", "rev-parse", "HEAD"), self.call("git", "rev-parse", "origin/main"))
         self.assertFalse(self.call("git", "status", "--porcelain"))
@@ -160,7 +168,7 @@ class Landing(unittest.TestCase):
     def test_a_land_whose_caller_has_gone_commits_and_pushes_nothing(self):
         out, shell = self.start_land("{} & while [ ! -e .verify/gate-started ]; do sleep 0.1; done")  # the shell ends once land runs: land is left without its caller
         shell.wait(timeout=10)
-        self.addCleanup(subprocess.run, ["pkill", "-f", str(self.repo)])
+        self.addCleanup(self.stop_land)
         self.assertTrue(self.wait_for_text(out, "LAND: "), out.read_text() if out.exists() else "")
         self.assertIn("the caller has gone", out.read_text())
         self.assert_nothing_landed()
@@ -174,6 +182,7 @@ class Landing(unittest.TestCase):
     def test_the_watch_stops_a_long_gate_at_once_when_the_caller_goes(self):
         out, shell = self.start_land("{} & while [ ! -e .verify/gate-started ]; do sleep 0.1; done", SLOW="30")
         shell.wait(timeout=10)
+        self.addCleanup(self.stop_land)
         # without the watch the land would wait out the 30 seconds before it noticed
         self.assertTrue(self.wait_for_text(out, "LAND: RED", seconds=12), out.read_text() if out.exists() else "")
         self.assert_nothing_landed()
@@ -209,6 +218,82 @@ class Landing(unittest.TestCase):
         proc.send_signal(signal.SIGTERM)
         out, _ = proc.communicate(timeout=30)
         self.assertIn("LAND: RED", out)
+        self.assertEqual(self.file.read_text(), "before\n")
+        self.assert_nothing_landed()
+
+    def land_in_its_own_session(self, mode):
+        """land as a terminal or a tool that kills a whole group would meet it: a group of its own."""
+        proc = subprocess.Popen(["./land", "../change.patch", "-m", "first"], cwd=self.repo,
+                                env=dict(self.env, MODE=mode), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        self.addCleanup(proc.kill)
+        self.addCleanup(self.stop_land)
+        return proc
+
+    def slow_push(self):
+        """The upstream takes its time over the push, so a check can send its signal in the middle of it."""
+        started = self.repo / ".verify" / "push-started"
+        hook = self.repo.parent / "upstream.git" / "hooks" / "pre-receive"
+        hook.write_text(f'#!/bin/sh\n: > "{started}"\nsleep 3\n')
+        hook.chmod(0o755)
+        return started
+
+    def assert_landed(self, out):
+        self.assertIn("LAND: GREEN", out)
+        self.assertEqual(self.call("git", "show", "origin/main:one file"), "after\n")
+        self.assertEqual(self.call("git", "rev-parse", "HEAD"), self.call("git", "rev-parse", "origin/main"))
+        self.assertFalse(self.lock.exists())
+
+    def test_a_term_to_the_whole_group_during_the_commit_does_not_stop_it(self):
+        # idg-3vxe: ./commit shares land's group and died with it, leaving the work half done
+        proc = self.land_in_its_own_session("slowcommit")
+        self.assertTrue(self.wait_for(self.repo / ".verify" / "commit-started"))
+        os.killpg(proc.pid, signal.SIGTERM)
+        out, _ = proc.communicate(timeout=60)
+        self.assert_landed(out)
+
+    def test_a_term_to_the_whole_group_during_the_push_does_not_stop_it(self):
+        started = self.slow_push()
+        proc = self.land_in_its_own_session("")
+        self.assertTrue(self.wait_for(started, 60))
+        os.killpg(proc.pid, signal.SIGTERM)
+        out, _ = proc.communicate(timeout=60)
+        self.assert_landed(out)
+
+    def test_an_int_during_the_push_waits_for_it(self):
+        # idg-3vxe: only TERM and HUP were deferred, so a Ctrl-C left main ahead of origin
+        started = self.slow_push()
+        proc = self.land_in_its_own_session("")
+        self.assertTrue(self.wait_for(started, 60))
+        proc.send_signal(signal.SIGINT)
+        out, _ = proc.communicate(timeout=60)
+        self.assert_landed(out)
+
+    def test_a_stop_during_the_apply_is_met_with_the_patch_reversed(self):
+        # idg-3vxe: the apply ran before the try that reverses it, so a TERM then left the patch applied and
+        # the next land refusing a dirty checkout. The signal is sent from inside the apply, not timed.
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.repo)
+        loader = SourceFileLoader("land_under_test", str(self.repo / "land"))
+        land = module_from_spec(spec_from_loader(loader.name, loader))
+        loader.exec_module(land)
+        real_git = land.git
+
+        def git(*args, **more):
+            result = real_git(*args, **more)
+            if args[:2] == ("apply", "-"):
+                os.kill(os.getpid(), signal.SIGTERM)  # arrives while the patch is being applied
+            return result
+        land.git = git
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(sys, "argv", ["land", "../change.patch", "-m", "first"]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = land.main()
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("LAND: RED", out.getvalue())
         self.assertEqual(self.file.read_text(), "before\n")
         self.assert_nothing_landed()
 
@@ -424,7 +509,8 @@ class QueuedGate(unittest.TestCase):
             now[0] += 4 * 3600
 
         out = io.StringIO()
-        with mock.patch.object(main.time, "time", clock), mock.patch.object(main.time, "sleep", sleep), \
+        with mock.patch.object(main.time, "time", clock), mock.patch.object(main.time, "monotonic", clock), \
+                mock.patch.object(main.time, "sleep", sleep), \
                 mock.patch.dict(os.environ, {"HEAVY_NO_WAIT": ""}), contextlib.redirect_stdout(out):
             place.wait()
         text = out.getvalue()
@@ -454,22 +540,95 @@ class QueuedGate(unittest.TestCase):
             self.assertEqual(main.main(), 0)
         self.assertIn("not queuing: IDIOGRAPH_MACHINE_QUEUES is set", out.getvalue())
 
+    def look_for(self, out, text="VERIFY:", seconds=10):
+        for _ in range(int(seconds * 10)):
+            if out.exists() and text in out.read_text():
+                break
+            time.sleep(0.1)
+        return out.read_text() if out.exists() else ""
+
     def test_a_gate_whose_caller_has_gone_leaves_the_queue_but_a_detached_one_stays(self):
         for detached, wanted in (("", True), ("1", False)):
             out = self.dir / f"out{detached}"
             env = {**self.env, "FAKE_QUEUE_MODE": "waiting", "HEAVY_DETACHED": detached}
-            # a subshell that ends at once: the gate is left with init as its parent
-            subprocess.run(["sh", "-c", f'(exec "{sys.executable}" "{self.gate}" > "{out}" 2>&1 &)'],
+            # the shell stays until the queue has started, so the gate has a caller to lose, and then ends
+            pids = self.dir / f"gate{detached}.pid"
+            subprocess.run(["sh", "-c", f'"{sys.executable}" "{self.gate}" > "{out}" 2>&1 & echo $! > "{pids}"; '
+                            f'while [ ! -s "{self.pidfile}" ]; do sleep 0.1; done'],
                            cwd=self.dir, env=env, timeout=30)
-            self.addCleanup(subprocess.run, ["pkill", "-f", str(self.gate)])
-            for _ in range(100):
-                if out.exists() and "VERIFY:" in out.read_text():
-                    break
-                time.sleep(0.1)
-            text = out.read_text() if out.exists() else ""
+            self.addCleanup(self.stop_gate, pids)
+            text = self.look_for(out, seconds=10 if wanted else 3)
             self.assertEqual("reason=queue-left-caller-gone" in text, wanted, text)
             self.stop_queue_group()
             self.pidfile.unlink(missing_ok=True)
+
+    def test_a_gate_started_under_init_has_no_caller_to_lose(self):
+        # idg-3vxe: a gate whose parent was init from the start (`( ./verify & )`, a launchd job) counted its
+        # caller gone at the first look and left the queue after two seconds
+        out = self.dir / "out-init"
+        env = {**self.env, "FAKE_QUEUE_MODE": "waiting"}
+        # the shell has ended when the gate starts (it execs after a second), so init is its parent from the start
+        subprocess.run(["sh", "-c", f'( sleep 1; exec "{sys.executable}" "{self.gate}" > "{out}" 2>&1 ) &'],
+                       cwd=self.dir, env=env, timeout=30)
+        self.addCleanup(self.stop_queue_group)
+        for _ in range(100):  # the queue has started, so the gate is up and has looked at its parent
+            if self.pidfile.exists() and self.pidfile.read_text().strip():
+                break
+            time.sleep(0.1)
+        self.assertTrue(self.pidfile.exists(), "the gate never reached the queue")
+        text = self.look_for(out, seconds=3)  # fifteen looks at 0.2 s
+        self.assertNotIn("VERIFY:", text)
+        self.assertEqual(subprocess.run(["kill", "-0", str(self.queue_pid())]).returncode, 0, text)
+
+    def queue_pid(self):
+        return int(self.pidfile.read_text().split()[0])
+
+    def held_place(self):
+        """A machine-load folder whose two places are held by a live process, so a gate's own wait waits."""
+        folder = self.dir / "load"
+        (folder / "waiting").mkdir(parents=True)
+        holder = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(lambda: (holder.kill(), holder.wait()))
+        (folder / "held.json").write_text(json.dumps(
+            {"project": "other", "pid": holder.pid, "kind": "build", "places": 2,
+             "startedAt": int(time.time() * 1000)}) + "\n")
+        return folder
+
+    def waiting_gate(self, folder, out, pids, **more):
+        """A gate on its own wait (no queue command) whose shell stays until the gate says it waits, then ends."""
+        env = {**self.env, "IDIOGRAPH_MACHINE_LOAD": str(folder), **more}
+        env.pop("IDIOGRAPH_QUEUE_COMMAND", None)
+        subprocess.run(["sh", "-c", f'"{sys.executable}" "{self.gate}" > "{out}" 2>&1 & echo $! > "{pids}"; '
+                        f'while ! grep -q "waiting:" "{out}" 2>/dev/null; do sleep 0.1; done'],
+                       cwd=self.dir, env=env, timeout=30)
+        self.addCleanup(self.stop_gate, pids)
+
+    @staticmethod
+    def stop_gate(pids):
+        try:
+            os.kill(int(pids.read_text().split()[0]), signal.SIGKILL)
+        except (OSError, ValueError, IndexError):
+            pass
+
+    def test_the_own_wait_leaves_when_its_caller_has_gone(self):
+        # idg-1z6l: with no queue command the wait went on for ever once its caller had gone
+        folder, out, pids = self.held_place(), self.dir / "out-wait", self.dir / "wait.pid"
+        self.waiting_gate(folder, out, pids)
+        text = self.look_for(out)
+        self.assertIn("reason=queue-left-caller-gone", text)
+        self.assertEqual(text.splitlines()[-1].split()[0:2], ["VERIFY:", "RED"], text)
+        for _ in range(50):
+            if not list((folder / "waiting").glob("*.json")):
+                break
+            time.sleep(0.1)
+        self.assertFalse(list((folder / "waiting").glob("*.json")), "its waiter file stayed")
+
+    def test_the_own_wait_of_a_detached_gate_goes_on(self):
+        folder, out, pids = self.held_place(), self.dir / "out-wait-detached", self.dir / "wait-detached.pid"
+        self.waiting_gate(folder, out, pids, HEAVY_DETACHED="1")
+        text = self.look_for(out, seconds=3)
+        self.assertNotIn("VERIFY:", text)
+        self.assertEqual(subprocess.run(["kill", "-0", pids.read_text().split()[0]]).returncode, 0, text)
 
     def test_the_run_inside_stops_its_group_when_the_outer_gate_goes_even_unreaped(self):
         # The outer holds the pipe's write end and is killed but not reaped: a zombie, as under a
