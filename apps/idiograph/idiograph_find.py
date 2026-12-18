@@ -19,7 +19,7 @@ import app_search as engine
 import gets as gets_mod
 import i18n
 import themes as th
-from workbook import detect_columns, field_to_lines, quote_entries, split_entries, timecode, timecodes_for, ts_seconds
+from workbook import checked, detect_columns, field_to_lines, quote_entries, split_entries, timecode, timecodes_for, ts_seconds
 
 # Every kind a search of Distil finds, in the order the card lists them and the results stand: the
 # transcript, then what the analysis made of it, case by case and then across the cases, then the project
@@ -54,7 +54,8 @@ def workbook_items(path: Path) -> list[dict]:
     exploratory note, read-only, in sheet order and row by row. `where` is the sheet and the timecode, as
     the statements screen writes it, and `go` the passage, the line and the field a click lands on."""
     form = timecodes_for(path)
-    book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    # a torn workbook with a copy beside it is refused with the recovery line, as every other reader refuses it
+    book = openpyxl.load_workbook(checked(path), read_only=True, data_only=True)
     out = []
     try:
         for s, ws in enumerate(book.worksheets):
@@ -221,6 +222,13 @@ def distil_found(words: list[str], scope: str, cases: list[dict], project: dict 
     # a thematic analysis project has no PETs board, its themes being on the project's board, so a case's themes
     # file is no place a result of its could open (tagaps, 1 November 2026)
     pets = (project or {}).get("method") != "ta"
+    if scope == "case":
+        # one case is searched whole or not at all: `engine.held` takes a workbook that will not read for one that
+        # holds nothing, so a torn workbook with a copy beside it is refused here with the recovery line, never
+        # answered with the hits of its boards alone (idg-ciic). A project's search gives no line: the workbook's
+        # hits of a participant it cannot read drop out and their boards' stay (idg-vaaa).
+        for case in cases:
+            checked(Path(case["workbook"]))
     for rank, case in enumerate(cases):
         who = gets_mod.who(case["case"])
         book = Path(case["workbook"])

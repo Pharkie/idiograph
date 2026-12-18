@@ -7718,6 +7718,9 @@ def turns_of(book: Path, sheet: str) -> tuple[list[dict], dict]:
         raise cli.Refused(str(exc)) from None
     try:
         wb = openpyxl.load_workbook(wb_mod.whole(book), read_only=True, data_only=True)
+    except WorkbookError as exc:
+        # the workbook's own refusal, a torn workbook's recovery line or busy, said as it is and not inside another
+        raise cli.Refused(str(exc), code=getattr(exc, "code", "") or "") from None
     except Exception as exc:
         raise cli.Refused(i18n.t("cli.turns_of.could_not_be_read", name=book.name, exc=exc))
     try:
@@ -10359,6 +10362,10 @@ def cmd_validate(p: Project, args) -> tuple:
         lost = wb_mod.displaced(book)
         if lost is not None:
             problems.append(wb_mod.displaced_said(lost))
+        # their workbook torn by a save cut off, a copy of its old bytes beside it: the line that names the copy (idg-ciic)
+        sick = wb_mod.torn_line(book) if lost is None else None
+        if sick:
+            problems.append(sick)
         for path, name, word in ((rounds_mod.progress_path(book), "progress", i18n.t("cli.validate.progress_file")),
                                  (themes.themes_path(book), "themes", i18n.t("cli.validate.themes_file"))):
             if path.is_file():

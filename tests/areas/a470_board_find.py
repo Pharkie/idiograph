@@ -128,6 +128,18 @@ def test_board_find(scratch: Path):
           follows)
     check("470: and in Table view the list's current row goes with the row in turn", len(table_rows) == 3
           and all(f["listed"] == 1 and f["rows"] == 1 and f["row"] == f["card"] for f in table_rows), table_rows)
+    fl = s.get("flight") or {}
+    check("470: while a search is in flight, Next on the board marks no row of the list that still answers the last question, "
+          "on the canvas and in Table view (idg-02l8)",
+          set(fl) == {"canvas", "table", "typed"} and all(f["stale"] and f["still"] and f["tells"] and len(f["steps"]) >= 2 for k, f in fl.items() if k != "typed"), fl)
+    check("470: and once the answer lands the list's row is the card in turn, one row marked, on both faces (idg-02l8)",
+          set(fl) == {"canvas", "table", "typed"} and all(f["final"]["listed"] == 1 and f["final"]["rows"] == 1 and f["final"]["row"] == f["final"]["card"]
+                                                          for k, f in fl.items() if k != "typed"), fl)
+    ty = fl.get("typed") or {}
+    check("470: with a space at the end of the field or the words in quotation marks the list's row still follows Next, though the "
+          "server echoes the words as it read them (idg-02l8)",
+          set(ty) == {"space", "quoted"} and all(len(v) == 2 and all(f["listed"] == 1 and f["rows"] == 1 and f["row"] == f["card"] for f in v)
+                                                 for v in ty.values()), ty)
     check("470: a card absent from the list clears its selection and active descendant", s.get("absent") is True)
     gm, rd = s.get("getsMatch") or {}, s.get("redraw") or {}
     check("470: on a GETs board a result is the statement card's passage by its participant's name and its place, which the "

@@ -8451,6 +8451,16 @@ def audio_choices(path: Path) -> list[dict]:
     return out
 
 
+def write_offset_said(folder: Path, seconds: float, label: str, sheet: str) -> None:
+    """`audio.write_offset`, a failed write (a read-only file on Windows, a full disk) said in one plain line, never the
+    system's own. `label` may be a function, called only when the write fails."""
+    try:
+        audio_mod.write_offset(folder, seconds)
+    except OSError:
+        raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label() if callable(label) else label,
+                                   sheet=sheet)) from None
+
+
 def place_audio(case_folder: Path, audio: Path | None, offset: float, made: list[Path],
                 sheet: str = convert_mod.SHEET, name: str | None = None, write_offset: bool = True) -> None:
     """A recording copied into a case where `audio.for_sheet` finds the raw source's sheet's, its
@@ -8473,7 +8483,7 @@ def place_audio(case_folder: Path, audio: Path | None, offset: float, made: list
     if not write_offset:
         return
     there = (folder / audio_mod.OFFSET_FILE).exists()
-    audio_mod.write_offset(folder, offset)
+    write_offset_said(folder, offset, lambda: label_for(case_folder), sheet)
     if not there:
         made.append(folder / audio_mod.OFFSET_FILE)
 
@@ -8707,7 +8717,15 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
         # and a file already called as the copy would be, by `place_audio`'s own test (the disk's say on letter case and
         # spelling), other than the held one, which the Replace moves out first: it refuses with this line
         there = folder / name
-        if there.exists() and not (held is not None and there.samefile(held)):
+        try:
+            is_held = held is not None and there.samefile(held)
+        except FileNotFoundError:
+            # a held recording iCloud has taken away since it was found is not the same file
+            is_held = False
+        if not audio_mod.offset_replaceable(folder):
+            # the attach's write would refuse it in this line (a read-only offset file on Windows), by the write's own test
+            raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label, sheet=sheet))
+        if there.exists() and not is_held:
             raise WorkbookError(i18n.t("server.another_s_recordings_already_2", name=name, label=label))
         winner = audio_mod.would_choose(folder, sheet, audio_mod.case_tag(path), name, audio.stat().st_size,
                                         held.name if held is not None else None)
@@ -8760,7 +8778,7 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
                  "timepoint": n, "attach": True, "replaced": held.name if held is not None else None}, tool, request))
             rounds_mod.save_progress(path, progress)
             if not offset_kept:
-                audio_mod.write_offset(folder, seconds)
+                write_offset_said(folder, seconds, label, sheet)
             # the copy's identity and the offset file as this attach left them, taken under the lock: a later attach's copy
             # of the same file has the same size and time (copy2 keeps the source's), never the same inode
             if undo and offset_kept:
@@ -8768,15 +8786,37 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
                 copy_id = [str(copy_stat.st_size), str(copy_stat.st_mtime_ns), str(copy_stat.st_ino), str(copy_stat.st_dev)]
                 offset_after = (folder / audio_mod.OFFSET_FILE).read_bytes()
         except Exception:
-            # only the files this attach made go, never a folder
+            # only the files this attach made go, never a folder. Each step on its own: one that fails (the offset file
+            # read-only on Windows) never stops the rest, and a step that failed is said, never "nothing was changed"
+            stuck = []
             for done in reversed(made):
-                if not done.is_dir():
-                    done.unlink(missing_ok=True)
-            if offset_was is not None:
-                (folder / audio_mod.OFFSET_FILE).write_bytes(offset_was)
+                try:
+                    if not done.is_dir():
+                        done.unlink(missing_ok=True)
+                except OSError:
+                    stuck.append(done)
+            held_stuck = None
             if moved is not None:
-                shutil.move(str(moved[1]), str(moved[0]))
+                try:
+                    shutil.move(str(moved[1]), str(moved[0]))
+                except OSError:
+                    held_stuck = moved[1]
+            if offset_was is not None:
+                try:
+                    if (folder / audio_mod.OFFSET_FILE).read_bytes() != offset_was:
+                        (folder / audio_mod.OFFSET_FILE).write_bytes(offset_was)
+                except OSError:
+                    stuck.append(folder / audio_mod.OFFSET_FILE)
             unadd([], [progress_was])
+            said = []
+            if held_stuck is not None:
+                said.append(i18n.t("server.attach_rollback_held", label=label, sheet=sheet, kept=held_stuck.name))
+            if stuck:
+                # said beside the held line too, so a copy left in the Source folder is never a surprise when it is moved back
+                said.append(i18n.t("server.attach_rollback_left", label=label, sheet=sheet,
+                                   files=formats.list_words([d.name for d in stuck])))
+            if said:
+                raise WorkbookError(" ".join(said))
             raise
     if undo and offset_kept:
         answer["undo"] = {"recording": name, "held": held.name if held is not None else None,
@@ -11119,6 +11159,11 @@ def lpet_passages(book: Path, board: dict) -> dict:
         data = gets_mod.load(Path(book))
         return gets_mod.passage_cells(data, board, gets_mod.book_turns(book)) if data else {}
     except (WorkbookError, OSError):
+        # a torn workbook with a copy beside it is refused with its line, never a table with a kept passage
+        # silently gone (idg-ciic)
+        line = wb_mod.torn_line(Path(book))
+        if line:
+            raise WorkbookError(line) from None
         return {}
 
 
@@ -11661,6 +11706,15 @@ def traj_check(root: Path) -> Path:
     return root
 
 
+def traj_whole(books: list[dict]) -> None:
+    """Trajectories refused with the recovery line while a participant's workbook is torn with a copy beside it, before
+    anything is read or written: their key quotes taken from the transcript would show as not chosen (idg-ciic)."""
+    for b in books:
+        line = wb_mod.torn_line(Path(b["workbook"]))
+        if line:
+            raise WorkbookError(line)
+
+
 def traj_people(root: Path, people: dict | None = None) -> list[dict]:
     """Each participant of the project for their card on the Trajectories board: their label, their colour
     on the LGETs board, his choice or their place round the palette, the titles of their LPETs, from the
@@ -11672,6 +11726,7 @@ def traj_people(root: Path, people: dict | None = None) -> list[dict]:
     people = people_view(root) if people is None else people
     with board_scope(root):
         books = gets_books(root)
+        traj_whole(books)
         data = gets_mod.load(root)
         look = gets_mod.looks([b["case"] for b in books], data)
         out = []
@@ -11798,6 +11853,7 @@ def api_trajectories_undo(body: dict) -> dict:
     step changed elsewhere since. The board answers as it now is, with `changes`, the step's lines, and `steps`."""
     root = traj_root(body)
     with writing(root=root):
+        traj_whole(gets_books(root))
         said = traj_mod.step_back(root, ticked(body.get("redo"), False), themes_mod.now_iso())
         return traj_reply(root, body, traj_mod.load(root), {"changes": said, "steps": traj_mod.steps_state(root)})
 
@@ -11807,6 +11863,7 @@ def traj_apply(root: Path, body: dict, watch=None) -> dict:
     operation on an LPET's row or its domain is run on that participant's LPETs board in memory, and those
     boards are written only once every operation has passed (see `trajectories.change`)."""
     books = gets_books(root)
+    traj_whole(books)
     cases = [b["case"] for b in books]
     by_case = {b["case"]: Path(b["workbook"]) for b in books}
     held: dict = {}

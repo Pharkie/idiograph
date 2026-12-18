@@ -123,13 +123,32 @@ def offset_for(workbook: Path, sheet: str) -> float:
     return offset_in(source_folder(workbook, sheet))
 
 
+# `os.replace` puts a file over a read-only one on Mac and Linux, which asks only the folder, and never on Windows
+REPLACE_NEEDS_WRITABLE_TARGET = os.name == "nt"
+
+
+def offset_replaceable(folder: Path) -> bool:
+    """Whether `write_offset` may put the offset over the offset file in `folder` as it stands: False only where the
+    platform refuses to replace a read-only file (Windows) and the one there is read-only. The attach's dry run asks
+    this, and `write_offset` itself, so the two cannot answer differently."""
+    target = Path(folder) / OFFSET_FILE
+    return not (REPLACE_NEEDS_WRITABLE_TARGET and target.exists() and not os.access(target, os.W_OK))
+
+
 def write_offset(folder: Path, seconds: float) -> Path:
     """The offset written beside a sheet's recording, through a temporary file."""
     folder = Path(folder)
     target = folder / OFFSET_FILE
+    if not offset_replaceable(folder):
+        raise PermissionError(13, "Permission denied", str(target))
     tmp = folder / f".{OFFSET_FILE}.tmp"
-    tmp.write_text(json.dumps({"offset": seconds}) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, target)
+    try:
+        tmp.write_text(json.dumps({"offset": seconds}) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, target)
+    except OSError:
+        # a file that cannot be put over (read-only on Windows) leaves no temporary file behind
+        tmp.unlink(missing_ok=True)
+        raise
     return target
 
 

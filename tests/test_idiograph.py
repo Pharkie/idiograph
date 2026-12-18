@@ -521,6 +521,7 @@ AREAS = {
     "a495_aside_groups": "idiograph",
     "a496_agent_draft": "idiograph",
     "a497_recattach": "idiograph",
+    "a499_torn_reads": "idiograph",
 }
 
 

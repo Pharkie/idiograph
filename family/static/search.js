@@ -27,6 +27,7 @@
 
 const SEARCH = {
   q: '',              // the words typed, kept for the next opening
+  asked: null,        // the question the list on show was asked, as sent
   scope: 'case',      // 'case' or 'project', the screen's own at every opening
   kinds: new Set(),   // the kinds ticked, kept for the next opening in the same place
   cases: new Set(),   // the cases ticked, while the search is wider than a case
@@ -150,12 +151,12 @@ function openSearch() {
   // another screen or another case starts with no filter ticked, the words kept
   const context = here.screen === 'project' ? `project:${here.root}` : `${here.screen}:${here.path || here.folder || ''}`;
   let fresh = false;
-  if (context !== SEARCH.context) { SEARCH.kinds.clear(); SEARCH.cases.clear(); SEARCH.sheets.clear(); SEARCH.projects.clear(); SEARCH.data = null; fresh = true; }
+  if (context !== SEARCH.context) { SEARCH.kinds.clear(); SEARCH.cases.clear(); SEARCH.sheets.clear(); SEARCH.projects.clear(); SEARCH.data = null; SEARCH.asked = null; fresh = true; }
   SEARCH.here = here;
   SEARCH.context = context;
   const scopes = searchScopes(here);
   // the screen's own scope at every opening, so a widened one never carries
-  if (SEARCH.scope !== scopes[0]) { SEARCH.cases.clear(); SEARCH.sheets.clear(); SEARCH.projects.clear(); SEARCH.kinds.clear(); SEARCH.data = null; fresh = true; }
+  if (SEARCH.scope !== scopes[0]) { SEARCH.cases.clear(); SEARCH.sheets.clear(); SEARCH.projects.clear(); SEARCH.kinds.clear(); SEARCH.data = null; SEARCH.asked = null; fresh = true; }
   SEARCH.scope = scopes[0];
   // on a board the search starts on its statements, the cards it is drawn from, never the whole project's words;
   // the Kind ticks widen it (find, 13 December 2026)
@@ -225,8 +226,21 @@ function searchBoardSync() {
   $('search-next').disabled = !out.n;
   // the list's current row is the card the board stands on (idg-ald)
   // only when the card in turn is another than the last sync saw, so a redraw of the board never undoes the arrowing
+  // and never a row of a list that answers another question than the field holds: while the answer is still on its way
+  // (the debounce and the request) the list shows the last one's rows, so no row is marked till the right answer lands,
+  // when searchRun resets the sync and this runs again (idg-02l8)
   if (!out.is) SEARCH.synced = null;
+  else if (!searchListAnswers()) return;
   else if (out.key !== SEARCH.synced) { SEARCH.synced = out.key; searchListTo(out.is); }
+}
+
+/* Whether the list on show is the server's answer to the words and the Whole word and Match case ticks that stand in the
+   field now, by what was asked when the answer was kept (the server's own echo is the words as it read them, trimmed and
+   with quotation marks off, so it is not compared with the field). */
+function searchListAnswers() {
+  const a = SEARCH.asked;
+  const o = searchOptions();
+  return !!SEARCH.data && !!a && a.q === SEARCH.q && !!a.whole_word === o.whole_word && !!a.match_case === o.match_case;
 }
 
 /* The results list's current row moved to the first result `is` says is the card the board stands on, as Previous and Next on
@@ -311,12 +325,14 @@ function searchRun(now = false) {
       data = await api('/api/search', body);
     } catch (err) {
       if (ask !== SEARCH.ask) return;
-      SEARCH.data = null;
+      SEARCH.data = null; SEARCH.asked = null;
       searchDraw(needsRestart(err) ? RESTART_LINE : err.message);
       return;
     }
     if (ask !== SEARCH.ask || !searchOpen()) return;
     SEARCH.data = data;
+    // what was asked, to compare with the field, since the server echoes the words as it read them (trimmed, quotation marks off)
+    SEARCH.asked = { q: body.q, whole_word: body.whole_word, match_case: body.match_case };
     SEARCH.at = data.results.length && SEARCH.q.trim() ? 0 : -1;
     SEARCH.walked = false;
     SEARCH.synced = null;

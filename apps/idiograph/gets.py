@@ -68,7 +68,7 @@ import formats
 import i18n
 import locks
 import themes
-from workbook import (WorkbookError, no_quote, note_written, time_span, timecode, timecodes_at, timecodes_for,
+from workbook import (WorkbookError, torn_line, no_quote, note_written, time_span, timecode, timecodes_at, timecodes_for,
                       written_here)
 
 FILE = "idiograph-gets.json"
@@ -5315,11 +5315,15 @@ def quote_bold(said, bold) -> list[tuple[str, bool]]:
 
 def book_turns(book):
     """A participant's transcript turns at a timepoint by its key, T2, as `passage_found` reads them: the workbook
-    read once while it is unchanged. A workbook that cannot be read has none, so a passage kept from it falls back."""
+    read once while it is unchanged. A workbook that cannot be read has none, so a passage kept from it falls back, except a torn one with a copy
+    beside it, whose recovery line is raised (idg-ciic)."""
     def turns(at: str) -> list[dict]:
         try:
             return [t for t in themes.transcript_turns(Path(book)) if f"T{t['at']}" == at]
         except (WorkbookError, OSError):
+            line = torn_line(Path(book))
+            if line:
+                raise WorkbookError(line) from None
             return []
     return turns
 

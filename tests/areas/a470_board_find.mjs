@@ -170,6 +170,78 @@ try {
   out.step.panned = out.step.panned && out.step.inView;
   out.step.follows = follows;
 
+  // while the search is in flight the list holds the last answer's rows, and Next on the board must mark none of them (idg-02l8):
+  // the question typed again in capitals finds the same cards (the find ignores case) and is a different question to the
+  // server's echo, and its answer is held back by a gate the check opens, never by a pause, so the stepping is done in the
+  // gap the debounce and the request make, on the canvas and in the Table, and the right row is marked once the answer lands
+  const flight = {};
+  const up = pick.stem.toUpperCase();
+  for (const face of ['canvas', 'table']) {
+    const sel = face === 'canvas' ? '#th-world .th-card.find-hit' : '#th-table .find-hit';
+    await p.evaluate((f) => thFace(f), face);
+    await type(pick.stem);
+    await until(`${face}: the list answers the stem`, (st) => !!SEARCH.data && SEARCH.data.q === st && SEARCH.data.results.length > 0
+      && document.querySelectorAll('#search-list .search-hit').length === SEARCH.data.results.length, pick.stem);
+    await until(`${face}: the cards washed`, (q) => document.querySelectorAll(q).length > 0 && !document.getElementById('search-next').disabled, sel);
+    await p.evaluate(() => {
+      const real = window.api;
+      window.__apiReal = real;
+      window.__asked = [];
+      const gate = new Promise((open) => { window.__gateOpen = open; });
+      window.api = (path, body) => (path === '/api/search' ? (window.__asked.push(body.q), gate.then(() => real(path, body))) : real(path, body));
+    });
+    const steps = [];
+    let before;
+    try {
+    await type(up);
+    await until(`${face}: the question held in flight`, (u) => window.__asked.includes(u), up);
+    const mark = () => p.evaluate(() => {
+      const card = TH.find.shown[TH.find.at];
+      return {
+        at: TH.find.at, listAt: SEARCH.at, on: [...document.querySelectorAll('#search-list .search-hit.on')].map((e) => Number(e.dataset.n)),
+        cardRow: card ? SEARCH.data.results.findIndex((r) => thFindIsResult(r, card)) : -2, listQ: SEARCH.data.q, fieldQ: SEARCH.q,
+      };
+    });
+    before = await mark();
+    for (let i = 0; i < Math.min(total, 3); i++) {
+      await p.evaluate(() => document.getElementById('search-next').click());
+      await until(`${face}: step ${i}`, (w) => TH.find.at === w, i);
+      steps.push(await mark());
+    }
+    } finally {
+      // put back whatever happens, so a failed wait leaves nothing gated
+      await p.evaluate(() => { if (window.__apiReal) window.api = window.__apiReal; if (window.__gateOpen) window.__gateOpen(); });
+    }
+    await until(`${face}: the answer to the capitals landed`, (u) => !!SEARCH.data && SEARCH.data.q === u && SEARCH.data.results.length > 0
+      && document.querySelectorAll('#search-list .search-hit').length === SEARCH.data.results.length, up);
+    flight[face] = {
+      before, steps, final: await rowNow(),
+      stale: before.listQ !== before.fieldQ && steps.every((x) => x.listQ !== x.fieldQ),
+      still: steps.every((x) => x.listAt === before.listAt && x.on.join() === before.on.join()),
+      // the old list does hold a row for the card in turn that is another than the one marked, so a mark that moved would show
+      tells: steps.some((x) => x.cardRow >= 0 && x.cardRow !== before.listAt),
+    };
+  }
+  // the server echoes the words as it read them (trimmed, quotation marks off), so the list is compared with what was asked: a
+  // space at the end of the field and a phrase in quotation marks, and the row still follows Next once the answer lands
+  const typed = {};
+  for (const [name, text] of [['space', `${pick.stem} `], ['quoted', `"${pick.stem}"`]]) {
+    await p.evaluate(() => thFace('canvas'));
+    await type(text);
+    await until(`${name}: the list answers what was asked`, (t) => !!SEARCH.asked && SEARCH.asked.q === t && !!SEARCH.data && SEARCH.data.results.length > 0
+      && document.querySelectorAll('#search-list .search-hit').length === SEARCH.data.results.length
+      && document.querySelectorAll('#th-world .th-card.find-hit').length > 0 && !document.getElementById('search-next').disabled, text);
+    typed[name] = [];
+    for (let i = 0; i < 2; i++) {
+      await p.evaluate(() => document.getElementById('search-next').click());
+      await until(`${name}: step ${i}`, (w) => TH.find.at === w, i);
+      typed[name].push(await rowNow());
+    }
+  }
+  out.flight = { ...flight, typed };
+  await p.evaluate(() => thFace('canvas'));
+  await until('canvas washed again after the flight', () => document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
+
 
   // only the matched letters are marked inside a card (find, idg-huy, 14 December 2026): "regre" in "Regretting", no wash over the text
   const kinds = () => p.evaluate(() => {
@@ -204,6 +276,9 @@ try {
   // the Table: the letters only, the row in turn marked, no wash on the row
   await p.evaluate(() => thFace('table'));
   await until('table marked', () => document.querySelectorAll('#th-table .find-hit .tb-words mark').length > 0);
+  // the list is the server's answer, a moment behind the board's own find, and marks no row while it answers another question (idg-02l8)
+  await until('the list answers regre', () => !!SEARCH.data && !!SEARCH.asked && SEARCH.asked.q === SEARCH.q && SEARCH.data.results.length > 0
+    && document.querySelectorAll('#search-list .search-hit').length === SEARCH.data.results.length);
   await p.evaluate(() => { document.getElementById('search-next').click(); });
   await until('table in turn', () => document.querySelectorAll('#th-table .find-now').length > 0);
   // Next once more and once back in the Table: the list's row goes with it there too

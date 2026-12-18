@@ -379,7 +379,37 @@ def test_recattach(scratch: Path):
               and "has changed since" in twice, [sorted(back_state), twice])
         # a stale Undo takes away only the copy its own attach made, an Undo only its own History line, an offset file that will not read
         # does not fail an attach that went through
-        import stat as stat_mod
+        import contextlib
+        from unittest import mock
+
+        @contextlib.contextmanager
+        def unreadable_offset():
+            # an offset file that will not read, the same on every platform (chmod(0) is only read-only on Windows,
+            # where the file still reads and cannot be put over)
+            real_read = Path.read_bytes
+
+            def read_bytes(self):
+                if self.name == "offset.json":
+                    raise PermissionError(13, "Permission denied", str(self))
+                return real_read(self)
+            with mock.patch.object(Path, "read_bytes", read_bytes):
+                yield
+
+        @contextlib.contextmanager
+        def readonly_offset():
+            # what chmod(0) does on Windows, forced here: the offset file reads and cannot be written or put over, and
+            # the rollback's write of it fails again
+            real_write = Path.write_bytes
+
+            def refused(*a, **kw):
+                raise PermissionError(13, "Permission denied", "offset.json")
+
+            def write_bytes(self, data):
+                if self.name == "offset.json":
+                    refused()
+                return real_write(self, data)
+            with mock.patch.object(audio_mod, "write_offset", refused), mock.patch.object(Path, "write_bytes", write_bytes):
+                yield
         third_a, third_b = odd / "Juno" / "A.m4a", odd / "Juno" / "B.m4a"
         third_a.write_bytes(b"\x00\x00\x00\x18ftypM4A first")
         third_b.write_bytes(b"\x00\x00\x00\x18ftypM4A second")
@@ -408,17 +438,85 @@ def test_recattach(scratch: Path):
         routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "op": "undo", "undo": second["undo"]})
         check("497: the Undo of the last attach leaves the line of the one before it in History",
               len(rounds_mod.load_progress(odd_book).get("imports") or []) == imports_n + 2, "")
-        offset_json = sheet_dir_odd / "offset.json"
-        offset_json.chmod(0)
         try:
-            unreadable = routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(other), "offset": "6", "replace": True})
+            with unreadable_offset():
+                unreadable = routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(other), "offset": "6", "replace": True})
         except Exception as exc:                        # noqa: BLE001
             unreadable = {"error": str(exc)}
-        finally:
-            offset_json.chmod(stat_mod.S_IRUSR | stat_mod.S_IWUSR)
         check("497: an offset file that will not read does not fail an attach that went through: it answers attached, says the "
               "offset was not kept and gives no Undo", unreadable.get("attached") is True and unreadable.get("offset_kept") is False
               and unreadable.get("undo") is None, unreadable)
+        # on Windows the offset file reads and cannot be put over: the attach is refused in the app's own line, never the system's,
+        # and the files, History and the held recording are all as they were (a rollback step that fails stops no other)
+        before_ro = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")), audio_mod.offset_for(odd_book, "Follow up  2"))
+        try:
+            with readonly_offset():
+                routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(third_b), "offset": "7", "replace": True})
+            ro_said = ""
+        except WorkbookError as exc:
+            ro_said = str(exc)
+        except Exception as exc:                        # noqa: BLE001
+            ro_said = "RAISED " + repr(exc)
+        after_ro = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")), audio_mod.offset_for(odd_book, "Follow up  2"))
+        check("497: an offset file that cannot be written (read-only, as chmod(0) leaves it on Windows) refuses the attach in the app's "
+              "own line, no system error, and the files, History, offset and held recording are as they were",
+              "could not be saved" in ro_said and "Errno" not in ro_said and "Permission" not in ro_said and after_ro == before_ro,
+              [ro_said, sorted(before_ro[0]) == sorted(after_ro[0])])
+        # a rollback step that fails is never followed by "nothing was changed": the line says where the held recording is, and it is
+        # there. The move back of the held recording is forced to fail (an indexer's lock), after the attach's own move aside
+        real_move = shutil.move
+        moves = []
+
+        def move_once(src, dst, *a, **kw):
+            moves.append((src, dst))
+            if len(moves) == 2:
+                raise PermissionError(13, "Permission denied", src)
+            return real_move(src, dst, *a, **kw)
+        try:
+            with readonly_offset(), mock.patch.object(shutil, "move", move_once):
+                routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(third_b), "offset": "7", "replace": True})
+            stuck_said = ""
+        except WorkbookError as exc:
+            stuck_said = str(exc)
+        except Exception as exc:                        # noqa: BLE001
+            stuck_said = "RAISED " + repr(exc)
+        kept_at = Path(moves[0][1]) if moves else None
+        check("497: an attach whose rollback cannot move the held recording back says where it is, never that nothing was changed, "
+              "and the recording is there", "_Archive" in stuck_said and "nothing was changed" not in stuck_said
+              and kept_at is not None and kept_at.name in stuck_said and kept_at.is_file(), [stuck_said, kept_at])
+        if kept_at is not None and kept_at.is_file():
+            real_move(str(kept_at), moves[0][0])
+        check("497: and moved back by hand the sheet's files are as they were", files(odd / "Juno") == before_ro[0],
+              sorted(files(odd / "Juno")))
+        # and when the new copy cannot be taken away either, the line names it beside the held recording's place
+        moves.clear()
+        real_unlink = Path.unlink
+
+        def unlink_refused(self, *a, **kw):
+            if self.parent == sheet_dir_odd and self.name != "offset.json":
+                raise PermissionError(13, "Permission denied", str(self))
+            return real_unlink(self, *a, **kw)
+        try:
+            with readonly_offset(), mock.patch.object(shutil, "move", move_once), mock.patch.object(Path, "unlink", unlink_refused):
+                routes.api_audio_attach({"path": rel(odd_book), "sheet": "Follow up  2", "file": str(third_b), "offset": "7", "replace": True})
+            both_said = ""
+        except WorkbookError as exc:
+            both_said = str(exc)
+        except Exception as exc:                        # noqa: BLE001
+            both_said = "RAISED " + repr(exc)
+        kept_at = Path(moves[0][1]) if moves else None
+        copy_left = [q for q in sheet_dir_odd.iterdir() if q.is_file() and q.name != "offset.json"] if sheet_dir_odd.is_dir() else []
+        check("497: an attach whose rollback can neither move the held recording back nor take the new copy away says both, where "
+              "the held recording is and the copy left in the Source folder", kept_at is not None and kept_at.name in both_said
+              and "_Archive" in both_said and len(copy_left) == 1 and "Check these files" in both_said
+              and copy_left[0].name in both_said.split("Check these files", 1)[1]
+              and "nothing was changed" not in both_said, [both_said, copy_left])
+        for q in copy_left:
+            q.unlink()
+        if kept_at is not None and kept_at.is_file():
+            real_move(str(kept_at), moves[0][0])
+        check("497: and put back by hand the sheet's files are as they were again", files(odd / "Juno") == before_ro[0],
+              sorted(files(odd / "Juno")))
         # two copies of one source file look the same by size and time (copy2 keeps the source's): the Undo of the first tells them
         # apart by inode and leaves the later attach's copy alone
         tw = {"path": rel(odd_book), "sheet": "Follow up  2", "replace": True, "offset": "1"}
@@ -483,15 +581,23 @@ def test_recattach(scratch: Path):
         # the same attach with an offset file that will not read: it is left exactly as it was
         offset_json = sheet_dir_odd / "offset.json"
         raw_offset = offset_json.read_bytes()
-        offset_json.chmod(0)
         try:
-            route(file=str(tiny), offset="4", replace=True)
+            with unreadable_offset():
+                route(file=str(tiny), offset="4", replace=True)
         except Exception:                               # noqa: BLE001
             pass
-        finally:
-            offset_json.chmod(stat_mod.S_IRUSR | stat_mod.S_IWUSR)
         check("497: a failed attach leaves an offset file that would not read exactly as it was", offset_json.read_bytes() == raw_offset,
               offset_json.read_bytes())
+        # and the same where the file only cannot be written (Windows), the held recording back where the player finds it
+        try:
+            with readonly_offset():
+                route(file=str(tiny), offset="4", replace=True)
+        except Exception:                               # noqa: BLE001
+            pass
+        check("497: a failed attach whose offset file cannot be written leaves the offset as it was and the held recording the one "
+              "the player finds, Big old.mp3 not the only recording in the sheet's folder", offset_json.read_bytes() == raw_offset
+              and audio_mod.for_sheet(odd_book, "Follow up  2") is not None
+              and audio_mod.for_sheet(odd_book, "Follow up  2").name != "Big old.mp3", audio_mod.for_sheet(odd_book, "Follow up  2"))
         big.unlink()
         for token in (["x"], "abc", 7, {"recording": 1}, {"recording": "A.m4a", "held": None, "kept": None, "id": "i", "stat": ["1"],
                                                           "offset_after": "!!", "offset_was": None}):
@@ -520,6 +626,64 @@ def test_recattach(scratch: Path):
         fits = route(file=str(tiny), offset="4", replace=True, dry_run=True)
         check("497: and the dry run of one that would be the recording answers as before", fits.get("dry_run") is True
               and fits.get("attached") is False and fits["recording"].endswith(".m4a"), fits)
+
+        def gone(self, other_file):
+            raise FileNotFoundError(2, "No such file", str(self))
+        try:
+            with mock.patch.object(Path, "samefile", gone):
+                vanished = route(file=str(tiny), offset="4", replace=True, dry_run=True)
+        except WorkbookError as exc:
+            vanished = {"line": str(exc)}
+        except Exception as exc:                        # noqa: BLE001
+            vanished = {"error": repr(exc)}
+        check("497: a held recording that goes while the dry run looks (iCloud taking it away) is answered, in the dry run's answer or "
+              "the app's own line, never a raw error", "error" not in vanished and ("line" in vanished or vanished.get("dry_run") is True),
+              vanished)
+        # the dry run says what the attach would on a read-only offset file (a copy from a read-only volume or an archive leaves
+        # one): run both on the same file and they must agree, on whatever platform this runs. On Mac and Linux both go
+        # through (`os.replace` asks only the folder), on Windows both refuse in the one line; then Windows forced here
+        offset_file = sheet_dir_odd / "offset.json"
+        import stat as stat_mod
+
+        def dry_and_real():
+            state = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")), offset_file.read_bytes())
+            offset_file.chmod(stat_mod.S_IREAD)
+            try:
+                out = []
+                for dry in (True, False):
+                    try:
+                        got = route(file=str(tiny), offset="4", replace=True, dry_run=dry)
+                        out.append("ok" if got.get("attached") is not dry else repr(got))
+                    except WorkbookError as exc:
+                        out.append(str(exc))
+                    except Exception as exc:            # noqa: BLE001
+                        out.append("RAISED " + repr(exc))
+                    if not dry and out[-1] == "ok":
+                        route(op="undo", undo=got["undo"])
+            finally:
+                offset_file.chmod(stat_mod.S_IREAD | stat_mod.S_IWRITE)
+            return out, state == (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
+                                  offset_file.read_bytes())
+        ro_here, ro_here_same = dry_and_real()
+        check("497: on a read-only offset file the dry run and the attach agree on this platform, both through or both refused in "
+              "the app's own line, and the sheet is as it was after (the Undo taking back one that went through)",
+              ro_here[0] == ro_here[1] and (ro_here[0] == "ok" or "could not be saved" in ro_here[0]) and ro_here_same, ro_here)
+        with mock.patch.object(audio_mod, "REPLACE_NEEDS_WRITABLE_TARGET", True):
+            ro_win, ro_win_same = dry_and_real()
+        check("497: and with Windows forced (a read-only file cannot be put over) both refuse in the same line, nothing changed",
+              ro_win[0] == ro_win[1] and "could not be saved" in ro_win[0] and ro_win_same, ro_win)
+        # a temporary offset file is not left behind by a write that fails
+        scratch_off = odd / "Juno" / "offset-scratch"
+        scratch_off.mkdir()
+        try:
+            with mock.patch.object(os, "replace", side_effect=PermissionError(13, "Permission denied")):
+                audio_mod.write_offset(scratch_off, 3.0)
+            tmp_said = ""
+        except PermissionError:
+            tmp_said = "raised"
+        check("497: a write of the offset that fails leaves no temporary file in the folder and says so by raising",
+              tmp_said == "raised" and not list(scratch_off.iterdir()), [tmp_said, [q.name for q in scratch_off.iterdir()]])
+        scratch_off.rmdir()
         base_attach = route(file=str(other), offset="3", replace=True)
         state_attach = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
                         (sheet_dir_odd / "offset.json").read_bytes())

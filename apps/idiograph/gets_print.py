@@ -38,7 +38,7 @@ import i18n
 import participants as people_mod
 import themes as th
 import themes_print as tp
-from workbook import WorkbookError, checked, detect_columns, ts_seconds
+from workbook import WorkbookError, checked, detect_columns, torn_line, ts_seconds
 
 WHATS = ("table", "trail", "all")
 DETAILS = ("full", "selected")
@@ -463,7 +463,8 @@ def wanted(get: dict, recs: dict) -> dict[str, set]:
 
 def read_turns(get_list: list[dict], recs: dict, books: dict) -> dict:
     """The words of every turn the trails of these GETs name, by case, None for a case whose
-    workbook cannot be read."""
+    workbook cannot be read, except a torn one with a copy beside it, whose recovery line is raised: a trail with that
+    participant's transcript missing is no answer (idg-ciic)."""
     need: dict[str, set] = {}
     for g in get_list:
         for case, keys in wanted(g, recs).items():
@@ -474,6 +475,9 @@ def read_turns(get_list: list[dict], recs: dict, books: dict) -> dict:
         try:
             out[case] = turns(book, keys) if book else None
         except (WorkbookError, OSError):
+            line = torn_line(book) if book else None
+            if line:
+                raise WorkbookError(line) from None
             out[case] = None
     return out
 
