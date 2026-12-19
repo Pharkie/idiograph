@@ -1503,6 +1503,8 @@ def file_names(root) -> set:
         for name in files:
             if name in DROPPINGS or name.startswith("~$"):
                 continue
+            if name == ".idiograph-es-reserved.json" and Path(here).name == "Working":
+                continue
             out.add(name if base == "." else f"{base}/{name}")
     return out
 
@@ -1936,6 +1938,20 @@ def carry_out(root, draft: dict, gone: list, back: list, clear: list, names: dic
     import cli
     import workbook as wb_mod
     every = list(gone) + [b[0] for b in back]
+    # Only a case workbook that stands now and will be restored, never a raw
+    # Source, archive copy or a newly created participant being removed.
+    import idiograph_routes
+    candidates = [Path(root) / f for f, _src, _ns in back
+                  if len(Path(f).parts) == 2 and Path(f).suffix.lower() == ".xlsx"
+                  and not idiograph_routes.BACKUP_STEM.search(Path(f).stem)]
+    try:
+        for path in candidates:
+            wb_mod.es_reservation_path(path)
+            if path.is_symlink():
+                raise wb_mod.WorkbookError(i18n.t("server.es_reservation"))
+    except wb_mod.WorkbookError as exc:
+        let_go(draft)
+        raise cli.Refused(str(exc)) from None
     with contextlib.ExitStack() as stack:
         for lock in sorted({lock_of(root, f) for f in every}, key=str):
             stack.enter_context(locks.held(lock))
@@ -1960,6 +1976,15 @@ def carry_out(root, draft: dict, gone: list, back: list, clear: list, names: dic
         if failed:
             let_go(draft)
             raise cli.Refused(i18n.t("agentchanges.undo.not_kept", what=said_files(sorted(set(failed)), names)))
+        # Protect allocator floors before any workbook is overwritten or undo
+        # restore point kept. This is outside the restore snapshots by design.
+        try:
+            for path in candidates:
+                if path.is_file():
+                    wb_mod.reserve_es_numbers(path)
+        except (OSError, wb_mod.WorkbookError):
+            let_go(draft)
+            raise cli.Refused(i18n.t("server.es_reservation")) from None
         # its restore point given the copies before it is kept, so the tidy that keeping it runs counts them named
         keep_taken(draft, kept)
         # an _Archive file the undo writes over is kept like one it takes away (lowsfix)

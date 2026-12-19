@@ -61,6 +61,7 @@ def test_span_follow(scratch: Path):
     import os
     import server as server_mod
     import themes
+    from .a380_agent_changes import issued_numbers
 
     base = scratch / "span-follow-412"
     shutil.rmtree(base, ignore_errors=True)
@@ -203,9 +204,13 @@ def test_span_follow(scratch: Path):
         written = digest(root)
 
         # ── 3. its undo puts every file back byte for byte, and doing it again gives the same files
+        reserved = "Arlo/Working/.idiograph-es-reserved.json"
+        expected = issued_numbers(arlo)
         code_u, _x, err_u = run("agents", "undo-change", lines[0]["id"], "--note", "Put it back")
-        check("412: the write's undo puts every file of the project back byte for byte, the copies included",
-              code_u == 0 and digest(root) == start, err_u[:300] + str(sorted(k for k in start if digest(root).get(k) != start[k])))
+        check("412: the write's undo restores every original byte and reserves the issued numbers",
+              code_u == 0 and expected.get("2", 0) > 0
+              and json.loads((root / reserved).read_text(encoding="utf-8")) == expected
+              and digest(root) == {**start, reserved: digest(root)[reserved]}, err_u[:300] + str(sorted(k for k in start if digest(root).get(k) != start[k])))
         code, done, err = run("turn", "write", "Arlo", "T2", "9", "--from", str(spec))
         ok_lp, _o = against_fresh("lpets")
         ok_lg, _o2 = against_fresh("lgets")
@@ -247,9 +252,13 @@ def test_span_follow(scratch: Path):
         check("412: each timecode corrected is one more line in the record",
               len(lines) == n_before + 1 and [x.get("op") for x in lines[-2:]] == ["turn edit", "turn edit"],
               json.dumps([x.get("op") for x in lines]))
+        reserved = "Arlo/Working/.idiograph-es-reserved.json"
+        expected = issued_numbers(arlo)
         code_u, _x, err_u = run("agents", "undo-change", lines[-1]["id"], "--note", "Put it back")
-        check("412: the edit's undo puts every file back byte for byte, the copies included",
-              code_u == 0 and digest(root) == before_end,
+        check("412: the edit's undo restores every original byte and advances only the number record",
+              code_u == 0 and expected.get("2", 0) > 0
+              and json.loads((root / reserved).read_text(encoding="utf-8")) == expected
+              and digest(root) == {**before_end, reserved: digest(root)[reserved]},
               err_u[:300] + str(sorted(k for k in before_end if digest(root).get(k) != before_end[k])))
 
         # ── 6. the quote reworded to its own passage alone takes the span off

@@ -42,7 +42,7 @@ def digest(root: Path) -> dict:
     for p in sorted(Path(root).rglob("*")):
         rel = p.relative_to(root).as_posix()
         if p.is_file() and not rel.startswith(".idiograph-restore") and p.suffix in (".xlsx", ".json") \
-                and "_Archive" not in rel and p.name != "idiograph-history.json":
+                and "_Archive" not in rel and p.name not in ("idiograph-history.json", ".idiograph-es-reserved.json"):
             out[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
     return out
 
@@ -55,7 +55,8 @@ def tree(root: Path) -> dict:
     for p in sorted(Path(root).rglob("*")):
         rel = p.relative_to(root).as_posix()
         if (rel == agent_changes.FILE or rel.startswith(agent_changes.STORE) or p.name.endswith(".lock")
-                or "_Archive" in rel.split("/") or p.name in agent_changes.NEVER):
+                or "_Archive" in rel.split("/") or p.name in agent_changes.NEVER
+                or p.name == ".idiograph-es-reserved.json"):
             continue
         out[rel] = "folder" if p.is_dir() else hashlib.sha256(p.read_bytes()).hexdigest()
     return out
@@ -604,6 +605,139 @@ def coarse_part_failed(root: Path, run):
         names_mod.save_at = real
 
 
+def issued_numbers(book):
+    """Expected local reservation from the workbook just before rollback."""
+    import openpyxl
+    import workbook
+    wb = openpyxl.load_workbook(book, read_only=True)
+    try:
+        return {point: scope["last"] for point, scope in workbook.es_index(wb).items()}
+    finally:
+        wb.close()
+
+
+def es_undo_references(root, base, run, lines):
+    """Undo restores bytes and timestamps, reserving any allocated ES numbers separately."""
+    import agent_changes
+    import openpyxl
+    import workbook
+    from .a351_team_board import make_workbook
+
+    spec = base / "es-undo.json"
+    saved = "Starting the year at the first flight"
+    older = "An earlier statement"
+    baseline = "A synthetic baseline"
+    agent_es = "A synthetic agent statement"
+    unrelated = "An unrelated new statement"
+
+    def write(who, words, tool=None, suffix=""):
+        spec.write_text(json.dumps({"statements": words}), encoding="utf-8")
+        args = ("--run", "es-undo-" + who + suffix) if tool else ()
+        return run("turn", "write", who, "Initial", "9", "--from", str(spec),
+                   "--note", "ES undo fixture", *args, tool=tool)
+
+    def index(book):
+        wb = openpyxl.load_workbook(book)
+        try:
+            return workbook.es_index(wb)["1"]
+        finally:
+            wb.close()
+
+    def snapshot(book):
+        return book.read_bytes(), book.stat().st_mtime_ns
+
+    for op, chained, who in (("undo-run", False, "Ria"), ("undo-change", False, "Nia"),
+                              ("undo-run", True, "Pia"), ("undo-change", True, "Tia")):
+        label = op + (" chained" if chained else "")
+        book = make_workbook(root, who, who)
+        code, _, err = write(who, [saved, older])
+        check("380: " + label + " starts with an indexed workbook", code == 0, err)
+        older_before = snapshot(book)
+        code, _, err = write(who, [saved, baseline], tool="Claude Code", suffix="-earlier")
+        earlier_run = lines()[-1]["run"]
+        check("380: " + label + " has an earlier independent agent run", code == 0, err)
+        before = index(book)
+        before_bytes = snapshot(book)
+        code, _, err = write(who, [saved, baseline, agent_es], tool="Claude Code")
+        check("380: " + label + " agent adds a new statement", code == 0, err)
+        added = index(book)
+        added_bytes = snapshot(book)
+        ref = added["live"]["Initial:9:2"]
+        sid = f"ES{ref[1]}"
+        check("380: " + label + " gives the agent's statement a newly allocated reference",
+              ref[1] > before["last"] and ref[2] == workbook.es_digest(agent_es), repr(ref))
+        target = lines()[-1]["run" if op == "undo-run" else "id"]
+        code, undone, err = run("agents", op, target, "--note", "Remove the agent statement")
+        check("380: " + label + " undo succeeds", code == 0, err)
+        reserve = workbook.es_reservation_path(book)
+        check("380: " + label + " undo restores exact bytes and time, saving the allocated floor separately",
+              snapshot(book) == before_bytes and index(book) == before
+              and json.loads(reserve.read_text(encoding="utf-8")) == {"1": ref[1]}
+              and reserve.relative_to(root).as_posix() not in agent_changes.tracked(root))
+        check("380: " + label + " deliberate open after undo does not reconcile a floor-only difference",
+              workbook.reconcile_open(book) is None and snapshot(book) == before_bytes)
+        if chained:
+            code, redone, err = run("agents", "undo-run", undone["undo_run"], "--note", "Restore agent statement")
+            check("380: " + label + " undo of undo restores the exact statement identity",
+                  code == 0 and index(book) == added and snapshot(book) == added_bytes, err)
+            code, _, err = run("agents", "undo-run", redone["undo_run"], "--note", "Remove it again")
+            check("380: " + label + " further undo preserves the original workbook and the reservation",
+                  code == 0 and snapshot(book) == before_bytes and json.loads(reserve.read_text(encoding="utf-8")) == {"1": ref[1]},
+                  err)
+        code, _, err = run("agents", "undo-run", earlier_run, "--note", "Remove the earlier independent change")
+        check("380: " + label + " earlier independent run still undoes byte for byte",
+              code == 0 and snapshot(book) == older_before and json.loads(reserve.read_text(encoding="utf-8")) == {"1": ref[1]}, err)
+        code, _, err = write(who, [saved, older, unrelated])
+        next_ref = index(book)["live"]["Initial:9:2"]
+        check("380: " + label + " unrelated statement cannot reuse an undone ES number",
+              code == 0 and next_ref[1] > ref[1] and next_ref[0] != ref[0]
+              and next_ref[2] == workbook.es_digest(unrelated),
+              f"{sid} became ES{next_ref[1]} (new identity={next_ref[0] != ref[0]}) " + err)
+
+
+    # Undo of first adoption must preserve the legacy numbers that were visible
+    # before the first edit, while not recycling the newly published number.
+    who = "Mira"
+    legacy = make_workbook(root, who, who)
+    legacy_before = snapshot(legacy)
+    code, _, err = write(who, [saved, agent_es], tool="Claude Code")
+    first = index(legacy)
+    ref = first["live"]["Initial:9:1"]
+    check("380: the first numbered save adopts the legacy visible order", code == 0 and ref[1] == 6, err)
+    code, _, err = run("agents", "undo-run", lines()[-1]["run"], "--note", "Undo first adoption")
+    check("380: undo of first adoption keeps the legacy book exact, including on deliberate open",
+          code == 0 and snapshot(legacy) == legacy_before and workbook.reconcile_open(legacy) is None
+          and snapshot(legacy) == legacy_before, err)
+    code, _, err = write(who, [saved, unrelated])
+    read = index(legacy)
+    check("380: legacy adoption preserves its visible numbers and skips the reserved number",
+          code == 0 and read["live"]["Initial:9:1"][1] == 7 and
+          {k: rec[1] for k, rec in first["live"].items() if k != "Initial:9:1"} ==
+          {k: rec[1] for k, rec in read["live"].items() if k != "Initial:9:1"}, err)
+
+    # Recovery must be explicit when the sidecar is malformed or linked.
+    reserve = workbook.es_reservation_path(legacy)
+    stable = snapshot(legacy)
+    for malformed in ('[]', '{"1": true}', '{"1": 6, "1": 0}', '{"0": 6}'):
+        reserve.write_text(malformed, encoding="utf-8")
+        code, _, err = write(who, [saved, unrelated, "Another"])
+        check("380: malformed reservation refuses ES allocation " + malformed,
+              code != 0 and snapshot(legacy) == stable and reserve.read_text(encoding="utf-8") == malformed, err)
+    reserve.unlink()
+    outside = base / "untouched-reservation.json"
+    outside.write_text('{"1": 99}', encoding="utf-8")
+    try:
+        reserve.symlink_to(outside)
+    except (NotImplementedError, OSError):
+        pass  # Windows may not allow a test process to create symlinks.
+    else:
+        code, _, err = write(who, [saved, unrelated, "Another"])
+        check("380: linked reservation is refused without reading or changing its target",
+              code != 0 and snapshot(legacy) == stable and reserve.is_symlink()
+              and outside.read_text(encoding="utf-8") == '{"1": 99}', err)
+        reserve.unlink()
+
+
 def test_agent_changes(scratch: Path):
     print("\n380. The record of agents' changes and each run's restore point: a write kept once with its run, a dry "
           "run and a read none, runs by tool, --run and 30 minutes, a run undone whole and refused over a later "
@@ -871,6 +1005,7 @@ def test_agent_changes(scratch: Path):
         # ── 14. file times too coarse to tell a rewrite of the same size from none (datalows, 21 November 2026)
         coarse_times(scratch)
         coarse_part_failed(root, run)
+        es_undo_references(root, base, run, lines)
     finally:
         agent_changes.ALL_OPS, agent_changes.NOW = kept[0], kept[1]
         if kept[2] is None:

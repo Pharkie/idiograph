@@ -1241,6 +1241,79 @@ def _unique_reference_keys(pairs):
     return fields
 
 
+ES_RESERVED = ".idiograph-es-reserved.json"
+
+
+def es_reservation_path(path):
+    """The case's local allocator floor survives exact workbook restores."""
+    folder = case_folder(path)
+    target = folder / "Working" / ES_RESERVED
+    if folder.is_symlink() or target.parent.is_symlink() or target.is_symlink():
+        raise WorkbookError(i18n.t("server.es_reservation"))
+    return target
+
+
+def es_reserved(path):
+    target = es_reservation_path(path)
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(target, flags), encoding="utf-8") as stream:
+            floors = json.load(stream, object_pairs_hook=_unique_reference_keys)
+        if not isinstance(floors, dict) or any(
+                not re.fullmatch(r"[1-9][0-9]*", key) or type(n) is not int or n < 0
+                for key, n in floors.items()):
+            raise ValueError
+        return floors
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, TypeError):
+        raise WorkbookError(i18n.t("server.es_reservation")) from None
+
+
+def reserve_es_numbers(path):
+    """Keep the outgoing book's allocator floors before restoring it byte for byte.
+    Called with the case lock held. Only the numbers, never identities, are kept."""
+    es_reservation_path(path)
+    if Path(path).is_symlink():
+        raise WorkbookError(i18n.t("server.es_reservation"))
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            book = openpyxl.load_workbook(stream, read_only=True)
+            try:
+                state = es_index(book)
+                if not state or not any(not is_raw_source(cols) for _ws, cols in _passage_sheets(book)):
+                    return
+            finally:
+                book.close()
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+        raise WorkbookError(i18n.t("server.es_reservation")) from exc
+    floors = es_reserved(path)
+    merged = dict(floors)
+    for point, scope in state.items():
+        merged[point] = max(merged.get(point, 0), scope["last"])
+    if merged == floors:
+        return
+    target = es_reservation_path(path)
+    # Atomic replacement ensures that readers cannot see a partial allocator floor.
+    tmp = locks.new_tmp(target)
+    try:
+        with tmp.open("x", encoding="utf-8", newline="\n") as stream:
+            json.dump(merged, stream)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        es_reservation_path(path)
+        locks.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def apply_es_floors(state, floors):
+    for point, scope in state.items():
+        scope["last"] = max(scope["last"], floors.get(point, 0))
+
+
 def es_index(book):
     props = [p for p in book.custom_doc_props if p.name.startswith(_REF_PREFIX)]
     if not props:
@@ -1335,7 +1408,7 @@ def es_timepoints(path, state, sheets):
     return placement
 
 
-def indexed_statements(book, path):
+def indexed_statements(book, path, *, floors=None):
     """Adopt the existing order before the first change, never when opening a file."""
     import themes
     state = es_index(book)
@@ -1349,8 +1422,17 @@ def indexed_statements(book, path):
         for r in range(2, ws.max_row + 1):
             for i, text in enumerate(split_entries(ws.cell(r, cols["es"]).value)):
                 records[themes.card_key(ws.title, r, i)] = es_digest(text)
+    indexed = bool(state)
+    if floors is None:
+        floors = es_reserved(path)
     for n in set(current) | set(state):
-        reconcile_es(state.setdefault(n, {"last": 0, "live": {}, "retired": {}}), current.get(n, {}))
+        scope = state.setdefault(n, {"last": 0, "live": {}, "retired": {}})
+        if indexed:
+            scope["last"] = max(scope["last"], floors.get(n, 0))
+        reconcile_es(scope, current.get(n, {}))
+    # A legacy sheet's visible order already had numbers before adoption.
+    if not indexed:
+        apply_es_floors(state, floors)
     return state
 
 
@@ -1411,7 +1493,11 @@ def reconcile_open(path: Path) -> Path | None:
         if not prior:
             return None
         sheets = book.sheetnames
-        state = indexed_statements(book, path)
+        floors = es_reserved(path)
+        state = indexed_statements(book, path, floors=floors)
+        # An agent undo may leave a higher floor beside the restored book.
+        # Opening an untouched book must preserve its exact bytes and timestamp.
+        apply_es_floors(prior, floors)
         if state == prior:
             return None
     finally:
@@ -1424,6 +1510,10 @@ def reconcile_open(path: Path) -> Path | None:
         boards_pass_check(path)
         guard_lock(path)
         if path.read_bytes() != source:
+            changed()
+        # The floor can advance while an undo and its redo restore the exact
+        # same workbook bytes. A new allocation must see that advance too.
+        if es_reserved(path) != floors:
             changed()
         data = _reindexed_bytes(source, state)
         check = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
@@ -1539,6 +1629,7 @@ def shift_references(book, path, sheet, first, before, after, backup=None):
     n = str(es_timepoints(path, state, book.sheetnames).get(sheet, 1))
     if n not in state:
         return
+    apply_es_floors(state, es_reserved(path))
     scope = state[n]
     live = scope["live"]
     moved, block = {}, []

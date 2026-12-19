@@ -63,6 +63,8 @@ def test_rename_run(scratch: Path):
               dry["isError"] is False and support.plain(dry["structuredContent"]).get("dry_run") is True
               and support.plain(dry["structuredContent"]).get("put_back", 0) > 0 and one["digest"]() == before,
               support.unfenced(dry["content"][0]["text"])[:400])
+        from .a380_agent_changes import issued_numbers
+        expected = issued_numbers(root / "Fern" / "Fern - EN & ES.xlsx")
         got = one["mcp"]("agent_undo_run", run=rid, request=REQUEST)
         after = one["digest"]()
         start = one["start"]
@@ -77,8 +79,11 @@ def test_rename_run(scratch: Path):
               and not (root / "pictures" / "Fern.png").exists() and (root / "pictures" / "Rowan.png").is_file(),
               support.unfenced(got["content"][0]["text"])[:300]
               + json.dumps(sorted(k for k in mine if now.get(k) != mine[k]))[:400])
-        check("488: and what it leaves besides is the copies the writes kept in _Archive, never a file of the participant's own",
-              all("/_Archive/" in k or k.startswith("_Archive/") for k in extra), json.dumps(extra)[:400])
+        reserved = "Rowan/Working/.idiograph-es-reserved.json"
+        check("488: the only additions are the archived copies and exact ES reservation under the original name",
+              expected.get("1", 0) > 0 and reserved in extra
+              and json.loads((root / reserved).read_text(encoding="utf-8")) == expected and
+              all("/_Archive/" in k or k.startswith("_Archive/") for k in extra if k != reserved), json.dumps(extra)[:400])
         # the undo undone in its turn is the same kind of move: the folder renamed again whole, the participant never split
         undo_id = support.plain(got["structuredContent"]).get("undo_run")
         again = one["mcp"]("agent_undo_run", run=undo_id, request=REQUEST)
