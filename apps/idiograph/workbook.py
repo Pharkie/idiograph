@@ -1398,7 +1398,13 @@ def es_reservation_path(path):
 
 
 def es_reserved(path):
-    target = es_reservation_path(path)
+    return read_es_reservation(es_reservation_path(path), required=False)
+
+
+def read_es_reservation(target, *, required=True):
+    """A selected copy must carry a listed reservation or fail if it disappeared."""
+    if target.is_symlink() or target.parent.is_symlink() or target.parent.parent.is_symlink():
+        raise WorkbookError(i18n.t("server.es_reservation"))
     try:
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         with os.fdopen(os.open(target, flags), encoding="utf-8") as stream:
@@ -1409,6 +1415,8 @@ def es_reserved(path):
             raise ValueError
         return floors
     except FileNotFoundError:
+        if required:
+            raise WorkbookError(i18n.t("server.es_reservation")) from None
         return {}
     except (OSError, ValueError, TypeError):
         raise WorkbookError(i18n.t("server.es_reservation")) from None

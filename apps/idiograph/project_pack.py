@@ -486,6 +486,8 @@ def choose(root: Path, project_file: str, participants: list[dict], named: bool,
     path or the project file's bytes, `left`, each reason's files by their names on disk, `kinds_out`,
     `participants`, the labels sent, `each`, every label sent with the kinds of `EACH_KINDS` going for
     it, `per`, whether any participant carried its own, and `notes`, plain lines."""
+    import workbook as wb_mod
+
     root = Path(root)
     out = set(out)
     notes = []
@@ -541,6 +543,16 @@ def choose(root: Path, project_file: str, participants: list[dict], named: bool,
         reason = None
         if case is not None:
             inner = PurePosixPath(*parts[len(case):])
+            if inner.parts == ("Working", wb_mod.ES_RESERVED):
+                # The allocator floor belongs to the workbook, even in a blind copy.
+                # Read only validated numbers and never send the original JSON bytes.
+                try:
+                    floors = wb_mod.read_es_reservation(path)
+                except wb_mod.WorkbookError as exc:
+                    raise PackError(str(exc)) from None
+                reserved_as = str(PurePosixPath(*renames[case][0], *inner.parts))
+                files.append(((json.dumps(floors, sort_keys=True) + "\n").encode("utf-8"), reserved_as))
+                continue
             kind = kind_in_case(inner)
             case_out = out if outs.get(case) is None else set(outs[case])
             if kind == "archive" or kind in case_out:

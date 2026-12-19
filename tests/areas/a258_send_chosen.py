@@ -518,3 +518,78 @@ def test_send_chosen(scratch: Path):
         check("258: the source project is byte for byte as it was after the current-board sends", files(root) == before)
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = kept
+
+    check_es_reservations(scratch)
+
+
+def check_es_reservations(scratch: Path):
+    """Allocator metadata is carried safely even with notes excluded (idg-30gr)."""
+    import project_pack
+    import workbook as wb_mod
+
+    root = scratch / "send-258-reservations"
+    root.mkdir()
+    (root / project_pack.PROJECT_FILE).write_text('{"name":"Synthetic"}', encoding="utf-8")
+    book = make_workbook(root, "reserved", "Sample")
+    other = make_workbook(root, "Other", "Other")
+    target = wb_mod.es_reservation_path(book)
+    excluded = wb_mod.es_reservation_path(other)
+    target.parent.mkdir()
+    excluded.parent.mkdir()
+    raw = b'{ "2":11, "1":7 }\n'
+    target.write_bytes(raw)
+    excluded.write_text('{"1":999}', encoding="utf-8")
+    # Neither a same-named file elsewhere nor private notes are allocator metadata.
+    nested = target.parent / "drafts" / target.name
+    nested.parent.mkdir()
+    nested.write_text('private nested note', encoding="utf-8")
+    (book.parent / target.name).write_text('private note beside book', encoding="utf-8")
+    (target.parent / 'memo.md').write_text('private memo', encoding="utf-8")
+    participants = [{"folder": "reserved", "label": "Sample", "send": True},
+                    {"folder": "Other", "label": "Other", "send": False}]
+
+    def choose(out):
+        return project_pack.choose(root, project_pack.PROJECT_FILE, participants, True, out, set())
+
+    chosen = choose({"notes"})
+    rel = f"Sample/Working/{target.name}"
+    planned = {name: item for item, name in chosen["files"]}
+    check("258: a blind copy keeps only canonical reservation bytes for the chosen participant",
+          planned.get(rel) == b'{"1": 7, "2": 11}\n' and
+          {name for name in planned if name.endswith(target.name)} == {rel}
+          and not any(name.endswith("memo.md") or name.startswith("Other/") for name in planned), str(planned))
+    dest = scratch / "reservations.idiograph"
+    restored = scratch / "reservations-opened"
+    project_pack.send(root, "Synthetic", dest, chosen=chosen)
+    project_pack.unpack(dest, restored)
+    check("258: a chosen copy opens with every reserved number and leaves source bytes intact",
+          wb_mod.es_reserved(restored / "Sample" / "Sample - EN & ES.xlsx") == {"1": 7, "2": 11}
+          and target.read_bytes() == raw)
+
+    full = scratch / "reservations-full.idiograph"
+    project_pack.send(root, "Synthetic", full)
+    with zipfile.ZipFile(full) as archive:
+        check("258: a full send keeps the reservation file unchanged for all participants",
+              archive.read(project_pack.TOP + target.relative_to(root).as_posix()) == raw
+              and archive.read(project_pack.TOP + excluded.relative_to(root).as_posix()) == excluded.read_bytes())
+
+    def refused(out):
+        try:
+            choose(out)
+        except project_pack.PackError:
+            return True
+        return False
+
+    for malformed in ('{"1": "private note"}', '{"1": true}', '{"0": 2}', '{"1": -1}',
+                      '{"1":7, "1":9}', '[1, 2]', 'unreadable'):
+        target.write_text(malformed, encoding="utf-8")
+        check("258: malformed allocator content is refused whether notes go or stay out",
+              refused({"notes"}) and refused(set()), malformed)
+    target.unlink()
+    try:
+        target.symlink_to(excluded)
+    except OSError:
+        pass  # some Windows configurations do not permit symlinks
+    else:
+        linked = choose({"notes"})
+        check("258: a linked reservation is never sent", rel not in {name for _, name in linked["files"]})
