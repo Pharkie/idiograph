@@ -578,6 +578,30 @@ def test_recattach(scratch: Path):
               "Big old.mp3" in wins_said and files(odd / "Juno") == files_before
               and audio_mod.offset_for(odd_book, "Follow up  2") == offset_before
               and json.dumps(rounds_mod.load_progress(odd_book).get("imports")) == imports_before, wins_said)
+        # If a failed attach's offset cannot be restored, leave the newly written offset whole and say which file failed.
+        rollback_original = (sheet_dir_odd / "offset.json").read_bytes()
+        real_offset_write = Path.write_bytes
+
+        def fail_offset_restore(self, data):
+            if data == rollback_original and (self.name == "offset.json" or self.name.startswith(".offset.json.")):
+                with self.open("wb") as fh:
+                    fh.write(data[:3])
+                raise OSError(28, "No space left on device", str(self))
+            return real_offset_write(self, data)
+
+        try:
+            with mock.patch.object(Path, "write_bytes", fail_offset_restore):
+                route(file=str(tiny), offset="5", replace=True)
+            rollback_said = ""
+        except WorkbookError as exc:
+            rollback_said = str(exc)
+        check("497: a partial write during a failed attach's offset put-back leaves the new offset whole and reports the failure",
+              "offset.json" in rollback_said and audio_mod.offset_for(odd_book, "Follow up  2") == 5.0
+              and {k: v for k, v in files(odd / "Juno").items() if not k.endswith("/offset.json")}
+                  == {k: v for k, v in files_before.items() if not k.endswith("/offset.json")}
+              and not list(sheet_dir_odd.glob(".offset.json.*.tmp"))
+              and json.dumps(rounds_mod.load_progress(odd_book).get("imports")) == imports_before, rollback_said)
+        audio_mod.put_offset_bytes(sheet_dir_odd, rollback_original)
         # the same attach with an offset file that will not read: it is left exactly as it was
         offset_json = sheet_dir_odd / "offset.json"
         raw_offset = offset_json.read_bytes()
@@ -683,6 +707,19 @@ def test_recattach(scratch: Path):
             tmp_said = "raised"
         check("497: a write of the offset that fails leaves no temporary file in the folder and says so by raising",
               tmp_said == "raised" and not list(scratch_off.iterdir()), [tmp_said, [q.name for q in scratch_off.iterdir()]])
+        stale = scratch_off / ".offset.json.tmp"
+        stale.write_bytes(b"stale, leave alone")
+        stale.chmod(stat_mod.S_IREAD)
+        try:
+            with mock.patch.object(audio_mod, "REPLACE_NEEDS_WRITABLE_TARGET", True):
+                audio_mod.write_offset(scratch_off, 3.0)
+            check("497: an abandoned temporary file is not touched by a new offset write",
+                  stale.read_bytes() == b"stale, leave alone" and audio_mod.offset_in(scratch_off) == 3.0
+                  and sorted(q.name for q in scratch_off.iterdir()) == [".offset.json.tmp", "offset.json"])
+        finally:
+            stale.chmod(stat_mod.S_IREAD | stat_mod.S_IWRITE)
+            stale.unlink()
+            (scratch_off / "offset.json").unlink(missing_ok=True)
         scratch_off.rmdir()
         base_attach = route(file=str(other), offset="3", replace=True)
         state_attach = (files(odd / "Juno"), json.dumps(rounds_mod.load_progress(odd_book).get("imports")),
@@ -870,6 +907,13 @@ def test_recattach(scratch: Path):
                     [q.name for q in offw_dir.iterdir()])
 
         # the offset card's write (the screen's route and an agent's `audio offset`, one function)
+        with mock.patch.object(routes, "case_label", wraps=routes.case_label) as lookup:
+            dry_offset = offw_ask(offset=2, dry_run=True)
+            real_offset = offw_ask(offset=2)
+            no_label = not lookup.called
+        check("497: successful offset writes and dry runs need no case label", no_label
+              and dry_offset["changed"] and real_offset["changed"])
+        audio_mod.write_offset(offw_dir, 1.0)
         was_state = offw_state()
         with forced, read_only(offw_side):
             screen_said = {"real": said_of(lambda: offw_ask(offset=3)), "dry": said_of(lambda: offw_ask(offset=3, dry_run=True))}
@@ -947,10 +991,11 @@ def test_recattach(scratch: Path):
 
         real_write_bytes = Path.write_bytes
 
-        offset_names = ("offset.json", ".offset.json.tmp")     # the file and the temporary one its write goes through
+        def offset_path(p):
+            return p.name == "offset.json" or (p.name.startswith(".offset.json.") and p.name.endswith(".tmp"))
 
         def write_bytes_failing(self, data):
-            if self.name in offset_names:
+            if offset_path(self):
                 raise PermissionError(13, "Permission denied", str(self))
             return real_write_bytes(self, data)
         att2, before, names_before, out = trash_fails_with([mock.patch.object(Path, "write_bytes", write_bytes_failing)])
@@ -1059,7 +1104,7 @@ def test_recattach(scratch: Path):
         state_e = files(proj_e / "Juno")
 
         def write_bytes_part_way(self, data):
-            if self.name in offset_names:
+            if offset_path(self):
                 with open(self, "wb") as fh:
                     fh.write(data[:3])
                 raise OSError(28, "No space left on device", str(self))
@@ -1069,7 +1114,7 @@ def test_recattach(scratch: Path):
         check("497: an Undo whose offset write fails part way leaves the offset file whole and no temporary file, so its line "
               "that Undo changed nothing is true",
               "Undo changed nothing" in out_e and (dir_e / "offset.json").read_bytes() == offset_e
-              and not (dir_e / ".offset.json.tmp").exists() and files(proj_e / "Juno") == state_e,
+              and not list(dir_e.glob(".offset.json.*.tmp")) and files(proj_e / "Juno") == state_e,
               [out_e, (dir_e / "offset.json").read_bytes(), offset_e])
         # round 3: the Trash refusing, everything put back, is said as the Undo's own line, never the Trash's line of an export
         proj_f, dir_f, ask_f, second_f = same_name_pair("OffwF")

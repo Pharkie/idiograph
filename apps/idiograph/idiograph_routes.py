@@ -3770,15 +3770,18 @@ def card_options(card) -> dict:
 
 
 def refuse_torn_send(root: Path, chosen: dict | None) -> None:
-    """A send refused, nothing written, with the one recovery line (`workbook.damaged_line`) when a workbook it would
-    pack is not whole, its old bytes kept beside it or not: the file would carry the torn bytes and leave the copy
-    out (`idiograph-recovery/` is never sent), so the recipient would get a workbook that will not open and nothing to
-    mend it from (idg-jmb1). A participant a chosen send leaves out is not looked at. `chosen` is `send_chosen`'s plan,
+    """Refuse workbooks that are not whole and torn board or progress files with recovery copies, before writing
+    anything: the file would carry torn bytes and leave their recovery copies out (`idiograph-recovery/` is never
+    sent). The chosen send's JSON transformations also refuse torn boards before turning them into bytes.
+    A participant a chosen send leaves out is not looked at. `chosen` is `send_chosen`'s plan,
     None for the whole project."""
     files = pack_mod.project_files(root) if chosen is None else chosen["files"]
     for src, rel in files:
+        if isinstance(src, bytes):
+            continue
+        pack_mod.refuse_torn_board(Path(src), rel)
         # a raw source in `Source/` is no case's own workbook, and a stale copy by its stem is no reason to refuse it
-        if isinstance(src, bytes) or not rel.lower().endswith(".xlsx") or Path(src).parent.name == "Source":
+        if not rel.lower().endswith(".xlsx") or Path(src).parent.name == "Source":
             continue
         line = wb_mod.damaged_line(Path(src))
         if line:
@@ -3802,7 +3805,7 @@ def send_project(root: Path, dest: Path | None = None, dry_run: bool = False, pa
         if chosen is None:
             return dict(pack_mod.plan_send(root, name), dry_run=True, **made)
         return dict(pack_mod.plan_chosen(name, chosen), dry_run=True, chosen=True, **made)
-    # a torn workbook is refused before the project's id is written or anything else (idg-jmb1)
+    # torn workbooks and boards are refused before the project's id is written or anything else (idg-jmb1, idg-5pf9)
     refuse_torn_send(root, send_chosen(root, skip=Path(dest).resolve(), **options))
     # the project's own id, written at its first send, so a copy coming back is known as its own (26 October)
     uid_made = False
@@ -8621,7 +8624,6 @@ def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False, *, pa
     folder = audio_mod.source_folder(path, sheet)
     side = folder / audio_mod.OFFSET_FILE
     token = None
-    label = case_label(path)
     with contextlib.nullcontext() if dry_run else writing(path):
         was = audio_mod.offset_in(folder)
         if undo is not None:
@@ -8633,7 +8635,7 @@ def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False, *, pa
             if dry_run and (not audio_mod.offset_replaceable(folder) if previous is None
                             else side.exists() and not os.access(side, os.W_OK)):
                 # what the Undo's own step would meet: the dry run says it in the same line
-                raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label, sheet=sheet))
+                raise WorkbookError(i18n.t("server.attach_offset_not_written", label=case_label(path), sheet=sheet))
             if not dry_run:
                 try:
                     if previous is None:
@@ -8642,7 +8644,7 @@ def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False, *, pa
                         locks.write_over(side, previous)
                 except OSError:
                     # a file the platform will not change (read-only): said plainly, the Undo kept for another try
-                    raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label, sheet=sheet)) from None
+                    raise WorkbookError(i18n.t("server.attach_offset_not_written", label=case_label(path), sheet=sheet)) from None
                 del _offset_undo[undo]
         else:
             seconds = audio_mod.offset_value(value)
@@ -8650,10 +8652,10 @@ def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False, *, pa
                 raise WorkbookError(i18n.t("server.give_offset_seconds_plus_minus"))
             if seconds != was and not audio_mod.offset_replaceable(folder):
                 # the write would refuse (a read-only offset file on Windows): the dry run says so too, by the write's own test
-                raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label, sheet=sheet))
+                raise WorkbookError(i18n.t("server.attach_offset_not_written", label=case_label(path), sheet=sheet))
             if not dry_run and seconds != was:
                 previous = side.read_bytes() if page and side.exists() else None
-                write_offset_said(folder, seconds, label, sheet)
+                write_offset_said(folder, seconds, lambda: case_label(path), sheet)
                 if page:
                     token = secrets.token_hex(16)
                     while len(_offset_undo) >= 16:
@@ -8840,7 +8842,7 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
             if offset_was is not None:
                 try:
                     if (folder / audio_mod.OFFSET_FILE).read_bytes() != offset_was:
-                        (folder / audio_mod.OFFSET_FILE).write_bytes(offset_was)
+                        audio_mod.put_offset_bytes(folder, offset_was)
                 except OSError:
                     stuck.append(folder / audio_mod.OFFSET_FILE)
             unadd([], [progress_was])

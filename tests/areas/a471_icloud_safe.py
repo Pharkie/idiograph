@@ -231,6 +231,93 @@ def test_icloud_safe(scratch: Path):
             ck(f"471: {label}: put back under its name, it reads again and the folder is as it was",
                read() is not None and files(top) == was, sorted(set(files(top)) ^ set(was)))
 
+        # A send must not leave behind the only usable copy of a torn board (idg-5pf9).
+        sent_file = base / "torn-board.idiograph"
+        for label, path, _read, _write, top in kinds:
+            old = path.read_bytes()
+            previous = bh.protect_board(path, old)
+            path.write_bytes(b'{"bo')
+            line = str(bh.recovery_error(path))
+            before = files(top)
+            who = "Juno" if top == dogs else "Arlo"
+            # The longitudinal fixture has only Arlo's workbook but the project's LGETs
+            # and Trajectories refer to other participants, so a chosen send omits them.
+            partial = {"leave_out": ["audio"]} if label in ("LGETs", "Trajectories") else {"participants": [who]}
+            options = [{}, {"boards": "current"}, partial]
+            if label == "progress":
+                options.append({"participants": [who], "leave_out": ["pets", "gets"]})
+            for choice in options:
+                for dry in (True, False):
+                    try:
+                        routes.send_project(top, sent_file, dry_run=dry, **choice)
+                    except WorkbookError as exc:
+                        said = str(exc)
+                    else:
+                        said = None
+                    ck(f"471: torn {label}, {choice}, dry={dry}: Send refuses with the recovery line",
+                       said == line and not sent_file.exists() and files(top) == before, said)
+                    # Keep independent checks independent when the regression is still present.
+                    sent_file.unlink(missing_ok=True)
+                    (top / server_mod.PROJECT_FILE).write_bytes(before[server_mod.PROJECT_FILE])
+            if label in ("PETs", "LPETs", "GETs", "LGETs", "Trajectories"):
+                omitted = "pets" if label in ("PETs", "LPETs") else "gets"
+                choice = {"participants": [who], "leave_out": [omitted]}
+                ck(f"471: torn {label}, an omitted kind does not obstruct a dry run",
+                   routes.send_project(top, sent_file, dry_run=True, **choice).get("dry_run") is True
+                   and files(top) == before)
+                ck(f"471: torn {label}, an omitted kind does not obstruct Send",
+                   routes.send_project(top, sent_file, **choice).get("sent") is True)
+                sent_file.unlink()
+                (top / server_mod.PROJECT_FILE).write_bytes(before[server_mod.PROJECT_FILE])
+            if label in ("PETs", "progress"):
+                ck(f"471: torn {label}, an omitted participant does not obstruct Send",
+                   routes.send_project(top, sent_file, participants=["Mabel"]).get("sent") is True)
+                sent_file.unlink()
+                (top / server_mod.PROJECT_FILE).write_bytes(before[server_mod.PROJECT_FILE])
+            path.write_bytes(old)
+            ck(f"471: restored {label} can be sent while its recovery copy still stands",
+               routes.send_project(top, sent_file, dry_run=True).get("dry_run") is True
+               and previous.read_bytes() == old)
+            previous.unlink()
+            previous.parent.rmdir()
+            if not any(previous.parent.parent.iterdir()):
+                previous.parent.parent.rmdir()
+
+        # Rename keeps the on-disk folder, but the chosen send transforms names in the pack.
+        project = dogs / server_mod.PROJECT_FILE
+        saved = project.read_bytes()
+        data = json.loads(saved)
+        project.write_text(json.dumps(dict(data, names={"Juno": "Wren"})), encoding="utf-8")
+        ck("471: a renamed participant is picked by its new name", any(
+            p["folder"] == "Juno" and p["label"] == "Wren" for p in routes.send_participants(dogs)))
+        for path, choice in ((themes_mod.themes_path(juno), {"participants": ["Wren"]}),
+                             (rounds_mod.progress_path(juno), {"participants": ["Wren"], "blind": True})):
+            old = path.read_bytes()
+            previous = bh.protect_board(path, old)
+            path.write_bytes(b'{"bo')
+            line = str(bh.recovery_error(path))
+            before = files(dogs)
+            for dry in (True, False):
+                ck(f"471: renamed participant's torn {path.name}, dry={dry}: Send refuses before transformation",
+                   refused(lambda: routes.send_project(dogs, sent_file, dry_run=dry, **choice)) == line
+                   and not sent_file.exists() and files(dogs) == before)
+            path.write_bytes(old)
+            # An unreadable file with a copy must also refuse, rather than transform to empty JSON.
+            read_whole = locks.read_whole
+            def unreadable(file, *args, **kwargs):
+                if Path(file) == path:
+                    raise PermissionError(path.name)
+                return read_whole(file, *args, **kwargs)
+            with patch.object(locks, "read_whole", unreadable):
+                ck(f"471: renamed participant's unreadable {path.name} also refuses",
+                   refused(lambda: routes.send_project(dogs, sent_file, dry_run=True, **choice)) == line
+                   and not sent_file.exists())
+            previous.unlink()
+            previous.parent.rmdir()
+            if not any(previous.parent.parent.iterdir()):
+                previous.parent.parent.rmdir()
+        project.write_bytes(saved)
+
         # ── the page's route and the command line, on the PETs file and the project's GETs
         was = files(dogs)
         copy = split(themes_mod.themes_path(juno))

@@ -271,6 +271,31 @@ def test_qdpx_export(scratch):
           and [p["seconds"] for p in passages_of(book_of(root, "Juno"))] == [p["seconds"] for p in passages_of(book_of(back, "Juno"))],
           str(done)[:300] + str(copied))
 
+    # idg-yhuh: an offset arrives between preview and make, in an interview folder that is not in the workbook.
+    # The joined import must not enter the directory or modify anything in the project on either platform.
+    source_number = next(v["source"] for v in dry["sources"] if v.get("recording"))
+    spec = f"{source_number}=Juno:::Later"
+    code, planned, err = run(back, "qdpx", "Imports/trip.qdpx", "--sources", spec, "--dry-run", "--json")
+    check("340: the preview of a recording joining an existing participant at a new interview is allowed",
+          code == 0 and not planned.get("said") and planned["participants"][0]["joins"], str(planned)[:400])
+    late = copied[0].parent.parent.parent / "Later" / "Source"
+    late.mkdir(parents=True)
+    side = late / "offset.json"
+    old = b'{ "offset": -7.25 }\r\n'
+    side.write_bytes(old)
+    before = tree(back)
+    code, refused_preview, err = run(back, "qdpx", "Imports/trip.qdpx", "--sources", spec, "--dry-run", "--json")
+    check("340: the joined import's dry run refuses an existing interview folder that holds an offset, writing nothing",
+          code == 0 and "Later" in (refused_preview.get("said") or "") and tree(back) == before, str(refused_preview)[:400])
+    code, refused_make, err = run(back, "qdpx", "Imports/trip.qdpx", "--sources", spec, "--note", "the join", "--json")
+    # An agent's make can record a safety snapshot even when the requested import is refused.
+    unchanged = {k: v for k, v in tree(back).items() if not k.startswith(".idiograph-restore/")} == {
+        k: v for k, v in before.items() if not k.startswith(".idiograph-restore/")}
+    check("340: the joined import's make rechecks the preview's plan, preserving the exact old offset bytes and project",
+          code != 0 and "Later" in str(refused_make) + str(err) and side.read_bytes() == old and unchanged,
+          f"{code} {str(refused_make)[:300]} {err}")
+    shutil.rmtree(late.parent)
+
     # idg-b8xh: a read-only offset file where the import puts the recording's offset is said in one plain line on Windows (forced
     # here), the import taking back what it made; on Mac and Linux, where a file is put over a read-only one, it goes through
     import audio as audio_mod

@@ -1041,13 +1041,13 @@ RECOVERY = "idiograph-recovery"
 
 
 def is_whole(data: bytes) -> bool:
-    """Whether `data` is a zip whose every member passes its CRC, as a whole workbook is. Any failure of the test is
+    """Whether `data` is a zip containing the workbook part whose every member passes its CRC. Any failure of the test is
     not whole, never an error out of the caller: a damaged flag bit makes `testzip` raise RuntimeError (encrypted)
     and an unknown compression method NotImplementedError, and a listing that asks this of every workbook would
     otherwise fail for the whole project (tornfollow review 2)."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            return z.testzip() is None
+            return BOOK_MEMBER in z.namelist() and z.testzip() is None
     except ZIP_FAILS:
         return False
 

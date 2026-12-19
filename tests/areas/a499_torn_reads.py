@@ -905,6 +905,30 @@ def torn_nits(scratch: Path):
         check("499 (nits): and so is the page's open", said == line, said)
         book.write_bytes(old)
 
+        # ── idg-9el4: the every-member check must also require the workbook part when a recovery copy exists
+        copy = wb_mod.protect(book, old)
+        check("499 (nits): a healthy workbook with a stale copy still opens", copy is not None and not opened(), "")
+        missing = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(old)) as src, zipfile.ZipFile(missing, "w") as dst:
+            for info in src.infolist():
+                if info.filename != "xl/workbook.xml":
+                    dst.writestr(info, src.read(info.filename))
+        book.write_bytes(missing.getvalue())
+        before = snapshot(root)
+        line = str(wb_mod.recovery_error(book))
+        check("499 (nits): a zip with no workbook part is not whole even with a recovery copy beside it",
+              not wb_mod.whole_bytes(book.read_bytes()) and wb_mod.recovery_copy(book) == copy, line)
+        check("499 (nits): Home identifies the damaged workbook by its recovery line",
+              copy is not None and copy.name in line and row().get("recovery") == line, str(row())[:200])
+        said = opened()
+        check("499 (nits): the page refuses the workbook without its part, naming the valid copy", said == line, said)
+        code, out, err = run("statements", "Rowan")
+        said = out.get("error", "") or err
+        check("499 (nits): the command line gives the same recovery line", code != 0 and said == line, said)
+        check("499 (nits): neither reader changes the damaged workbook or the recovery copy", snapshot(root) == before, "")
+        book.write_bytes(old)
+        wb_mod.clear_recovery(book)
+
         # ── idg-rvqn nit 2: a save that begins between the look at the lock and the read is no damage for Home's row
         tear_late(book)
         check("499 (nits): a workbook damaged with no copy gives Home's row the line (the baseline)",

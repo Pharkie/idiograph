@@ -150,7 +150,8 @@ def put_offset_bytes(folder: Path, data: bytes) -> Path:
     target = folder / OFFSET_FILE
     if not offset_replaceable(folder):
         raise PermissionError(13, "Permission denied", str(target))
-    tmp = folder / f".{OFFSET_FILE}.tmp"
+    import locks  # the recording helpers also serve the builds, without the app's modules
+    tmp = locks.new_tmp(target)
     try:
         tmp.write_bytes(data)
         os.replace(tmp, target)

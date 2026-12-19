@@ -317,7 +317,7 @@ def progress_without_history(path: Path) -> bytes:
     """A progress file's JSON with only `PROGRESS_KEEP`'s keys, every other key, the History among them,
     left out, so the copy's History starts fresh. A file that cannot be read goes as an empty one."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = read_send_board(path)
     except (OSError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}
@@ -350,6 +350,45 @@ def gets_part(parts) -> bool:
         or (len(parts) >= 2 and parts[0] in GETS_HISTORY)
 PET_DRAFT = re.compile(r" - PET draft \(.*\)\.md$", re.IGNORECASE)
 PROGRESS_TAIL = ".progress.json"
+
+
+def board_file(rel: PurePosixPath) -> bool:
+    """A board or progress file written by the app and carried by a send."""
+    return (len(rel.parts) == 1 and rel.name in GETS_FILES) or (
+        len(rel.parts) >= 2 and rel.parts[-2] == "Working"
+        and (PETS_FILE.search(rel.name) is not None or rel.name.endswith(PROGRESS_TAIL)))
+
+
+def read_recoverable_board(path: Path) -> dict | None:
+    """Read a board whose old bytes are kept privately, refusing damage with the recovery line.
+    Return None without reading files that have no recovery copy."""
+    import board_history
+    from locks import read_whole
+
+    if not board_history.recovery_files(path):
+        return None
+    try:
+        data = read_whole(path)
+    except (OSError, ValueError):
+        raise board_history.recovery_error(path) from None
+    if not isinstance(data, dict):
+        raise board_history.recovery_error(path)
+    return data
+
+
+def read_send_board(path: Path):
+    """Read the JSON for a send's transformations without discarding a torn board's recovery line.
+    A file without a recovery copy is read as before."""
+    path = Path(path)
+    data = read_recoverable_board(path)
+    return data if data is not None else json.loads(path.read_text(encoding="utf-8"))
+
+
+def refuse_torn_board(path: Path, rel: str) -> None:
+    """A board packed as-is must be whole if its old bytes stand in the private recovery folder."""
+    if rel.endswith(".json") and board_file(PurePosixPath(rel)):
+        read_recoverable_board(path)
+
 # the app's own backups beside a workbook, `(pre-trim)` or `(complete 30Sep26)` (routes.BACKUP_STEM)
 BACKUP_STEM = re.compile(r"\((?:pre-|complete)[^()]*\)\s*$", re.IGNORECASE)
 TABLES = {".docx", ".doc", ".pdf"}
@@ -433,7 +472,7 @@ def workbook_named(path: Path, renamed) -> bytes | None:
     name in the file, `case` None for a themes or LPETs file's own `workbook`, else a GETs file's
     participant by label."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = read_send_board(path)
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):
@@ -721,7 +760,7 @@ def current_boards(plan: dict, root: Path) -> dict:
             continue
         if (in_case and PETS_FILE.search(name)) or (len(parts) == 1 and name in BOARD_FILES):
             try:
-                data = json.loads(src.decode("utf-8") if isinstance(src, bytes) else src.read_text(encoding="utf-8"))
+                data = json.loads(src.decode("utf-8")) if isinstance(src, bytes) else read_send_board(src)
             except (OSError, ValueError):
                 data = None
             if boards_held(data):
