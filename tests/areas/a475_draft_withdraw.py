@@ -659,7 +659,8 @@ def test_draft_withdraw(scratch: Path):
                           "was_at": get_out["was_at"]})
             gets_ok = gets_ok and any(x["id"] == get_s["id"] for x in review.load(C)["suggestions"])
             # a GETs file iCloud has evicted (its data not on this Mac) is the retry as a workbook is (idg-gbwu): the read
-            # refused for a code that does not mend, but the file dataless, so waiting will fetch it, nothing written
+            # refused for a code that does not mend, and without a filename as a fault from read itself can be, but the
+            # file dataless, so waiting will fetch it, nothing written
             get_out2 = page("curt", {"op": "draft_remove", "case": "", "draft": get_s["id"]})
             before_gets2 = drafts_file.read_bytes()
             real_dataless = board_history.dataless
@@ -672,14 +673,14 @@ def test_draft_withdraw(scratch: Path):
                     before_gets2 = drafts_file.read_bytes()
                 real_read2 = board_history.read_board
 
-                def evicted_read(path, *args, _name=held_file.name, **more):
-                    if Path(path).name == _name:
-                        raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+                def evicted_read(path, *args, _file=held_file.resolve(), **more):
+                    if Path(path).resolve() == _file:
+                        raise OSError(errno.EACCES, os.strerror(errno.EACCES))
                     return real_read2(path, *args, **more)
-                board_history.read_board = evicted_read
-                board_history.dataless = lambda path, _name=held_file.name: Path(path).name == _name or real_dataless(path)
                 evicted[label] = []
                 try:
+                    board_history.read_board = evicted_read
+                    board_history.dataless = lambda path, _file=held_file.resolve(): Path(path).resolve() == _file or real_dataless(path)
                     for dry_run in (True, False):
                         try:
                             page("curt", {"op": "draft_restore", "case": "" if label == "get" else "Juno", "draft_kind": "suggestion",
@@ -697,10 +698,12 @@ def test_draft_withdraw(scratch: Path):
             torn_was = page("curt", {"op": "draft_remove", "case": "Juno", "draft": pet_s["id"]})
             whole_themes = pet_file.read_bytes()
             before_torn = drafts_file.read_bytes()
-            pet_file.write_bytes(whole_themes[: len(whole_themes) // 2])
-            board_history.dataless = lambda path: True  # every file of the PET looks evicted, the torn one's read still never fetched it
+            own_file = themes.own_file(book)
+            evicted_files = {pet_file.resolve(), own_file.resolve()}
             torn_beside = []
             try:
+                pet_file.write_bytes(whole_themes[: len(whole_themes) // 2])
+                board_history.dataless = lambda path: Path(path).resolve() in evicted_files
                 for dry_run in (True, False):
                     try:
                         page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": torn_was["was"],

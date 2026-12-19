@@ -130,8 +130,8 @@ REPLACE_NEEDS_WRITABLE_TARGET = os.name == "nt"
 
 def offset_replaceable(folder: Path) -> bool:
     """Whether `write_offset` may put the offset over the offset file in `folder` as it stands: False only where the
-    platform refuses to replace a read-only file (Windows) and the one there is read-only. The attach's dry run asks
-    this, and `write_offset` itself, so the two cannot answer differently."""
+    platform refuses to replace a read-only file (Windows) and the one there has the read-only attribute. The attach's
+    dry run and `write_offset` both ask this. It does not predict all write failures (for example, Windows ACLs)."""
     target = Path(folder) / OFFSET_FILE
     return not (REPLACE_NEEDS_WRITABLE_TARGET and target.exists() and not os.access(target, os.W_OK))
 

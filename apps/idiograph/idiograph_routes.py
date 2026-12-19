@@ -8632,9 +8632,9 @@ def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False, *, pa
                     or audio_mod.for_sheet(path, sheet) != found):
                 raise WorkbookError(i18n.t("server.offset_undo_changed"))
             seconds, previous = kept[4:]
-            if dry_run and (not audio_mod.offset_replaceable(folder) if previous is None
-                            else side.exists() and not os.access(side, os.W_OK)):
-                # what the Undo's own step would meet: the dry run says it in the same line
+            if not audio_mod.offset_replaceable(folder) or (dry_run and previous is not None
+                    and side.exists() and not os.access(side, os.W_OK)):
+                # On Windows the read-only attribute prevents either Undo step. Refuse before trying to write or delete.
                 raise WorkbookError(i18n.t("server.attach_offset_not_written", label=case_label(path), sheet=sheet))
             if not dry_run:
                 try:
@@ -8760,11 +8760,13 @@ def attach_audio(path: Path, file, timepoint=None, interview=None, replace: bool
         except FileNotFoundError:
             # a held recording iCloud has taken away since it was found is not the same file
             is_held = False
+        except PermissionError:
+            raise WorkbookError(i18n.t("server.attach_recording_not_checked", label=label, sheet=sheet)) from None
+        if there.exists() and not is_held:
+            raise WorkbookError(i18n.t("server.another_s_recordings_already_2", name=name, label=label))
         if not audio_mod.offset_replaceable(folder):
             # the attach's write would refuse it in this line (a read-only offset file on Windows), by the write's own test
             raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label, sheet=sheet))
-        if there.exists() and not is_held:
-            raise WorkbookError(i18n.t("server.another_s_recordings_already_2", name=name, label=label))
         winner = audio_mod.would_choose(folder, sheet, audio_mod.case_tag(path), name, audio.stat().st_size,
                                         held.name if held is not None else None)
         if winner != name:
@@ -11818,19 +11820,19 @@ def traj_whole(books: list[dict]) -> None:
             raise WorkbookError(line)
 
 
-def traj_named(books: list[dict], ops) -> list[dict]:
+def traj_named(books: list[dict], ops) -> list[dict] | None:
     """The workbooks a change must find whole: the participants' own when every operation is one on a participant's
     LPETs board (`state`, `quote`, `bold`, `domain`, `why`, the LPETs and PETs screens' edits) and names a participant,
-    else every one. Another participant's torn workbook refuses their own edits and no one else's (idg-y1tv)."""
+    else None. Another participant's torn workbook refuses their own edits and no one else's (idg-y1tv)."""
     if not isinstance(ops, list) or not ops:
-        return books
+        return None
     asked = []
     for op in ops:
         if not isinstance(op, dict) or op.get("op") not in traj_mod.LPET_OPS or op.get("participant") in (None, ""):
-            return books
+            return None
         asked.append(op.get("participant"))
     named = {traj_mod.find_case([b["case"] for b in books], who) for who in asked}
-    return [b for b in books if b["case"] in named]
+    return [b for b in books if b["case"] in named] if None not in named else None
 
 
 def traj_people(root: Path, people: dict | None = None, whole: bool = True) -> list[dict]:
@@ -11976,8 +11978,15 @@ def api_trajectories_undo(body: dict) -> dict:
     step changed elsewhere since. The board answers as it now is, with `changes`, the step's lines, and `steps`."""
     root = traj_root(body)
     with writing(root=root):
-        traj_whole(gets_books(root))
-        said = traj_mod.step_back(root, ticked(body.get("redo"), False), themes_mod.now_iso())
+        redo = ticked(body.get("redo"), False)
+        books = gets_books(root)
+        named = traj_mod.step_workbooks(root, redo)
+        if named:
+            current = {(b["case"], Path(b["workbook"]).resolve()): b for b in books}
+            if named <= current.keys():
+                books = [b for key, b in current.items() if key in named]
+        traj_whole(books)
+        said = traj_mod.step_back(root, redo, themes_mod.now_iso())
         return traj_reply(root, body, traj_mod.load(root), {"changes": said, "steps": traj_mod.steps_state(root)},
                           whole=False)
 
@@ -11987,7 +11996,11 @@ def traj_apply(root: Path, body: dict, watch=None) -> dict:
     operation on an LPET's row or its domain is run on that participant's LPETs board in memory, and those
     boards are written only once every operation has passed (see `trajectories.change`)."""
     books = gets_books(root)
-    traj_whole(traj_named(books, body.get("ops")))
+    named = traj_named(books, body.get("ops"))
+    traj_whole(books if named is None else named)
+    if watch is not None and named is not None:
+        # An LPET operation may also write the Trajectories History. Keep its original scope for Undo and Redo.
+        watch.workbooks = {(b["case"], Path(b["workbook"]).resolve()) for b in named}
     cases = [b["case"] for b in books]
     by_case = {b["case"]: Path(b["workbook"]) for b in books}
     held: dict = {}

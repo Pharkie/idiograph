@@ -1156,6 +1156,60 @@ def torn_nits_trajectories(scratch: Path):
                           code == 0 and text.encode() in lpets_file(who), f"{code} {said[:200]}")
         nell.write_bytes(old)
         wb_mod.clear_recovery(nell)
+
+        # idg-9el4: Undo and Redo ask only for the participants named in an LPET-only change.
+        before_arlo = lpets_file("Arlo")
+        before_nell = lpets_file("Nell")
+        routes.api_trajectories_ops(dict(body, step=True, ops=[domain("Arlo", "Undo Arlo")]))
+        after_arlo = lpets_file("Arlo")
+        wb_mod.protect(nell, old)
+        nell.write_bytes(old[:len(old) // 3])
+        line = str(wb_mod.recovery_error(nell))
+        said = refused(lambda: routes.api_trajectories_undo(dict(body)))
+        check("499 (undo files): unrelated damaged Nell does not refuse Undo of Arlo's LPETs",
+              not said and lpets_file("Arlo") == before_arlo and lpets_file("Nell") == before_nell
+              and traj_mod.steps_state(root) == {"undo": False, "redo": True}, said)
+        # Even on the uncorrected server, exercise Redo on a real step, independently of the Undo refusal.
+        if not traj_mod.steps_state(root)["redo"]:
+            nell.write_bytes(old)
+            wb_mod.clear_recovery(nell)
+            routes.api_trajectories_undo(dict(body))
+            wb_mod.protect(nell, old)
+            nell.write_bytes(old[:len(old) // 3])
+        said = refused(lambda: routes.api_trajectories_undo(dict(body, redo=True)))
+        check("499 (undo files): unrelated damaged Nell does not refuse Redo of Arlo's LPETs",
+              not said and lpets_file("Arlo") == after_arlo and lpets_file("Nell") == before_nell
+              and traj_mod.steps_state(root) == {"undo": True, "redo": False}, said)
+        nell.write_bytes(old)
+        wb_mod.clear_recovery(nell)
+        routes.api_trajectories_ops(dict(body, step=True, ops=[domain("Nell", "Undo Nell")]))
+        after_nell = lpets_file("Nell")
+        wb_mod.protect(nell, old)
+        nell.write_bytes(old[:len(old) // 3])
+        said = refused(lambda: routes.api_trajectories_undo(dict(body)))
+        check("499 (undo files): damaged affected Nell refuses Undo, keeps step and file",
+              said == line and lpets_file("Nell") == after_nell and traj_mod.steps_state(root)["undo"], said)
+        nell.write_bytes(old)
+        wb_mod.clear_recovery(nell)
+        routes.api_trajectories_undo(dict(body))
+        wb_mod.protect(nell, old)
+        nell.write_bytes(old[:len(old) // 3])
+        said = refused(lambda: routes.api_trajectories_undo(dict(body, redo=True)))
+        check("499 (undo files): damaged affected Nell refuses Redo, keeps step and file",
+              said == line and lpets_file("Nell") == before_nell and traj_mod.steps_state(root)["redo"], said)
+        nell.write_bytes(old)
+        wb_mod.clear_recovery(nell)
+        routes.api_trajectories_ops(dict(body, step=True, ops=[domain("Arlo", "Mixed step"),
+            {"op": "note", "participant": "Arlo", "note": "Mixed step"}]))
+        mixed = lpets_file("Arlo")
+        wb_mod.protect(nell, old)
+        nell.write_bytes(old[:len(old) // 3])
+        said = refused(lambda: routes.api_trajectories_undo(dict(body)))
+        check("499 (undo files): mixed board and LPETs step still refuses on unrelated damaged workbook",
+              said == line and lpets_file("Arlo") == mixed and note_of("Arlo") == "Mixed step"
+              and traj_mod.steps_state(root)["undo"], said)
+        nell.write_bytes(old)
+        wb_mod.clear_recovery(nell)
     finally:
         server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY = was
 

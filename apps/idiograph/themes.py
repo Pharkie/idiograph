@@ -532,6 +532,8 @@ def read_file(path: Path, move: bool = True) -> dict | None:
     try:
         data = board_history.read_board(path)
     except (OSError, ValueError) as exc:
+        if isinstance(exc, OSError) and exc.filename is None:
+            exc.filename = str(path)  # a read (rather than open) fault may not carry its path
         raise WorkbookError(i18n.t("server.could_read_canvas_left_nothing", name=path.name)) from exc  # the cause tells review's Undo a passing fault
     if not isinstance(data, dict):
         raise WorkbookError(i18n.t("server.themes_file_nothing_written", name=path.name))

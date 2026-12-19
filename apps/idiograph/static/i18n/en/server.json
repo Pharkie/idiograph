@@ -390,6 +390,7 @@
   "server.attach_already_that": "That file is already {label}'s recording of {sheet}. It is saved as {name}.",
   "server.attach_demo": "{label}'s {sheet} is one of the demo's interviews, which plays the demo's own recording. To try a recording, make a project of your own.",
   "server.attach_undo_changed": "{label}'s {sheet} has changed since the recording was put there, so it is left as it is.",
+  "server.attach_recording_not_checked": "The files beside {label}'s recording of {sheet} could not be checked. Try again when they are available. Nothing was changed.",
   "server.attach_offset_not_written": "The offset could not be saved beside {label}'s recording of {sheet}, so nothing was changed.",
   "server.attach_rollback_held": "{label}'s earlier recording of {sheet} could not be moved back and is in the case's _Archive folder as {kept}. Move it back into the sheet's Source folder to play it again.",
   "server.attach_rollback_left": "{label}'s {sheet} could not be put back exactly as it was. Check these files in the sheet's Source folder: {files}.",

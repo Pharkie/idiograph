@@ -804,8 +804,8 @@ class Landing(unittest.TestCase):
         self.assertFalse(self.lock.exists(), "landing.lock stayed held")
 
     def test_a_standalone_commit_lets_go_of_the_lock_where_text_is_written_with_crlf(self):
-        # gatenits round 2's review, nit 1: ./commit wrote its stamp in text mode, which is \r\n on Windows, and compared
-        # it as bytes with \n, so there it never let go of landing.lock. Windows' text mode is made here on any system.
+        # Guards the mixed text-write/byte-read regression from gatenits round 2: on Windows such
+        # a stamp reads back with CRLF, so it did not compare equal. Simulate Windows text mode.
         loader = SourceFileLoader("verify_under_test_crlf", str(self.repo / "real-verify"))
         verify = module_from_spec(spec_from_loader(loader.name, loader))
         loader.exec_module(verify)
@@ -813,12 +813,126 @@ class Landing(unittest.TestCase):
 
         def write_text(path, data, encoding=None, errors=None, newline=None):
             return real_write_text(path, data, encoding=encoding, errors=errors, newline="\r\n")
-        env = {k: v for k, v in self.env.items() if k != "IDIOGRAPH_LAND_PID"}
+        commit_wait = verify.commit_wait
+
+        def check_stamp(argv):
+            self.assertRegex((self.lock / "owner").read_bytes(),
+                             rb"^commit pid=[0-9]+ nonce=[0-9a-f]{16} [^\r\n]+\n$")
+            return commit_wait(argv)
+
+        verify.commit_wait = check_stamp
+        env = self.env
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(Path, "write_text", write_text), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             verify.commit_main(["-m", "alone", "--", "new"])
         self.assertIn("COMMIT: RED", out.getvalue())  # no GREEN full gate holds it: what matters is the lock
         self.assertFalse(self.lock.exists(), "landing.lock stayed held")
+
+    def standalone_verify(self):
+        loader = SourceFileLoader("verify_under_test_standalone", str(self.repo / "real-verify"))
+        verify = module_from_spec(spec_from_loader(loader.name, loader))
+        environment = mock.patch.dict(os.environ, self.env, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        loader.exec_module(verify)
+        verify.commit_wait = mock.Mock(return_value=0)
+        return verify
+
+    def test_standalone_stop_as_lock_is_made(self):
+        verify = self.standalone_verify()
+        real_mkdir = Path.mkdir
+
+        def mkdir(path, *args, **kwargs):
+            real_mkdir(path, *args, **kwargs)
+            if path == self.lock.resolve():
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        with mock.patch.object(Path, "mkdir", mkdir), self.assertRaises(SystemExit) as stopped:
+            verify.commit_main([])
+        self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
+        verify.commit_wait.assert_not_called()
+        self.assertFalse(self.lock.exists())
+
+    def test_standalone_stop_after_marker_is_made(self):
+        verify = self.standalone_verify()
+        real_write = Path.write_bytes
+
+        def write_bytes(path, data):
+            result = real_write(path, data)
+            if path.name.startswith("held-"):
+                os.kill(os.getpid(), signal.SIGINT)
+            return result
+
+        with mock.patch.object(Path, "write_bytes", write_bytes), self.assertRaises(KeyboardInterrupt):
+            verify.commit_main([])
+        verify.commit_wait.assert_not_called()
+        self.assertFalse(self.lock.exists())
+
+    def test_standalone_partial_owner_write(self):
+        verify = self.standalone_verify()
+        real_write = Path.write_bytes
+
+        def write_bytes(path, data):
+            if path.name == "owner":
+                real_write(path, data[:9])
+                raise OSError("No space left on device")
+            return real_write(path, data)
+
+        with mock.patch.object(Path, "write_bytes", write_bytes), self.assertRaisesRegex(OSError, "No space"):
+            verify.commit_main([])
+        verify.commit_wait.assert_not_called()
+        self.assertFalse(self.lock.exists())
+
+    def test_standalone_marker_write_fails(self):
+        for made in (False, True):
+            with self.subTest(made=made):
+                verify = self.standalone_verify()
+                real_write = Path.write_bytes
+
+                def write_bytes(path, data):
+                    if path.name.startswith("held-"):
+                        if made:
+                            real_write(path, data)
+                        raise OSError("No space left on device")
+                    return real_write(path, data)
+
+                with mock.patch.object(Path, "write_bytes", write_bytes), self.assertRaisesRegex(OSError, "No space"):
+                    verify.commit_main([])
+                verify.commit_wait.assert_not_called()
+                self.assertFalse(self.lock.exists())
+
+    def test_standalone_second_stop_during_release(self):
+        verify = self.standalone_verify()
+        verify.commit_wait.side_effect = lambda argv: os.kill(os.getpid(), signal.SIGTERM)
+        real_unlink = Path.unlink
+
+        def unlink(path, *args, **kwargs):
+            real_unlink(path, *args, **kwargs)
+            if path == self.lock.resolve() / "owner":
+                os.kill(os.getpid(), signal.SIGHUP)
+
+        with mock.patch.object(Path, "unlink", unlink), self.assertRaises(SystemExit) as stopped:
+            verify.commit_main([])
+        self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
+        self.assertFalse(self.lock.exists())
+
+    def test_standalone_replaced_lock_is_not_removed(self):
+        verify = self.standalone_verify()
+        real_write = Path.write_bytes
+
+        def write_bytes(path, data):
+            if path.name == "owner":
+                real_write(path, b"")
+                shutil.rmtree(self.lock)
+                self.lock.mkdir()
+                real_write(self.lock / "owner", b"")
+                real_write(self.lock / "held-other", b"")
+                raise OSError("No space left on device")
+            return real_write(path, data)
+
+        with mock.patch.object(Path, "write_bytes", write_bytes), self.assertRaisesRegex(OSError, "No space"):
+            verify.commit_main([])
+        self.assertEqual(sorted(path.name for path in self.lock.iterdir()), ["held-other", "owner"])
 
     def test_a_red_after_the_push_says_the_push_finished(self):
         # landnits3: a RED that came after the push said nothing of it, so a reader could land the patch again

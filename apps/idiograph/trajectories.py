@@ -1092,6 +1092,7 @@ class Watch:
         self.before: dict = {}
         self.folders: list = []
         self.unreadable = False  # a file it watches could not be read, so no step is kept of the change
+        self.workbooks: set[tuple[str, Path]] | None = None
 
     def add(self, path) -> None:
         path = Path(path)
@@ -1138,7 +1139,7 @@ def step_kept(root, watch: Watch, what) -> bool:
         for f in files:
             if f["path"] in last and last[f["path"]] == f["before"]:
                 f["before"] = last[f["path"]]
-        st["undo"].append({"what": list(what or []), "files": files})
+        st["undo"].append({"what": list(what or []), "files": files, "workbooks": watch.workbooks})
         del st["undo"][:-UNDO_DEPTH]
         # and the bytes held, a project's steps in all, the oldest dropped first, the newest step always kept
         while len(st["undo"]) > 1 and _held(st) > UNDO_BYTES:
@@ -1172,6 +1173,14 @@ def _reads(step: dict, side: str):
         if now != f[side]:
             state = "changed"
     return state, None
+
+
+def step_workbooks(root, redo: bool) -> set[tuple[str, Path]] | None:
+    """The named participants and their workbook paths in an LPET-only step, else None. Caller holds the project lock."""
+    with _STEPS_LOCK:
+        st = _STEPS.get(str(Path(root).resolve()))
+        take = st["redo" if redo else "undo"] if st else []
+        return take[-1].get("workbooks") if take else None
 
 
 def steps_state(root) -> dict:

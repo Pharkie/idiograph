@@ -7553,7 +7553,10 @@ torn workbook with its recovery copy (train 426's recovery line), a torn one wit
 "could not be read"), and a themes or GETs file that will not parse. Only a state that mends by waiting gives "Juno could
 not be read just now...", code `unreadable_now`, on which, as on `busy`, the foot offers its Undo again: another
 writer's lock on the case (`busy`), an iCloud placeholder or a workbook not yet on this Mac (`board_history.dataless`),
-or a read fault in `idiograph_cli.PASSING_ERRNOS` (a themes or GETs file that will not read is told the same way by the cause of the `WorkbookError` that wraps it, `themes.load` and `gets.load` chaining it); `turns_of` says which by `Unread.passing`, and says a read the system refused or failed (an OSError, a permission refusal among them) as "<file> could not be read." with no errno and no path. A comment needs no
+or a read fault in `idiograph_cli.PASSING_ERRNOS`. For themes and GETs, `themes.load` and `gets.load` preserve the cause of the
+`WorkbookError` and the failed file's path. Undo also offers a retry when that file is an iCloud placeholder.
+`turns_of` marks temporary faults with `Unread.passing` and reports a failed or refused read as "<file> could not be read."
+without showing the error number or path. A comment needs no
 workbook, so its Undo goes back while its participant's workbook will not read.
 Area 500 drives the page's Remove, Undo, Edit, Cancel and Save in headless Chrome, and that retry on an iCloud placeholder, with the recovery and wbguard lines refused without one (a torn workbook will not mend by waiting). It
 has no command-line or MCP op: an agent undoes a removal from Project history. `draft_edit` sets the draft's `tool` to the

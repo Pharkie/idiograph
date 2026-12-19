@@ -827,6 +827,41 @@ def test_recattach(scratch: Path):
         clear = call(dry_run=True)
         check("497: the dry run of a Replace with no other file of the copy's name answers as before",
               clear.get("dry_run") is True and clear["replaces"] == "held.m4a", clear)
+        # A locked target may fail samefile before either file can be inspected. Refuse the preview plainly.
+        state = files(clash / "Juno")
+        with mock.patch.object(Path, "samefile", side_effect=PermissionError(13, "Permission denied")):
+            try:
+                call(dry_run=True)
+                locked_said = ""
+            except WorkbookError as exc:
+                locked_said = str(exc)
+            except Exception as exc:                    # noqa: BLE001
+                locked_said = "RAISED " + repr(exc)
+        check("497: the dry run of a Replace whose files cannot be checked is refused in one plain line, nothing changed",
+              "could not be checked" in locked_said and "Nothing was changed" in locked_said
+              and files(clash / "Juno") == state, locked_said)
+
+        blocker = clash_dir / clear["recording"]
+        blocker.write_bytes(b"\x00\x00\x00\x18ftypM4A!")
+        audio_mod.write_offset(clash_dir, 0.0)
+        readonly = clash_dir / "offset.json"
+        state = files(clash / "Juno")
+        readonly.chmod(stat_mod.S_IREAD)
+        try:
+            said = {}
+            with mock.patch.object(audio_mod, "REPLACE_NEEDS_WRITABLE_TARGET", True):
+                for kind, kw in (("dry", {"dry_run": True}), ("real", {})):
+                    try:
+                        call(**kw)
+                        said[kind] = ""
+                    except WorkbookError as exc:
+                        said[kind] = str(exc)
+            check("497: with Windows forced and a read-only offset, a conflicting recording still takes precedence in both calls",
+                  "another " in said["dry"] and said["dry"] == said["real"] and files(clash / "Juno") == state, said)
+        finally:
+            readonly.chmod(stat_mod.S_IREAD | stat_mod.S_IWRITE)
+            readonly.unlink()
+            blocker.unlink()
         for how, blocker_name in (("the same name", clear["recording"]), ("the name in other letters", clear["recording"].swapcase())):
             blocker = clash_dir / blocker_name
             blocker.write_bytes(b"\x00\x00\x00\x18ftypM4A!")
@@ -947,6 +982,23 @@ def test_recattach(scratch: Path):
               "kept and the Undo kept for when the file can be written",
               "could not be saved" in undo_dry and "could not be saved" in undo_real and held_5 == 5.0
               and undone.startswith("ok:") and audio_mod.offset_in(offw_dir) == 1.0, [undo_dry, undo_real, held_5, undone])
+
+        # Windows refuses the card's offset Undo before trying an in-place write or removal, even when forced on the Mac.
+        for had_offset in (True, False):
+            if not had_offset:
+                offw_side.unlink()
+            changed = offw_ask(offset=5)
+            before = offw_state()
+            with forced, read_only(offw_side), mock.patch.object(routes.locks, "write_over", wraps=routes.locks.write_over) as writer, \
+                    mock.patch.object(Path, "unlink", autospec=True, side_effect=Path.unlink) as unlinker:
+                undo_dry = said_of(lambda: offw_ask(undo=changed["undo"], dry_run=True))
+                undo_real = said_of(lambda: offw_ask(undo=changed["undo"]))
+                touched = writer.called or any(c.args[0] == offw_side for c in unlinker.call_args_list)
+            check("497: Windows offset Undo with previous file " + str(had_offset) + " refuses before writing or deleting, and both "
+                  "calls agree without losing the Undo",
+                  "could not be saved" in undo_dry and undo_dry == undo_real and not touched and offw_state() == before
+                  and said_of(lambda: offw_ask(undo=changed["undo"])).startswith("ok:"), [undo_dry, undo_real, touched])
+        audio_mod.write_offset(offw_dir, 1.0)
 
         # the Undo of an attach (`unattach_audio`) over a read-only offset file: refused before anything moves, in a line of its own
         offw_side.unlink()

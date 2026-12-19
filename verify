@@ -140,6 +140,7 @@ from __future__ import annotations
 
 import codecs
 import collections
+import contextlib
 import csv
 import ctypes
 import hashlib
@@ -148,6 +149,7 @@ import io
 import json
 import os
 import re
+import secrets
 import select
 import shutil
 import signal
@@ -2305,24 +2307,60 @@ def commit_main(argv: list[str]) -> int:
         if os.environ["IDIOGRAPH_LAND_PID"] != parent or not holder.startswith(f"land pid={parent} ".encode("ascii")):
             return commit_verdict(False, reason="landing-locked")
         return commit_wait(argv)
-    # Bytes both ways: a text-mode write is \r\n on Windows, so it never read back as the stamp and the lock was kept.
-    # Built before the folder is made, so nothing stands between the mkdir and the try.
-    stamp = f"commit pid={os.getpid()} {time.ctime()}\n".encode("utf-8", "surrogateescape")
+    # Bytes give the same stamp on every platform. The per-run marker, as in ./land, survives
+    # an incomplete owner write and distinguishes our directory from another holder's.
+    nonce = secrets.token_hex(8)
+    ours = landing / f"held-{nonce}"
+    stamp = f"commit pid={os.getpid()} nonce={nonce} {time.ctime()}\n".encode("utf-8", "surrogateescape")
+    protected = True
+    deferred = []
+    kept = {}
+
+    def stopped(number, frame):
+        nonlocal protected
+        if protected:
+            deferred.append(number)
+            return
+        protected = True  # a later stop cannot interrupt cleanup
+        if number == signal.SIGINT:
+            signal.default_int_handler(number, frame)
+        on_signal(number, frame)
+
     try:
-        landing.mkdir(parents=True)
-    except FileExistsError:
-        return commit_verdict(False, reason="landing-locked")
-    try:
-        owner.write_bytes(stamp)
-        return commit_wait(argv)
+        # Defer stops around mkdir and its ownership record on every platform, including Windows.
+        for number in STOPS:
+            kept[number] = signal.signal(number, stopped)
+        try:
+            landing.mkdir(parents=True)
+        except FileExistsError:
+            return commit_verdict(False, reason="landing-locked")
+        marked = False
+        try:
+            ours.write_bytes(b"")
+            marked = True
+            owner.write_bytes(stamp)
+            protected = False
+            if deferred:
+                stopped(deferred[0], None)
+            return commit_wait(argv)
+        finally:
+            try:
+                protected = True
+            finally:
+                if ours.exists():
+                    owner.unlink(missing_ok=True)
+                    ours.unlink(missing_ok=True)
+                    with contextlib.suppress(FileNotFoundError):
+                        landing.rmdir()
+                elif not marked:
+                    # Only if the marker was never made may an empty directory be ours.
+                    # As with ./land, manual removal followed by a new mkdir in this
+                    # tiny window cannot be distinguished if the new holder has no marker yet.
+                    with contextlib.suppress(OSError):
+                        landing.rmdir()
     finally:
-        try:  # read at once, with no look first
-            held = owner.read_bytes()
-        except OSError:
-            held = None
-        if held == stamp:
-            owner.unlink()
-            landing.rmdir()
+        for number, handler in kept.items():
+            signal.signal(number, handler)
 
 
 def commit_wait(argv: list[str]) -> int:
