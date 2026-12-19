@@ -9949,7 +9949,7 @@ async function commit(row, advance) {
     const data = await api('/api/commit', {
       path: S.data.path, sheet: row.sheet, row: row.row, round: row.round,
       ...(S.data.numbers && typeof cxOn === 'function' && !cxOn() ? { refs, expectedRefs: stmtIds(row), neighbours: Object.fromEntries(
-        quoteRun(row, KQ_NEAR).rows.filter((r) => r !== row).map((r) => [r.row, r.v])) } : {}),
+        quoteRun(row, KQ_NEAR).rows.filter((r) => r !== row).map((r) => [r.row, { v: r.v, expectedRefs: stmtIds(r) }])) } : {}),
       pairs, es: cells.es, en: notes, kq: cells.kq, away: awayTally(), v: row.v,
     });
     // before anything below redraws the fields: what was typed while the save was on its way

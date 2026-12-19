@@ -1665,7 +1665,10 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None, *,
     if dest is None or dest == row:
         return None
     target = read(dest)
-    if versions.get(str(dest)) != target["v"]:
+    # Older pages sent just the text version. A replacement with identical
+    # words can leave that version unchanged while retiring an ES number.
+    seen = versions.get(str(dest))
+    if (seen.get("v") if isinstance(seen, dict) else seen) != target["v"]:
         raise WorkbookError("The destination passage has changed. Reload before moving the statement.")
     other = target["pairs"]
     if any(not p["es"] for p in other):
@@ -1681,9 +1684,11 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None, *,
     key = lambda r, n: themes.card_key(sheet, r, n)
     origin = [key(row, n) for n in range(len(old))]
     receiving = [key(dest, n) for n in range(len(other))]
-    if restore and "expectedRefs" in restore:
+    if isinstance(seen, dict) or (restore and "expectedRefs" in restore):
         receiving_refs = [f"ES{scope['live'][k][1]}" for k in receiving]
-        if restore["expectedRefs"] != receiving_refs:
+        if isinstance(seen, dict) and seen.get("expectedRefs") != receiving_refs:
+            raise WorkbookError(i18n.t("server.es_move_refs"))
+        if restore and "expectedRefs" in restore and restore["expectedRefs"] != receiving_refs:
             raise WorkbookError(i18n.t("server.es_move_refs"))
     moved = origin.pop(i)
     receiving.insert(j, moved)
@@ -1787,7 +1792,9 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     es_was = split_entries(held("es")) if "es" in todo or identity_change else None
     kq_was = quote_entries(held("kq")) if "kq" in todo else None
     move = None
-    if neighbours and was and pairs and "kq" in todo and transfer:
+    # A retained ES can acquire a different quote even when the quote cell
+    # stays the same, if its identity moves to another place in the row.
+    if neighbours and was and pairs and ("kq" in todo or (identity_change and held("kq"))) and transfer:
         move = transfer_quote(wb, path, ws, cols, row, pairs_of(cells["es"], cells["kq"]), neighbours, restore,
                               refs=refs, current_refs=current_refs, identity_change=identity_change, state=ref_state)
     if not move and es_was is not None and not seed:

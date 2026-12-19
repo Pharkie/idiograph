@@ -661,6 +661,15 @@ def test_es_ids(scratch):
         except wb_mod.WorkbookError:
             pass
         check("453: a mixed move with stale destination refuses all writes", heads() == snapshot)
+        target = passage(15)
+        refused = False
+        try:
+            change(passage(17), dict(target, v={"v": target["v"], "expectedRefs": ["ES0"]}),
+                   mixed, refs=[ref], expectedRefs=[ref])
+        except wb_mod.WorkbookError:
+            refused = True
+        check("453: identical destination words with stale ES references refuse the entire move",
+              refused and heads() == snapshot)
         held_copy = get_file.read_bytes()
         outdated = json.loads(held_copy)
         outdated["cases"]["Juno"]["lines"][source_key]["sid"] = "ES99999"
@@ -672,7 +681,8 @@ def test_es_ids(scratch):
             pass
         check("453: a different ES in the board copy never inherits the moved words or reference", heads() == snapshot)
         get_file.write_bytes(held_copy)
-        combined = change(passage(17), passage(15), mixed, refs=[ref], expectedRefs=[ref])
+        fresh_target = dict(target, v={"v": target["v"], "expectedRefs": original[f"{DEMO_SHEET}:15"]})
+        combined = change(passage(17), fresh_target, mixed, refs=[ref], expectedRefs=[ref])
         check("453: rewording and trimming the same statement move its original ES with both changes",
               combined["move"]["beforeEs"] == b["pairs"][0]["es"]
               and combined["move"]["afterEs"] == mixed[0]["es"]
@@ -749,6 +759,23 @@ def test_es_ids(scratch):
             check(f"453: ambiguous quote {ambiguous!r} keeps its original passage and both ES references",
                   not stayed.get("move") and passage(15) == original_target and passage(17)["pairs"] == ps
                   and stayed["numbers"][f"{DEMO_SHEET}:17"] == two_refs)
+        # A passage can already hold a quote of another passage, for example
+        # from a write that did not request automatic transfer. Swapping the
+        # ES identities while keeping the quote slots still changes ownership.
+        src = passage(17)
+        ps = [dict(b["pairs"][0], kq="early words"), second]
+        idiograph_routes.api_commit(dict(path=str(book), sheet=DEMO_SHEET, row=17,
+            v=src["v"], pairs=ps, refs=two_refs, expectedRefs=two_refs))
+        src, dst = passage(17), passage(15)
+        swapped = [dict(ps[1], kq=ps[0]["kq"]), dict(ps[0], kq=ps[1]["kq"])]
+        snapshot = heads()
+        refused = False
+        try:
+            change(src, dst, swapped, refs=two_refs[::-1], expectedRefs=two_refs)
+        except wb_mod.WorkbookError:
+            refused = True
+        check("453: a reordered ES receiving a cross-row quote in an unchanged quote cell refuses all writes",
+              src["pairs"] == ps and refused and heads() == snapshot)
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY, locks.WAIT = kept
 
