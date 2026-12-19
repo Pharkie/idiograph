@@ -658,9 +658,72 @@ def test_draft_withdraw(scratch: Path):
             page("curt", {"op": "draft_restore", "case": "", "draft_kind": "suggestion", "was": get_out["was"],
                           "was_at": get_out["was_at"]})
             gets_ok = gets_ok and any(x["id"] == get_s["id"] for x in review.load(C)["suggestions"])
+            # a GETs file iCloud has evicted (its data not on this Mac) is the retry as a workbook is (idg-gbwu): the read
+            # refused for a code that does not mend, but the file dataless, so waiting will fetch it, nothing written
+            get_out2 = page("curt", {"op": "draft_remove", "case": "", "draft": get_s["id"]})
+            before_gets2 = drafts_file.read_bytes()
+            real_dataless = board_history.dataless
+            evicted = {}
+            for label, held_file, was in (("get", get_file, get_out2), ("pet", pet_file, pet_out)):
+                if label == "pet":
+                    page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": pet_out["was"],
+                                  "was_at": pet_out["was_at"]})
+                    was = page("curt", {"op": "draft_remove", "case": "Juno", "draft": pet_s["id"]})
+                    before_gets2 = drafts_file.read_bytes()
+                real_read2 = board_history.read_board
+
+                def evicted_read(path, *args, _name=held_file.name, **more):
+                    if Path(path).name == _name:
+                        raise OSError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+                    return real_read2(path, *args, **more)
+                board_history.read_board = evicted_read
+                board_history.dataless = lambda path, _name=held_file.name: Path(path).name == _name or real_dataless(path)
+                evicted[label] = []
+                try:
+                    for dry_run in (True, False):
+                        try:
+                            page("curt", {"op": "draft_restore", "case": "" if label == "get" else "Juno", "draft_kind": "suggestion",
+                                          "was": was["was"], "was_at": was["was_at"], "dry_run": dry_run})
+                            evicted[label].append("written")
+                        except WorkbookError as exc:
+                            evicted[label].append(exc.code)
+                finally:
+                    board_history.read_board, board_history.dataless = real_read2, real_dataless
+                evicted[label].append(drafts_file.read_bytes() == before_gets2)
+            # a torn PETs file beside another file that is evicted stays lasting: the read never reached the evicted one, so
+            # waiting would mend nothing, and the torn file's own line comes with no retry (review of idg-gbwu)
+            page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": pet_out["was"],
+                          "was_at": pet_out["was_at"]})
+            torn_was = page("curt", {"op": "draft_remove", "case": "Juno", "draft": pet_s["id"]})
+            whole_themes = pet_file.read_bytes()
+            before_torn = drafts_file.read_bytes()
+            pet_file.write_bytes(whole_themes[: len(whole_themes) // 2])
+            board_history.dataless = lambda path: True  # every file of the PET looks evicted, the torn one's read still never fetched it
+            torn_beside = []
+            try:
+                for dry_run in (True, False):
+                    try:
+                        page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": torn_was["was"],
+                                      "was_at": torn_was["was_at"], "dry_run": dry_run})
+                        torn_beside.append("written")
+                    except WorkbookError as exc:
+                        torn_beside.append([exc.code, pet_file.name in str(exc)])
+            finally:
+                board_history.dataless = real_dataless
+                pet_file.write_bytes(whole_themes)
+            evicted["torn beside evicted"] = torn_beside + [drafts_file.read_bytes() == before_torn]
+            gets_dataless_ok = evicted == {"get": ["unreadable_now"] * 2 + [True], "pet": ["unreadable_now"] * 2 + [True],
+                                           "torn beside evicted": [["", True]] * 2 + [True]}
+            page("curt", {"op": "draft_restore", "case": "", "draft_kind": "suggestion", "was": get_out2["was"],
+                          "was_at": get_out2["was_at"]})
         else:
             gets_ok = "no GET to suggest on"
+            gets_dataless_ok = "no GET to suggest on"
         page("curt", {"op": "draft_restore", "case": "Juno", "draft_kind": "suggestion", "was": was_m, "was_at": at_m})
+        check("475: an Undo of a PET's or a GET's suggestion whose themes or GETs file is an iCloud placeholder (dataless, "
+              "its read refused) is unreadable_now and the retry, as a workbook's is, the dry run too and nothing written, "
+              "while a torn themes file with its files looking evicted gets its own line and no retry",
+              gets_dataless_ok is True, json.dumps(evicted if group else None))
         check("475: a workbook whose read the system refused is said plainly at Undo, with no errno and no path, and no "
               "Undo again; a GETs file refused the same way, but one whose read fails for the moment (EDEADLK) is "
               "unreadable_now and the retry, nothing written either way, the draft back once it reads",

@@ -10,6 +10,11 @@ who started it and when, a declined one still cannot, a revoked starter cannot s
 stays and works, and no key sees any of it; the relay without approval starts a project as it always did, answers a
 request `not needed`, and still keeps the record of who started it.
 
+The request-state route is also run alone in Node with a Counter and rate bindings that count the calls they are given
+(relay/test/state_route.mjs): everything a call can be refused for without the one Counter is refused before it, and an
+address is counted before the Counter is asked. The operator's usage counts every project the relay has ever known beside
+the few it lists, and the starters' list its total.
+
 On the app's side, through its own route, command line and MCP server: `request_state` says none before anything is sent;
 a request with a bad email is refused in plain words with nothing sent; a dry run sends nothing; the request goes with
 its four fields and the state reads waiting, then approved once the operator approves, and the project is then made by the
@@ -82,6 +87,25 @@ def operator_post(url: str, route: str, body: dict | None = None, key: str | Non
         conn.close()
 
 
+def state_route(node: str) -> None:
+    """The request-state route run alone in Node with a Counter and rate bindings that count the calls they are given
+    (relay/test/state_route.mjs, idg-6hp): what a call is refused for is refused before the one Counter is asked, and
+    each call that reaches the rate binding is counted against its address first."""
+    try:
+        ran = subprocess.run([node, str(support.source("relay/test/state_route.mjs"))],
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
+    except subprocess.TimeoutExpired:
+        return check("459: the request-state route runs on its own in Node", False, "no answer in 60 seconds")
+    try:
+        said = json.loads(ran.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return check("459: the request-state route runs on its own in Node", False, ran.stderr or ran.stdout)
+    if isinstance(said, dict):
+        return skip("459: the request-state route's order", said.get("skip", "no reason given"))
+    for one in said:
+        check(f"459: request state, {one['name']}", one["ok"], one["detail"])
+
+
 def test_relay_approval(scratch: Path):
     print("\n459. Starting a project on the relay needs the operator's approval where the relay asks: the request, "
           "its state, approve, decline, revoke, the record of who started each, and the app's request flow (relayprivate)")
@@ -92,6 +116,7 @@ def test_relay_approval(scratch: Path):
         check("459: Home waits for approval on the right project through close, disconnect and switch, "
               "resumes once and rolls back only its own cancelled or declined start",
               ui.returncode == 0 and "Home invitation approval passed" in ui.stdout, ui.stderr or ui.stdout)
+        state_route(node)
     try:
         import cryptography  # noqa: F401
     except ImportError:
@@ -306,10 +331,14 @@ def open_side(url: str) -> None:
     check("459: an open project remains in the inventory after its usage row goes stale",
           usage.get("approval") is False and project not in in_usage and second in in_usage
           and {p["project"] for p in listed[0]["projects"]} == {project, second}, listed)
+    check("459: the usage counts every project the relay knows beside the few it lists, and the starters' list its total",
+          usage.get("project_count") == 1 and usage.get("known_projects") == 2
+          and operator_call(url, "GET", "/operator/starters")[1].get("project_count") == 2, usage)
     final = operator_call(url, "DELETE", f"/operator/p/{project}?final=1")
     check("459: a final deletion removes a project from the inventory and its lead cannot restart it",
           final[0] == 200 and refused(lambda: dev.make_project(project=project)) == (404, "no record")
-          and [p["project"] for p in operator_call(url, "GET", "/operator/starters")[1]["starters"][0]["projects"]] == [second], final)
+          and [p["project"] for p in operator_call(url, "GET", "/operator/starters")[1]["starters"][0]["projects"]] == [second]
+          and operator_call(url, "GET", "/operator/usage")[1].get("known_projects") == 1, final)
     operator_call(url, "DELETE", f"/operator/p/{second}")
     time.sleep(1.1)
     check("459: a new recoverable deletion has a time limit on its restart record",

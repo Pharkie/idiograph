@@ -395,7 +395,8 @@ async function operator(request, env, parts) {
     return done.ok ? json({ ok: true, request: parts[2], state: done.state }) : refuse(404, 'no request');
   }
   if (parts.length === 2 && parts[1] === 'starters' && request.method === 'GET') {
-    return json({ ok: true, approval: approvalOn(env), fields_source: 'applicant', starters: await counter(env).starters() });
+    const starters = await counter(env).starters();
+    return json({ ok: true, approval: approvalOn(env), fields_source: 'applicant', project_count: starters.reduce((n, s) => n + s.projects.length, 0), starters });
   }
   if (parts.length === 4 && parts[1] === 'starters' && HEX32.test(parts[2]) && parts[3] === 'revoke' && request.method === 'POST') {
     const done = await counter(env).revoke(parts[2]);
@@ -1513,6 +1514,10 @@ export class Counter extends DurableObject {
     return {
       projects: rows.map((r) => ({ project: r.project, files: r.blobs, messages: r.messages, made_open: !r.old, reported: r.at })),
       project_count: rows.length,
+      /* every project the relay knows, from the permanent inventory table. The rows above are only the projects that
+         reported in the last `staleAfter` seconds, so when `known_projects` is the larger the others are idle, and
+         operator/starters lists them all */
+      known_projects: this.sql.exec('SELECT COUNT(*) AS c FROM projects').one().c,
       files: rows.reduce((a, r) => a + r.blobs, 0), messages: rows.reduce((a, r) => a + r.messages, 0),
       ceiling_files: limits.ceilingBlobs, ceiling_messages: limits.ceilingMessages,
       made_today: made, made_from_addresses: from,

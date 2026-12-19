@@ -2269,7 +2269,7 @@ const TH = {
   pmenu: null,        // the menu a click on a close pair's line opens, and its pair
   cpmenu: false,      // the close pairs' gap menu is open
   pairable: false,    // the server keeps pairs marked Not the same, which one from before them does not
-  usizes: {},         // the sizes of a stack's cards shown open, and of its Stack again
+  usizes: {},         // the sizes of a stack's cards shown open, and of its Restack
   config: null,       // the settings, which Settings opens with over this screen
   project: null,      // the project, its research question in the band over the canvas
   editing: null,      // the label whose title is open
@@ -3216,7 +3216,7 @@ function thSqListHtml(v, top) {
   }).join('')}</ul>`;
 }
 
-/* The Inspector's Stack of N, on a top card: the list and Show stack, or Stack again while it shows open */
+/* The Inspector's Stack of N, on a top card: the list and Show stack, or Restack while it shows open */
 function thSqPanelHtml(v, top) {
   if (!TH.stackQuotable || TH.mode === 'gets' || !thStackOf(v, top).length) return '';
   const n = thStackList(v, top).length;
@@ -3423,7 +3423,7 @@ const TH_UNDER_GAP = 8;   // between one card of a stack and the next
 const thUnderShown = (v, key) => { const top = thTopOf(v, key); return !!(top && TH.opened && TH.opened.has(top) && thOnCanvas(v, top)); };
 
 /* The cards of each stack shown open, each a card as any is, its words, its timecode and its More,
-   in its top's tint, a rule down their left from the top, and Stack again under the last. */
+   in its top's tint, a rule down their left from the top, and Restack under the last. */
 function thUnderDraw(v, cardBox, parents, tints, first) {
   TH.els.under = {};
   TH.els.rails = {};
@@ -3849,7 +3849,7 @@ function thStackRoom(v, size, unit, region, d, before, track = null) {
   return out;
 }
 
-/* the cards of each stack shown open, under their top wherever it is drawn, and its rule and Stack again */
+/* the cards of each stack shown open, under their top wherever it is drawn, and its rule and Restack */
 function thUnderPlace() {
   for (const [top, r] of Object.entries(TH.els.rails || {})) {
     const el = TH.els.cards[top];
@@ -3935,7 +3935,7 @@ function thStackClear(top) {
   thMapGlide(-TH.view.x / z, (up - TH.view.y) / z);
 }
 
-/* the menu's entries for a stack on a card: Show stack or Stack again on a top, and with others
+/* the menu's entries for a stack on a card: Show stack or Restack on a top, and with others
    selected, Stack the other statement (or the other 3) under this one, the clicked card being
    one of the selected, so it is not counted */
 function thStackItems(v, key) {
@@ -4099,7 +4099,7 @@ function thMeasure() {
     TH.qfull[key] = TH.sizes[key].h;
     TH.qextra[key] = Math.min(TH.sizes[key].h, extra);
   }
-  // the cards of a stack shown open, and its Stack again under them, measured apart from the board's
+  // the cards of a stack shown open, and its Restack under them, measured apart from the board's
   TH.usizes = {};
   for (const [key, el] of Object.entries(TH.els.under || {})) TH.usizes[key] = { w: el.offsetWidth, h: el.offsetHeight };
   for (const [top, r] of Object.entries(TH.els.rails || {})) TH.usizes[`again:${top}`] = { w: r.btn.offsetWidth, h: r.btn.offsetHeight };
@@ -18373,7 +18373,7 @@ function themesBoot() {
     // a colour in a selected note's strip recolours it in one click, one step of undo
     const paper = e.target.closest('.th-strip-dot');
     if (paper) { thStickyRecolour(paper.closest('.th-sticky').dataset.sticky, paper.dataset.colour); return; }
-    // a top's count, and Stack again under a stack shown open, show it or stack it again
+    // a top's count, and Restack under a stack shown open, show it or stack it again
     const sq = e.target.closest('.th-sqbtn');
     if (sq) { if (TH.live && !TH.busy) thSqOpen(sq.dataset.sqopen); return; }
     const shut = e.target.closest('.th-stackn, .th-restack');

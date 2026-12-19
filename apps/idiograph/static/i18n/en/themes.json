@@ -52,7 +52,7 @@
   "themes.card.changed": "changed",
   "themes.card.agent_note": "Agent",
   "themes.card.agent_note_tip": "Made or changed by an agent",
-  "themes.stack.again_tip": "Stack them again",
+  "themes.stack.again_tip": "Restack them",
   "themes.stack.show_tip": "Show the stack",
   "themes.stack.count": {
     "one": "{n} stacked",
@@ -80,8 +80,8 @@
   "themes.quote": "Quote",
   "themes.quote_pop.show": "Show in passage",
   "themes.key.esc": "Esc",
-  "themes.stack.restack_tip": "Stack them under the top again",
-  "themes.stack.again": "Stack again",
+  "themes.stack.restack_tip": "Restack them under the top",
+  "themes.stack.again": "Restack",
   "themes.stack.show": "Show stack",
   "themes.stack.here": {
     "one": "Stack the other statement under this one",

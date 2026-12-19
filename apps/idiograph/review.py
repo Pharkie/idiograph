@@ -722,6 +722,7 @@ def _target(root: Path, participant: str, on: dict, seen: str, strict: bool = Fa
     neither finds it. With `strict` a file that will not read is never taken for a target that has gone: refused
     by `_unread`, in the guard's own line or, for a state that mends by waiting, as `unreadable_now`."""
     import cli as family_cli
+    import board_history
     import idiograph_cli as icli
     import gets as gets_mod
     import themes as themes_mod
@@ -776,8 +777,12 @@ def _target(root: Path, participant: str, on: dict, seen: str, strict: bool = Fa
         if strict:
             # the themes or GETs file's own line, but for another writer's lock or a read that will mend
             cause = exc.__cause__ if isinstance(exc, WorkbookError) else exc  # a file's own read fault, wrapped in its line
+            # or the file whose read failed iCloud has evicted, as `turns_of` counts a workbook, which waiting will fetch;
+            # only that file, so a torn one beside an evicted one gets no retry, and nothing is read again here
+            failed = getattr(cause, "filename", None) if isinstance(cause, OSError) else None
             passing = ((isinstance(exc, WorkbookError) and getattr(exc, "code", "") == "busy")
-                       or (isinstance(cause, OSError) and cause.errno in icli.PASSING_ERRNOS))
+                       or (isinstance(cause, OSError) and cause.errno in icli.PASSING_ERRNOS)
+                       or (failed is not None and board_history.dataless(Path(failed))))
             raise _unread(root, participant, passing, str(exc)) from None
         return {"gone": True}
     except (family_cli.Refused, team_mod.TeamError, ValueError):
