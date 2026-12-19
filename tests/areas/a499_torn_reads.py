@@ -25,7 +25,14 @@ from pathlib import Path
 
 from . import support
 from .a465_archive import make_project
-from .support import check
+from .support import check, skip
+
+
+def slug(phrase: str) -> str:
+    """A phrase as a file or folder name that is the same on every system: words and digits joined by hyphens, never a
+    trailing space or dot, which Windows drops from a name (idg-o2pn)."""
+    import re
+    return re.sub(r"[^A-Za-z0-9]+", "-", phrase).strip("-") or "x"
 
 
 def snapshot(folder: Path) -> dict:
@@ -132,7 +139,7 @@ def every_reader(what: str, base: Path, root: Path, config_file: Path, book: Pat
     for tool, given in (("search", {"words": "dog", "case": "Rowan"}),
                         ("turn_show", {"case": "Rowan", "sheet": support.DEMO_SHEET, "row": 3}),
                         ("statements", {"case": "Rowan"}), ("board_show", {"case": "Rowan"}),
-                        ("transcript_export", {"case": "Rowan", "out": str(base / f"mcp-{what[:4]}.pdf")}),
+                        ("transcript_export", {"case": "Rowan", "out": str(base / f"mcp-{slug(what)}.pdf")}),
                         ("participant_export", {"case": "Rowan", "dry_run": True})):
         try:
             got = mcp.call(mcp.by_name[tool], dict(given))
@@ -152,7 +159,7 @@ def every_reader(what: str, base: Path, root: Path, config_file: Path, book: Pat
                       ("the reader of the LPET table's passages (the helper)", lambda: gets_mod.book_turns(book)("T1"))):
         said = refused(fn)
         check(f"499 ({what}): {label} is refused with the line", said == line, said)
-    outdir = base / f"trail-out-{what[:4]}"
+    outdir = base / f"trail-out-{slug(what)}"
     outdir.mkdir()
     code, out, err = run("gets", "export", "--what", "trail", "--out", str(outdir))
     said = out.get("error", "") or err
@@ -253,6 +260,14 @@ def test_torn_reads(scratch: Path):
     torn_follow(scratch)
     intact_elsewhere(scratch)
     replaced_whole(scratch)
+    torn_nits(scratch)
+    torn_nits_trajectories(scratch)
+    reopened_on_trajectories(scratch)
+    # every folder and file this area made has a name that is the same on Windows, which drops a trailing space or dot
+    # (idg-o2pn)
+    odd = [str(p.relative_to(scratch)) for d in scratch.glob("*499*") for p in [d, *d.rglob("*")]
+           if p.name != p.name.rstrip(" .")]
+    check("499: no folder or file the area made has a name ending in a space or a dot", not odd, str(odd[:4]))
 
 
 def torn_trajectories(scratch: Path, damage: str):
@@ -789,3 +804,382 @@ def i18n_line(book: Path) -> str:
     """The line a workbook open in Excel is refused with."""
     import i18n
     return i18n.t("server.open_excel_close_excel_first_2", name=book.name)
+
+
+def add_member(book: Path, name: str, data: bytes) -> None:
+    """A stored member `name` added to the workbook, as Excel writes a calculation chain or a picture, every other member
+    as it was."""
+    import io
+    import zipfile
+    old = book.read_bytes()
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(old)) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            dst.writestr(info, src.read(info.filename))
+        dst.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_STORED)
+    book.write_bytes(out.getvalue())
+
+
+def torn_nits(scratch: Path):
+    """The nits of tornfollow's reviews 4 and 5 (tornnits, 19 December 2026, idg-rvqn, idg-xs6e): a bad CRC in a member no
+    reader opens (the calculation chain, a picture) refuses nothing, a zip with no workbook in it is refused in the line and
+    never openpyxl's KeyError, Home never gives the line for a save that began after the look at the lock, a send leaves a
+    raw source in `Source/` alone, a reader waits for no save over a member nobody reads, and a busy workbook is the busy
+    line on the readers of a participant's transcript, never a table with its passages gone."""
+    import io
+    import time
+    import zipfile
+
+    import cli
+    import gets as gets_mod
+    import gets_print
+    import idiograph_routes as routes
+    import openpyxl
+    import server as server_mod
+    import themes as themes_mod
+    import workbook as wb_mod
+    from errors import WorkbookError
+
+    base = scratch / "torn-nits-499"
+    shutil.rmtree(base, ignore_errors=True)
+    root, config_file = make_project(base, server_mod)
+    book = next((root / "Rowan").glob("*.xlsx"))
+    rel = server_mod.rel_path(book)
+    was = (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH)
+    server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = str(root), config_file
+
+    def run(*args):
+        code, out, err = cli.run(["--config", str(config_file), "--root", str(root), "--json", *args])
+        return code, (support.plain(json.loads(out)) if out.strip() else {}), err
+
+    def row() -> dict:
+        return next((r for r in routes.list_cases(root) if r["path"] == rel), {})
+
+    def opened() -> str:
+        try:
+            routes.api_open({"path": rel})
+            return ""
+        except Exception as exc:  # noqa: BLE001
+            return f"{type(exc).__name__}: {exc}" if not isinstance(exc, WorkbookError) else str(exc)
+
+    try:
+        old = book.read_bytes()
+        # ── idg-rvqn: a calculation chain and a picture, each with a bad CRC, in a workbook openpyxl loads
+        for name in ("xl/calcChain.xml", "xl/media/image1.png"):
+            book.write_bytes(old)
+            add_member(book, name, b"<calcChain>" + b"x" * 40 + b"</calcChain>")
+            tear_member(book, name)
+            with zipfile.ZipFile(io.BytesIO(book.read_bytes())) as z:
+                bad = z.testzip()
+            try:
+                openpyxl.load_workbook(io.BytesIO(book.read_bytes())).close()
+                loads = True
+            except Exception:  # noqa: BLE001
+                loads = False
+            check(f"499 (nits): {name} fails its CRC, no copy beside it, and openpyxl still loads the workbook",
+                  bad == name and loads and not wb_mod.recovery_files(book), str(bad))
+            check(f"499 (nits): {name} is no member the readers open, so the workbook reads whole on Home",
+                  wb_mod.reads_whole(book.read_bytes()) and wb_mod.damaged_line(book) is None and not row().get("recovery"),
+                  str(row())[:200])
+            for label, args in (("statements", ("statements", "Rowan")), ("search --case", ("search", "--case", "Rowan", "dog")),
+                                ("turn show", ("turn", "show", "Rowan", support.DEMO_SHEET, "3"))):
+                code, out, err = run(*args)
+                check(f"499 (nits): with {name} damaged the command line's {label} reads the workbook",
+                      code == 0 and "could not be read" not in json.dumps(out), f"{code} {(out.get('error', '') or err)[:200]}")
+            said = opened()
+            check(f"499 (nits): and the page opens it with {name} damaged", not said, said)
+        book.write_bytes(old)
+
+        # ── idg-xs6e nit 4: a zip with no workbook in it is not whole, the line and no KeyError
+        stray = io.BytesIO()
+        with zipfile.ZipFile(stray, "w") as z:
+            z.writestr("notes.txt", "not a workbook")
+        book.write_bytes(stray.getvalue())
+        line = str(wb_mod.recovery_error(book))
+        check("499 (nits): a zip with no xl/workbook.xml does not read whole", not wb_mod.reads_whole(book.read_bytes()), "")
+        code, out, err = run("statements", "Rowan")
+        said = out.get("error", "") or err
+        check("499 (nits): and a case's own workbook that is one is refused in the line, never openpyxl's KeyError",
+              code != 0 and said == line and not raw(said) and "keyerror" not in said.lower(), f"{code} {said[:200]}")
+        said = opened()
+        check("499 (nits): and so is the page's open", said == line, said)
+        book.write_bytes(old)
+
+        # ── idg-rvqn nit 2: a save that begins between the look at the lock and the read is no damage for Home's row
+        tear_late(book)
+        check("499 (nits): a workbook damaged with no copy gives Home's row the line (the baseline)",
+              wb_mod.damaged_line(book) == str(wb_mod.recovery_error(book)) and row().get("recovery"), str(row())[:200])
+        looks = []
+        held = wb_mod.another_writer
+        wb_mod.another_writer = lambda lock: (looks.append(1), len(looks) > 1)[1]
+        try:
+            gave = wb_mod.damaged_line(book)
+        finally:
+            wb_mod.another_writer = held
+        check("499 (nits): but a writer that took the lock after the first look gives no line", gave is None and len(looks) >= 2,
+              f"{gave} {len(looks)}")
+        book.write_bytes(old)
+
+        # ── idg-xs6e nit 4: a reader waits for no save over a member nobody reads
+        tear_member(book, "docProps/app.xml")
+        wait = wb_mod.locks.WAIT
+        wb_mod.locks.WAIT = 2.0
+        wb_mod.another_writer = lambda lock: True
+        began = time.monotonic()
+        try:
+            got = wb_mod.whole(book)
+        except WorkbookError as exc:
+            got = str(exc)
+        finally:
+            wb_mod.another_writer = held
+            wb_mod.locks.WAIT = wait
+        took = time.monotonic() - began
+        check("499 (nits): a workbook another writer holds, whose only bad member no reader opens, is read at once, with no wait",
+              isinstance(got, io.BytesIO) and took < 1.0, f"{took:.1f}s {got if isinstance(got, str) else ''}")
+        book.write_bytes(old)
+
+        # ── idg-xs6e nit 4: a busy workbook is the busy line on the readers that swallowed it
+        def busy(*_a, **_k):
+            raise WorkbookError("busy line", code="busy")
+
+        def code_of(fn) -> str:
+            try:
+                fn()
+            except WorkbookError as exc:
+                return exc.code
+            return ""
+
+        kept = (themes_mod.transcript_turns, gets_mod.load, gets_print.turns, gets_print.wanted)
+        themes_mod.transcript_turns = busy
+        gets_print.turns = busy
+        gets_print.wanted = lambda g, recs: {"Rowan": {"k"}}
+        try:
+            seen = {"book_turns": code_of(lambda: gets_mod.book_turns(book)("T1")),
+                    "read_turns": code_of(lambda: gets_print.read_turns([{"id": "g"}], {}, {"Rowan": book}))}
+            gets_mod.load = busy
+            seen["lpet_passages"] = code_of(lambda: routes.lpet_passages(book, {}))
+        finally:
+            themes_mod.transcript_turns, gets_mod.load, gets_print.turns, gets_print.wanted = kept
+        check("499 (nits): a busy workbook is the busy line on the LPETs table's turns and passages and the GETs trail's turns, "
+              "never silently none", all(v == "busy" for v in seen.values()), str(seen))
+
+        # ── idg-rvqn nit 5: a send leaves a raw source in Source/ alone, a stale copy by its stem beside the workbook or not
+        source = book.parent / "Source"
+        source.mkdir(exist_ok=True)
+        raw_file = source / book.name
+        raw_file.write_bytes(b"a raw source, not a zip")
+        wb_mod.protect(book, old)
+        check("499 (nits): a raw source by the workbook's stem in Source/ with a stale copy of the workbook beside it is a "
+              "damaged workbook to `damaged_line`", bool(wb_mod.recovery_files(raw_file)) and wb_mod.damaged_line(raw_file) is not None,
+              str(wb_mod.damaged_line(raw_file)))
+        said = ""
+        try:
+            routes.refuse_torn_send(root, None)
+        except WorkbookError as exc:
+            said = str(exc)
+        check("499 (nits): and a send of the project is not refused for it", not said, said)
+        wb_mod.clear_recovery(book)
+        shutil.rmtree(source, ignore_errors=True)
+    finally:
+        server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = was
+
+
+def torn_nits_trajectories(scratch: Path):
+    """Trajectories and the LPETs screen on a copy of the longitudinal demo's Arlo and Nell (tornnits, 19 December 2026,
+    idg-y1tv): the reply of a change or an Undo never asks for a damaged workbook again, so a save of another process cut off
+    after the write refuses nothing and the Undo step is kept, and the command line never says nothing was written; a domain
+    of a healthy participant's LPETs is refused only when the participant it names is damaged, whichever way Nell's workbook
+    is damaged; every other change still is, as the board is."""
+    import cli
+    import gets as gets_mod
+    import idiograph_routes as routes
+    import server as server_mod
+    import trajectories as traj_mod
+    import workbook as wb_mod
+    from errors import WorkbookError
+
+    base = scratch / "torn-nits-traj-499"
+    shutil.rmtree(base, ignore_errors=True)
+    root = base / "Allotment"
+    lipa = support.source("demo/lipa")
+    held = json.loads((lipa / server_mod.PROJECT_FILE).read_text(encoding="utf-8"))
+    held["agents"] = {"allowed": True, "at": "2026-12-19T09:00:00+00:00"}
+    root.mkdir(parents=True)
+    (root / server_mod.PROJECT_FILE).write_text(json.dumps(held), encoding="utf-8")
+    books = {}
+    for who in ("Arlo", "Nell"):
+        (root / who / "Working").mkdir(parents=True)
+        books[who] = root / who / f"{who} - EN & ES.xlsx"
+        shutil.copy2(lipa / "pristine" / f"{who} - EN & ES.xlsx", books[who])
+        for one in sorted((lipa / "pristine" / "Working").glob(f"{who} - EN & ES.*")):
+            shutil.copy2(one, root / who / "Working" / one.name)
+    shutil.copy2(lipa / "pristine" / "idiograph-lgets.json", root / "idiograph-lgets.json")
+    config_file = base / "config.json"
+    config_file.write_text(json.dumps({"projects": [{"root": str(root)}], "interviewer": "Adam", "corpus": "",
+                                       "gravity_reference": "", "corpus_exclude": []}), encoding="utf-8")
+    was = (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY)
+    server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY = str(root), config_file, {"recent": []}
+    arlo, nell = books["Arlo"], books["Nell"]
+    body = {"workbook": str(arlo)}
+
+    def run(*args):
+        code, out, err = cli.run(["--config", str(config_file), "--root", str(root), "--json", *args])
+        return code, (support.plain(json.loads(out)) if out.strip() else {}), err
+
+    def refused(fn) -> str:
+        try:
+            fn()
+        except WorkbookError as exc:
+            return str(exc)
+        except Exception as exc:  # noqa: BLE001
+            return f"{type(exc).__name__}: {exc}"
+        return ""
+
+    def domain(who: str, text: str) -> dict:
+        return {"op": "domain", "participant": who, "lpet": "G1", "domain": text}
+
+    def lpets_file(who: str) -> bytes:
+        with routes.lpets_scope(books[who]):
+            return gets_mod.gets_path(books[who]).read_bytes()
+
+    def note_of(who: str) -> str:
+        return ((traj_mod.load(root) or {}).get("placed", {}).get(who) or {}).get("note") or ""
+
+    try:
+        # ── idg-y1tv 1: the reply asks no more, so a save cut off after the write refuses nothing
+        state = {"after": False}
+        asked, changed, stepped = wb_mod.damaged_line, traj_mod.change, traj_mod.step_back
+
+        def damaged(path):
+            return "Nell could not be read, so nothing was written." if state["after"] and Path(path).resolve() == nell.resolve() else asked(path)
+
+        def after(fn):
+            def wrapped(*a, **k):
+                made = fn(*a, **k)
+                state["after"] = True
+                return made
+            return wrapped
+
+        wb_mod.damaged_line, traj_mod.change, traj_mod.step_back = damaged, after(changed), after(stepped)
+        try:
+            got, said = None, ""
+            try:
+                got = routes.api_trajectories_ops(dict(body, step=True, ops=[{"op": "note", "participant": "Arlo", "note": "Kept going"}]))
+            except Exception as exc:  # noqa: BLE001
+                said = f"{type(exc).__name__}: {exc}"
+            check("499 (nits): a change whose reply meets a damaged workbook only after the write is answered, never refused after it",
+                  got is not None and not said and got.get("changes"), said or str(got)[:200])
+            check("499 (nits): and the change is written with its Undo step kept",
+                  note_of("Arlo") == "Kept going" and ((got or {}).get("steps") or {}).get("undo"), str((got or {}).get("steps")))
+            state["after"] = False
+            got, said = None, ""
+            try:
+                got = routes.api_trajectories_undo(dict(body))
+            except Exception as exc:  # noqa: BLE001
+                said = f"{type(exc).__name__}: {exc}"
+            check("499 (nits): an Undo whose reply meets it after the step is put back is answered, the step undone",
+                  got is not None and not said and note_of("Arlo") != "Kept going", said or str(got)[:200])
+            state["after"] = False
+            opsfile = base / "note.json"
+            opsfile.write_text(json.dumps([{"op": "note", "participant": "Arlo", "note": "Second"}]), encoding="utf-8")
+            code, out, err = run("trajectories", "apply", "--ops", str(opsfile), "--note", "A note")
+            check("499 (nits): the command line's trajectories apply says it saved, never that nothing was written, when it did",
+                  code == 0 and note_of("Arlo") == "Second" and "nothing was written" not in (json.dumps(out) + err).lower(),
+                  f"{code} {json.dumps(out)[:200]} {err[:200]}")
+        finally:
+            wb_mod.damaged_line, traj_mod.change, traj_mod.step_back = asked, changed, stepped
+
+        # ── idg-y1tv 2: Nell's workbook damaged, Arlo's own edits go through and Nell's are refused, with the line
+        old = nell.read_bytes()
+        for damage in ("late", "torn"):
+            nell.write_bytes(old)
+            wb_mod.clear_recovery(nell)
+            if damage == "torn":
+                wb_mod.protect(nell, old)
+                nell.write_bytes(old[:len(old) // 3])
+            else:
+                tear_late(nell)
+            line = str(wb_mod.recovery_error(nell))
+            check(f"499 (nits, {damage}): Nell's workbook is damaged", not wb_mod.is_whole(nell.read_bytes()) and bool(line), line)
+            before = lpets_file("Nell")
+            for label, dry in (("a dry run", True), ("a change", False)):
+                said = refused(lambda: routes.api_trajectories_ops(dict(body, dry_run=dry, ops=[domain("Arlo", f"Practical {damage}")])))
+                check(f"499 (nits, {damage}): {label} of Arlo's LPET domain is not refused for Nell's workbook", not said, said)
+            check(f"499 (nits, {damage}): and the domain is written on Arlo's LPETs alone",
+                  f"Practical {damage}".encode() in lpets_file("Arlo") and lpets_file("Nell") == before, "")
+            said = refused(lambda: routes.api_trajectories_ops(dict(body, ops=[domain("Nell", "No")])))
+            check(f"499 (nits, {damage}): Nell's own domain is refused with their line, nothing written",
+                  said == line and lpets_file("Nell") == before, said)
+            said = refused(lambda: routes.api_trajectories_ops(dict(body, ops=[domain("Arlo", "Mixed"), domain("Nell", "Mixed")])))
+            check(f"499 (nits, {damage}): a change naming Nell with Arlo is refused whole, with nothing of Arlo's written",
+                  said == line and b"Mixed" not in lpets_file("Arlo"), said)
+            for label, ops in (("a note on a participant", [{"op": "note", "participant": "Arlo", "note": "Again"}]),
+                               ("a change that names no participant", [{"op": "note_board", "note": "Whole"}]),
+                               ("states from notes for every participant", [{"op": "states_from_notes"}])):
+                said = refused(lambda: routes.api_trajectories_ops(dict(body, ops=ops)))
+                check(f"499 (nits, {damage}): {label} is still refused with the line, as the board is", said == line, said)
+            for who, text in (("Arlo", "ByAgentA"), ("Nell", "ByAgentN")):
+                opsfile = base / f"domain-{who}-{damage}.json"
+                opsfile.write_text(json.dumps([domain(who, text)]), encoding="utf-8")
+                code, out, err = run("trajectories", "apply", "--ops", str(opsfile), "--note", "A domain")
+                said = out.get("error", "") or err
+                if who == "Nell":
+                    check(f"499 (nits, {damage}): the command line's trajectories apply of Nell's domain is refused with the line, "
+                          "nothing written", code != 0 and line in said and "nothing was written" in said.lower()
+                          and text.encode() not in lpets_file(who), f"{code} {said[:200]}")
+                else:
+                    check(f"499 (nits, {damage}): the command line's trajectories apply of Arlo's domain goes through, as the screen's does",
+                          code == 0 and text.encode() in lpets_file(who), f"{code} {said[:200]}")
+        nell.write_bytes(old)
+        wb_mod.clear_recovery(nell)
+    finally:
+        server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY = was
+
+
+def reopened_on_trajectories(scratch: Path):
+    """The app reopened on Trajectories while a participant's workbook is damaged goes Home and says the line the server
+    refused with, the line Home's row gives, where it went Home and said nothing (tornnits, idg-y1tv). The page's own
+    `trajOpen`, run in node with the shell's pieces stood in for."""
+    import shutil as sh
+    import subprocess
+
+    node = sh.which("node")
+    if not node:
+        skip("499 (nits): reopening on Trajectories with a damaged workbook says the line", "no node on this machine")
+        return
+    js = support.text("apps/idiograph/static/trajectories.js")
+    at = js.index("async function trajOpen(")
+    fn = js[at:js.index("\n}\n", at) + 3]
+    script = scratch / "traj-reopen-499.js"
+    script.write_text(r"""
+const els = { traj: { hidden: true } };
+const $ = (id) => els[id];
+const TJ = { ask: 0, left: null };
+const RESTART_LINE = 'Restart Idiograph.';
+let said = [], calls = [], failure = null;
+function say(message) { said.push(['say', message]); }
+function needsRestart() { return false; }
+async function api() { if (failure) throw failure; return { columns: [] }; }
+function trajSideStored() { return false; }
+function trajGuideStored() { return false; }
+function trajLoad() { calls.push('loaded'); }
+""" + fn + r"""
+(async () => {
+  const out = {};
+  failure = new Error('Nell could not be read, so nothing was written.');
+  const home = () => said.push(['home']);
+  out.gone = await trajOpen('Allotment/Arlo/Arlo.xlsx', { back: home, to: 'cases', gone: home });
+  out.goneSaid = said.slice();
+  said = [];
+  out.plain = await trajOpen('Allotment/Arlo/Arlo.xlsx', { back: home, to: 'cases' });
+  out.plainSaid = said.slice();
+  console.log(JSON.stringify(out));
+})();
+""", encoding="utf-8")
+    ran = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    out = support.plain(json.loads(ran.stdout)) if ran.returncode == 0 and ran.stdout.strip() else {}
+    line = "Nell could not be read, so nothing was written."
+    check("499 (nits): reopening on Trajectories while a workbook is damaged goes Home and says the refusal's line",
+          out.get("gone") is False and out.get("goneSaid") == [["home"], ["say", line]], (ran.stderr or json.dumps(out))[:400])
+    check("499 (nits): and an open from a screen says the line and goes nowhere, as before",
+          out.get("plain") is False and out.get("plainSaid") == [["say", line]], (ran.stderr or json.dumps(out))[:400])

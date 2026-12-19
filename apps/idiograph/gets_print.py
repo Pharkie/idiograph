@@ -474,7 +474,9 @@ def read_turns(get_list: list[dict], recs: dict, books: dict) -> dict:
         book = books.get(case)
         try:
             out[case] = turns(book, keys) if book else None
-        except (WorkbookError, OSError):
+        except (WorkbookError, OSError) as exc:
+            if getattr(exc, "code", "") == "busy":
+                raise
             line = damaged_line(book) if book else None
             if line:
                 raise WorkbookError(line) from None

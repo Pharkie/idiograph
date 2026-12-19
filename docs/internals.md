@@ -2234,14 +2234,14 @@ beside it, damaged outside Idiograph or its copy cleared, is kept as a participa
 idg-1smm), and `refuse_torn`, so `checked`, `whole` and `guard_lock`, refuses it in `recovery_error`'s line: Home's row,
 the participant list, a project's Send and every reader that opens the workbook, on the screen and for agents, give that
 line, never the zip's own error (tornfollow3). With no copy, only the members the readers open are tested (`workbook.reads_whole`), so a bad CRC in
-`docProps/app.xml`, a thumbnail or the printer settings refuses nothing and the next save writes the zip whole. A call that puts other bytes in a
+`docProps/app.xml`, a thumbnail, the printer settings, the calculation chain (`xl/calcChain.xml`) or a picture (`xl/media/`) refuses nothing and the next save writes the zip whole, and a zip with no `xl/workbook.xml` is not whole (`NOT_READ`, `BOOK_MEMBER`; tornnits). A call that puts other bytes in a
 workbook's place whole (Reset demo, one case or all, and shipping a demo again) asks `workbook.guard_excel`, Excel's
 lock alone, never `guard_lock`, so a damaged or torn workbook does not refuse what mends it (tornfollow3, round 5). The verdict is kept while the file's inode, change time, time and size
 stay the same, and by the bytes' CRC for a reader that has read them, so a reader pays a stat. `is_whole` takes any
 failure of the zip's test for not whole (a damaged flag bit makes `testzip` raise), so no listing fails for the project.
 A workbook that is a whole zip and still will not open is not named, and a file with no sidecar of a case's own is not a
 participant. A project's Send that would pack either kind is refused with that line before anything is written, its dry
-run too (`idiograph_routes.refuse_torn_send`, idg-jmb1); Working together's push is not a send and is not covered. A
+run too (`idiograph_routes.refuse_torn_send`, idg-jmb1); Working together's push is not a send and is not covered. Trajectories asks `idiograph_routes.traj_whole` before a change or an Undo writes and never in the reply after it (`traj_reply(whole=False)`), so a refusal never follows a write; a change made only of operations on one participant's LPETs (`LPET_OPS` naming them) asks only for the participants named (`traj_named`), the board's own changes and any naming none ask for all (tornnits, idg-y1tv). A
 search of one case whose workbook read held nothing asks `workbook.refuse_unreadable`, the busy line while another writer
 holds the case's lock. Area 499 holds all of it.
 

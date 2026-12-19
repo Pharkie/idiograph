@@ -3777,7 +3777,8 @@ def refuse_torn_send(root: Path, chosen: dict | None) -> None:
     None for the whole project."""
     files = pack_mod.project_files(root) if chosen is None else chosen["files"]
     for src, rel in files:
-        if isinstance(src, bytes) or not rel.lower().endswith(".xlsx"):
+        # a raw source in `Source/` is no case's own workbook, and a stale copy by its stem is no reason to refuse it
+        if isinstance(src, bytes) or not rel.lower().endswith(".xlsx") or Path(src).parent.name == "Source":
             continue
         line = wb_mod.damaged_line(Path(src))
         if line:
@@ -11253,9 +11254,11 @@ def lpet_passages(book: Path, board: dict) -> dict:
     try:
         data = gets_mod.load(Path(book))
         return gets_mod.passage_cells(data, board, gets_mod.book_turns(book)) if data else {}
-    except (WorkbookError, OSError):
-        # a torn workbook with a copy beside it is refused with its line, never a table with a kept passage
-        # silently gone (idg-ciic)
+    except (WorkbookError, OSError) as exc:
+        # a torn workbook with a copy beside it is refused with its line, and a workbook another save holds with the
+        # busy line, never a table with a kept passage silently gone (idg-ciic, idg-xs6e)
+        if getattr(exc, "code", "") == "busy":
+            raise
         line = wb_mod.damaged_line(Path(book))
         if line:
             raise WorkbookError(line) from None
@@ -11813,18 +11816,36 @@ def traj_whole(books: list[dict]) -> None:
             raise WorkbookError(line)
 
 
-def traj_people(root: Path, people: dict | None = None) -> list[dict]:
+def traj_named(books: list[dict], ops) -> list[dict]:
+    """The workbooks a change must find whole: the participants' own when every operation is one on a participant's
+    LPETs board (`state`, `quote`, `bold`, `domain`, `why`, the LPETs and PETs screens' edits) and names a participant,
+    else every one. Another participant's torn workbook refuses their own edits and no one else's (idg-y1tv)."""
+    if not isinstance(ops, list) or not ops:
+        return books
+    asked = []
+    for op in ops:
+        if not isinstance(op, dict) or op.get("op") not in traj_mod.LPET_OPS or op.get("participant") in (None, ""):
+            return books
+        asked.append(op.get("participant"))
+    named = {traj_mod.find_case([b["case"] for b in books], who) for who in asked}
+    return [b for b in books if b["case"] in named]
+
+
+def traj_people(root: Path, people: dict | None = None, whole: bool = True) -> list[dict]:
     """Each participant of the project for their card on the Trajectories board: their label, their colour
     on the LGETs board, his choice or their place round the palette, the titles of their LPETs, from the
     board their LPETs come into LGETs from, each of those LPETs as a row across the timepoints (trajbuild2,
     10 November 2026, see `gets.lpet_rows`), every quote of each of their interviews, `quotes`, by the
     timepoint's key, which a cell may take beyond its LPET's own (trajchoose, 11 November 2026, see
     `gets.interview_quotes`), and their workbook. Their picture and label are their own, from the project file
-    (pbiobuild, `people_view`). Only reads."""
+    (pbiobuild, `people_view`). `whole` False is the reply to a change or an Undo that asked `traj_whole` before it
+    wrote: asked again, another process's save cut off in between would refuse after the write, losing the Undo step
+    and saying nothing was written (tornread review 3). Only reads."""
     people = people_view(root) if people is None else people
     with board_scope(root):
         books = gets_books(root)
-        traj_whole(books)
+        if whole:
+            traj_whole(books)
         data = gets_mod.load(root)
         look = gets_mod.looks([b["case"] for b in books], data)
         out = []
@@ -11872,12 +11893,14 @@ def traj_lpets(book: Path) -> tuple[dict | None, dict | None, list[dict], list[s
         return data, board, gets_mod.lpet_rows(data, board, inside, turns=traj_turns(book)), inside, labels
 
 
-def traj_reply(root: Path, body: dict, data: dict | None, more: dict | None = None, people: dict | None = None) -> dict:
-    """The Trajectories board as the screen draws it, with the project for the bar."""
+def traj_reply(root: Path, body: dict, data: dict | None, more: dict | None = None, people: dict | None = None,
+               whole: bool = True) -> dict:
+    """The Trajectories board as the screen draws it, with the project for the bar. `whole` False when the caller has
+    written and asked `traj_whole` before (`traj_people`)."""
     cfg = srv.config()
     project = read_project(root)
     people = people_view(root) if people is None else people
-    answer = traj_mod.board(data, traj_people(root, people))
+    answer = traj_mod.board(data, traj_people(root, people, whole))
     cats = getattr(people, "cats", None) or []
     tags = demo_mod.cat_named(cats, demo_mod.TAGS)
     for c in answer["participants"]:
@@ -11953,7 +11976,8 @@ def api_trajectories_undo(body: dict) -> dict:
     with writing(root=root):
         traj_whole(gets_books(root))
         said = traj_mod.step_back(root, ticked(body.get("redo"), False), themes_mod.now_iso())
-        return traj_reply(root, body, traj_mod.load(root), {"changes": said, "steps": traj_mod.steps_state(root)})
+        return traj_reply(root, body, traj_mod.load(root), {"changes": said, "steps": traj_mod.steps_state(root)},
+                          whole=False)
 
 
 def traj_apply(root: Path, body: dict, watch=None) -> dict:
@@ -11961,7 +11985,7 @@ def traj_apply(root: Path, body: dict, watch=None) -> dict:
     operation on an LPET's row or its domain is run on that participant's LPETs board in memory, and those
     boards are written only once every operation has passed (see `trajectories.change`)."""
     books = gets_books(root)
-    traj_whole(books)
+    traj_whole(traj_named(books, body.get("ops")))
     cases = [b["case"] for b in books]
     by_case = {b["case"]: Path(b["workbook"]) for b in books}
     held: dict = {}
@@ -12053,7 +12077,7 @@ def traj_apply(root: Path, body: dict, watch=None) -> dict:
                            lpets=lpets, lpet_op=lpet_op, commit=commit_all, set_person=held_set.apply, check=check)
     # a dry run of their label, picture or tags answers the participants as they would be
     return traj_reply(root, body, done["data"], {"changes": done["changes"], "dry_run": done["dry_run"]},
-                      held_set.view() if dry and wants_set else None)
+                      held_set.view() if dry and wants_set else None, whole=False)
 
 
 def traj_picture_url(root: Path, picture: str) -> str:

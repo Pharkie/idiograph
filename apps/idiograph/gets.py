@@ -5321,7 +5321,9 @@ def book_turns(book):
     def turns(at: str) -> list[dict]:
         try:
             return [t for t in themes.transcript_turns(Path(book)) if f"T{t['at']}" == at]
-        except (WorkbookError, OSError):
+        except (WorkbookError, OSError) as exc:
+            if getattr(exc, "code", "") == "busy":
+                raise
             line = damaged_line(Path(book))
             if line:
                 raise WorkbookError(line) from None

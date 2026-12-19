@@ -12,7 +12,9 @@ Here, in WebKit through packaging/wk_shot.swift, on an invented participant, Wre
 board arranged, served by the app's own handler, at 1587 by 1234 with the scroll bars a mouse brings and the
 transitions running, a card dragged left and right across the PETs for two seconds with the pointer emulated in the
 page keeps its median frame at 20 ms or less and none over 50 ms, tried once more when the machine's load starves
-the window, adds or removes nothing in the board after the drag's first frame and reads no layout as the pointer
+the window (and up to four times in all when only the frame limits failed and the load average was half the cores
+or more, flakes, 19 December 2026: a single frame can wait over 50 ms for a core on a busy Mac while the median stays
+at 17), adds or removes nothing in the board after the drag's first frame and reads no layout as the pointer
 moves. The lines drawn afresh every frame, as they were, put back on the same board rebuild them, which the watch
 sees.
 
@@ -43,6 +45,11 @@ from .support import check, skip
 # The median frame a drag may take. A screen's frame is 16.7 ms and the page's own median sits at 16 to 18 on a
 # quiet Mac, so 20 leaves it room against the Mac's load (smallfix19, 19 November 2026), where a drag twice as slow fails
 MEDIAN_MS = 20
+# A drag whose frame limits fail on a busy machine is measured again, up to this many times in all, where the machine's
+# one-minute load average was this share of its cores or more when the failed attempt finished (flakes, 19
+# December 2026, idg-gvtq): the limits stay, and a quiet machine has two attempts as before
+STARVED_LOAD = 0.5
+MAX_LOADED_ATTEMPTS = 4
 OPEN = ["The first hive in the garden", "My hands in the gloves", "The smell of the smoker", "Being stung on the wrist",
         "The queen with her dot of paint", "Lifting a full super", "The cold in February", "Learning to read a frame",
         "My back the day after", "The swarm in the plum tree", "The first jar of honey", "My son watching from the door",
@@ -385,20 +392,51 @@ def test_board_drag(scratch: Path):
     def held(said: dict) -> bool:
         return smooth(said.get(2)) and smooth(said.get(3), "over50late") and even(said.get(2)) and even(said.get(3))
 
-    def measured(attempt: int):
+    loads: list = []
+
+    def load_now():
         try:
-            load = "/".join(f"{value:.2f}" for value in os.getloadavg())
+            return os.getloadavg()
         except OSError:
-            load = "unavailable"
+            return None
+
+    def measured(attempt: int):
+        before = load_now()
         run, data = drive()
-        print(f"  note  378 attempt {attempt}, load average {load}, WebKit exit {run.returncode}: "
+        # the load is read after the drive too, and the retry judged on the one that has just failed
+        after = load_now()
+        loads.append(after[0] if after else None)
+        words = "/".join(f"{value:.2f}" for value in before) if before else "unavailable"
+        print(f"  note  378 attempt {attempt}, load average {words}"
+              + (f" before and {after[0]:.2f} after" if after else "") + f", WebKit exit {run.returncode}: "
               f"card {data.get(2)}, PET title {data.get(3)}")
         return run, data
 
+    def stalled(run, said: dict) -> bool:
+        """Only the frame limits failed: it exited 0, both drags were under way with frames enough and stepped evenly,
+        and what was over was a median or a frame. Any other failure is not given another attempt."""
+        both = (said.get(2) or {}, said.get(3) or {})
+        return (run.returncode == 0 and all(x.get("dragging") is True and x.get("frames", 0) >= 80 for x in both)
+                and even(both[0]) and even(both[1]) and not held(said))
+
+    def starved() -> bool:
+        """The machine was busy when the attempt that has just failed finished: its one-minute load average was half
+        its cores or more (the gate's own failures, 19 December, had 8.5 and 7.6 on ten), where one frame in a drag
+        can wait over 50 ms for a core while the median stays at 17, as in 4 of 19 attempts at loads of 17 to 80
+        (flakes, idg-gvtq)."""
+        one = loads[-1] if loads else None
+        return one is not None and one >= STARVED_LOAD * (os.cpu_count() or 1)
+
     ran, said = measured(1)
-    # under a full gate's load the offscreen window can be starved of frames, which says nothing of the page: once more
-    if ran.returncode != 0 or not held(said):
-        ran, said = measured(2)
+    # under a full gate's load the offscreen window can be starved of frames, which says nothing of the page: once
+    # more, and on a busy machine up to MAX_LOADED_ATTEMPTS, the limits as they were. Attempts beyond the second go
+    # only to a failure of the frame limits, never to any other, and a machine quiet when the attempt failed gets the
+    # two there always were, so a drag that is slow on a quiet machine still fails.
+    attempt = 1
+    while (ran.returncode != 0 or not held(said)) and (
+            attempt < 2 or (attempt < MAX_LOADED_ATTEMPTS and stalled(ran, said) and starved())):
+        attempt += 1
+        ran, said = measured(attempt)
     m, title, uneven, old = said.get(2) or {}, said.get(3) or {}, said.get(5) or {}, said.get(7) or {}
     check("378: in WebKit at 1587 by 1234, a card dragged left and right across a board of 105 cards in six PETs for two "
           "seconds keeps its median frame at 20 ms or less, a screen's frame being 16.7, and none over 50 ms",

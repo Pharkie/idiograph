@@ -203,8 +203,12 @@ def whole(path: Path) -> io.BytesIO:
     while True:
         held_before = another_writer(lock)
         data = path.read_bytes()
+        # the test `refuse_torn` will make: every member with a copy of the old bytes beside the file (a save under
+        # way makes the copy first), else the members the readers open, so a bad byte in one of the rest is no reason
+        # to wait (tornfollow review 5, idg-xs6e)
+        test = EVERY if recovery_files(path) else READ
         if not another_writer(lock):
-            if (waited or held_before) and not is_whole(data) and time.monotonic() < limit:
+            if (waited or held_before) and not whole_bytes(data, test) and time.monotonic() < limit:
                 # the writer that held the lock when these bytes were read has let go since: one more read of the
                 # finished file (filesafe, idg-gmxt)
                 waited = False
@@ -212,7 +216,7 @@ def whole(path: Path) -> io.BytesIO:
             refuse_torn(path, data)
             return named(data)
         waited = True
-        if is_whole(data):
+        if whole_bytes(data, test):
             return named(data)
         if time.monotonic() >= limit:
             # the writer may let go between the read and this look: the file is read once more, and refused as busy
@@ -1055,24 +1059,29 @@ ZIP_FAILS = (zipfile.BadZipFile, OSError, EOFError, ValueError, zlib.error, Runt
 
 # the members of a workbook its readers open (openpyxl, and the search's own read): a bad CRC in any other, docProps/app.xml,
 # a thumbnail or the printer settings, leaves every word readable, and the next save writes the zip whole again
-# (tornfollow review 3)
+# (tornfollow review 3). Under `xl/` the readers open no calculation chain (`xl/calcChain.xml`, which Excel writes for
+# a workbook with formulas) and no picture (`xl/media/`: openpyxl skips images with no Pillow, which is not shipped),
+# and a zip with no `xl/workbook.xml` is no workbook at all, which openpyxl meets with a raw KeyError (idg-rvqn, idg-xs6e)
 READ_MEMBERS = ("[Content_Types].xml", "_rels/", "xl/", "docProps/core.xml", "docProps/custom.xml")
-NOT_READ = ("xl/printerSettings/",)
+NOT_READ = ("xl/printerSettings/", "xl/calcChain.xml", "xl/media/")
+BOOK_MEMBER = "xl/workbook.xml"
 
 
 def reads_whole(data: bytes) -> bool:
     """Whether `data` is a zip whose members the readers open all pass their CRC (`READ_MEMBERS`), the test for a
     case's own workbook with no copy of its old bytes beside it: damage only in a member no reader opens refuses
-    nothing. Never raises."""
+    nothing. A zip that holds no `xl/workbook.xml` is not whole. Never raises."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
+            found = False
             for info in z.infolist():
                 name = info.filename
                 if name.startswith(READ_MEMBERS) and not name.startswith(NOT_READ) and not info.is_dir():
+                    found = found or name == BOOK_MEMBER
                     with z.open(info) as member:
                         while member.read(1 << 20):
                             pass
-        return True
+        return found
     except ZIP_FAILS:
         return False
 
@@ -1245,7 +1254,11 @@ def damaged_line(path: Path) -> str | None:
         return line
     if not own_workbook(path) or another_writer(case_lock(path)):
         return None
-    return None if seen_whole(path) is not False else str(recovery_error(path))
+    if seen_whole(path) is not False:
+        return None
+    # a save that began between the look at the lock and the read may have left these bytes half written: asked
+    # again, so Home's row never gives the line for a save under way (tornfollow review 4)
+    return None if another_writer(case_lock(path)) else str(recovery_error(path))
 
 
 def checked(path: Path) -> Path:

@@ -103,15 +103,20 @@ def page_scripts() -> dict:
     return out
 
 
-def python_codes() -> set:
-    """Every code a refusal of the server's carries where it is raised or answered."""
+def python_codes(where: dict | None = None) -> set:
+    """Every code a refusal of the server's carries where it is raised or answered. With `where` given, it is filled
+    with the files each code was found in, so a failure can name the file that raised a code errors.CODES lacks."""
     found = set()
     for path in support.code_files():
         if "tests" in path.parts:
             continue
         text = path.read_text(encoding="utf-8")
-        found |= set(re.findall(r"""\bcode=["']([a-z_]+)["']""", text))
-        found |= set(re.findall(r"""["']code["']:\s*["']([a-z_]+)["']""", text))
+        here = set(re.findall(r"""\bcode=["']([a-z_]+)["']""", text)) | set(
+            re.findall(r"""["']code["']:\s*["']([a-z_]+)["']""", text))
+        found |= here
+        if where is not None:
+            for code in here:
+                where.setdefault(code, []).append(path.relative_to(support.TOOL).as_posix())
     return found
 
 
@@ -140,13 +145,25 @@ def test_refusal_codes(scratch: Path):
     shell = support.text("family/static/shell.js")
     needs = stmt(shell, "const needsRestart = ")
     older = stmt(shell, "const olderServer = ")
-    raised = python_codes()
+    raised_in: dict = {}
+    raised = python_codes(raised_in)
+    # a failure here names what differs and the file that raised it, as the checkout stands when the area runs: a code
+    # a file raises that errors.CODES lacks is the likeliest, and it is read from the tree, not from a run's timing
+    # (flakes, 19 December 2026, idg-7h8b: the area passed 21 of 21 under a load average of 17 to 150)
+    wanted = set(tested) | {"no_endpoint"}
+    differs = {"raised, not in CODES": {c: raised_in.get(c) for c in sorted(raised - set(errors.CODES))},
+               "tested or no_endpoint, not in CODES": {c: tested.get(c) for c in sorted(wanted - set(errors.CODES))},
+               "tested or no_endpoint, not raised": sorted(wanted - raised),
+               "unknown_op, board_changed_outside, file_not_held not all tested":
+                   sorted({"unknown_op", "board_changed_outside", "file_not_held"} - set(tested)),
+               "needsRestart or olderServer lacks no_endpoint":
+                   not ("refusedAs(err, 'no_endpoint')" in needs and "code: 'no_endpoint'" in older)}
     check("307: every code the page tests is one of errors.CODES and raised by the server: needsRestart's no_endpoint, "
           "and unknown_op, board_changed_outside and file_not_held",
           {"unknown_op", "board_changed_outside", "file_not_held"} <= set(tested)
           and "refusedAs(err, 'no_endpoint')" in needs and "code: 'no_endpoint'" in older
           and set(tested) | {"no_endpoint"} <= set(errors.CODES) and set(tested) | {"no_endpoint"} <= raised
-          and raised <= set(errors.CODES), f"{sorted(tested)} {sorted(raised)}")
+          and raised <= set(errors.CODES), f"{sorted(tested)} {sorted(raised)} {differs}")
     words_test = re.compile(r"""\b(?:err|e|error|exc)\.message\)?\s*(?:===|!==|==|!=)|\.message[^;\n]*?\.(?:includes|startsWith|endsWith|indexOf|match)\(""")
     deciding = [f"{n}: {m.group(0)}" for n, code in scripts.items() for m in words_test.finditer(code)]
     english = re.compile(r"""\bto:\s*'(?:PETs|GETs|LPETs|LGETs|Trajectories|Experiential statements)'|"""
