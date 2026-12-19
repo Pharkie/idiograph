@@ -131,6 +131,15 @@ def test_timepoint_boards(scratch):
         idiograph_routes.api_add_transcripts({"op": "add", "root": root_id, "files": [
             row("midsummer.txt", T2_TEXT, "Wren", "Midsummer", timepoint=2)]})
         book = garden / "P1 - Wren" / "P1 Wren - EN & ES.xlsx"
+        progress = rounds_mod.progress_path(book)
+        initial_progress = progress.read_bytes()
+        try:
+            progress.write_bytes(b"{torn")
+            check("235: a legacy workbook with no issued ES references still offers a progress reset",
+                  "_Archive" in refused("/api/open", {"path": str(book)})
+                  and call("/api/progress-aside", {"workbook": str(book), "dry_run": True})["unreadable"])
+        finally:
+            progress.write_bytes(initial_progress)
         r1, r2 = said_rows(book, "Before"), said_rows(book, "Midsummer")
         wb_mod.save_turn(book, "Before", r1[0], "Expecting order\nTrusting the packet", "", "")
         wb_mod.save_turn(book, "Before", r1[1], "Not yet inside the shed", "", "I had not looked inside it yet.")
@@ -218,6 +227,9 @@ def test_timepoint_boards(scratch):
         # A torn progress file no longer establishes which sheets belong to each timepoint.
         progress = rounds_mod.progress_path(book)
         good_progress = progress.read_bytes()
+        check("235: readable indexed later progress is still refused as already readable on both reset routes",
+              all("reads fine" in refused("/api/progress-aside", {"workbook": str(book), "dry_run": dry})
+                  for dry in (True, False)))
         progress.write_bytes(b'{"version": 1, "sheet_timepoints":')
         try:
             held = {f: f.read_bytes() for f in (progress, t1_file, t2_file, lfile)}
@@ -232,6 +244,18 @@ def test_timepoint_boards(scratch):
                       for problem in problems), str(problems))
             check("235: the refusal preserves progress and both kinds of boards byte for byte",
                   all(f.read_bytes() == content for f, content in held.items()))
+            before_reset = tree(book.parent)
+            problems = [
+                refused("/api/open", {"path": str(book)}),
+                refused("/api/progress-aside", {"workbook": str(book), "dry_run": True}),
+                refused("/api/progress-aside", {"workbook": str(book)}),
+            ]
+            check("235: an indexed later interview refuses ES opening and both forms of progress reset, "
+                  "with matching-progress restore guidance",
+                  all("Restore the matching progress file" in problem and "_Archive" not in problem
+                      for problem in problems), str(problems))
+            check("235: refusing both forms of reset leaves the participant's files byte for byte",
+                  tree(book.parent) == before_reset)
             project_problem = refused("/api/gets", {"workbook": str(book)})
             check("235: an unreadable participant's progress does not refuse the project's LGETs opening",
                   project_problem == "answered", project_problem)

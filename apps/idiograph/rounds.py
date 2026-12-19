@@ -142,6 +142,16 @@ def fresh_progress() -> dict:
     return data
 
 
+def progress_problem(workbook: Path) -> WorkbookError:
+    """Offer a reset only when it would preserve the numbered interviews."""
+    import workbook as wb_mod
+    try:
+        wb_mod.guard_es_progress_reset(workbook)
+    except WorkbookError as exc:
+        return exc
+    return unreadable(progress_path(workbook))
+
+
 def load_progress(workbook: Path) -> dict:
     path = progress_path(workbook)
     if not path.exists():
@@ -152,9 +162,9 @@ def load_progress(workbook: Path) -> dict:
         except (ValueError, OSError):
             # a file that is there and will not read is refused, never taken for an empty one (idg-a4v), with the
             # way past it named (idg-3me)
-            raise unreadable(path)
+            raise progress_problem(workbook)
         if not isinstance(data, dict):
-            raise unreadable(path)
+            raise progress_problem(workbook)
     else:
         data = {}
     for key, value in fresh_progress().items():
@@ -194,6 +204,8 @@ def put_aside(workbook: Path) -> Path:
         raise WorkbookError(i18n.t("server.progress_aside_none", name=path.name)) from None
     except OSError:
         raise WorkbookError(i18n.t("server.progress_aside_not_kept", name=path.name)) from None
+    import workbook as wb_mod
+    wb_mod.guard_es_progress_reset(workbook)
     archive = Path(workbook).parent / "_Archive"
     archive.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M")

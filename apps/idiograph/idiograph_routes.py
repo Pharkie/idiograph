@@ -10330,7 +10330,7 @@ def api_complete(body: dict) -> dict:
         try:
             at = rounds_mod.complete_at_timepoint(rounds_mod.read_raw(path), timepoint)
         except (ValueError, OSError):
-            raise rounds_mod.unreadable(rounds_mod.progress_path(path)) from None
+            raise rounds_mod.progress_problem(path) from None
         return {"complete": at, "changed": (at is None) == (op == "mark"), "dry_run": True,
                 "timepoint": timepoint}
     # the project's lock first, then the case's, as `writing` takes them, so the History line is under it too
@@ -10340,7 +10340,7 @@ def api_complete(body: dict) -> dict:
             was = rounds_mod.complete_at_timepoint(rounds_mod.read_raw(path), timepoint)
             at = rounds_mod.set_complete(path, op == "mark", timepoint)
         except (ValueError, OSError):
-            raise rounds_mod.unreadable(rounds_mod.progress_path(path)) from None
+            raise rounds_mod.progress_problem(path) from None
         if root is not None and (was is None) == (op == "mark"):
             # the project's History (projhistory, 2 November 2026): a mark that changes nothing writes none
             hist_mod.record(root, "participant complete", [complete_said(path, op, timepoint, was)],
@@ -10368,6 +10368,7 @@ def api_progress_aside(body: dict) -> dict:
                 raise WorkbookError(i18n.t("server.progress_aside_readable", name=here.name))
         except (ValueError, OSError):
             pass
+        wb_mod.guard_es_progress_reset(path)
         return {"file": here.name, "dry_run": True, "unreadable": True}
     root = project_root(path)
     with writing(root=root, books=[path]) if root is not None else writing(path):

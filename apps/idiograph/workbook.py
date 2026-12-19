@@ -1546,11 +1546,12 @@ def reconcile_es(scope, current):
             live[key] = new_reference(scope, digest)
 
 
-def es_timepoints(path, state, sheets):
+def es_timepoints(path, state, sheets, *, placement=None):
     """A lost progress file must not silently turn a later interview into T1.
     Check surviving sheets only. Never infer assignments from retired numbers."""
     import themes
-    placement = themes.placed_sheets(path)
+    if placement is None:
+        placement = themes.placed_sheets(path)
     present = set(sheets)
     for point, scope in state.items():
         for key in scope["live"]:
@@ -1558,6 +1559,23 @@ def es_timepoints(path, state, sheets):
             if sheet in present and placement.get(sheet, 1) != int(point):
                 raise WorkbookError(i18n.t("server.es_timepoints_changed"))
     return placement
+
+
+def guard_es_progress_reset(path):
+    """Refuse a fresh progress file if it would relabel surviving indexed interviews."""
+    if not _uses_references(path):
+        return
+    try:
+        book = openpyxl.load_workbook(whole(path), read_only=True)
+    except WorkbookError:
+        raise
+    except Exception:
+        # A damaged workbook cannot establish that resetting progress is safe.
+        raise WorkbookError(i18n.t("server.es_timepoints_changed")) from None
+    try:
+        es_timepoints(path, es_index(book), book.sheetnames, placement={})
+    finally:
+        book.close()
 
 
 def indexed_statements(book, path, *, floors=None):

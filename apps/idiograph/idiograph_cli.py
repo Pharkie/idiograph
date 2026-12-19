@@ -475,6 +475,10 @@ def cmd_cases(p: Project, args) -> tuple:
         sick = None if lost is not None else wb_mod.damaged_line(book)
         # a progress file that will not read, named in the row and not left as no progress (idg-3me)
         torn_progress = rounds_mod.is_unreadable(book)
+        if torn_progress:
+            problem = rounds_mod.progress_problem(book)
+            guidance = (i18n.t("cli.cases.progress_unreadable", name=rounds_mod.progress_path(book).name)
+                        if problem.code == "progress_unreadable" else str(problem))
         if torn_progress and tps is None and routes.longitudinal(p.info["timepoints"]):
             # the timepoints kept, each with no count, since where each sheet stands is in the file that will not read
             tps = [dict(t, sheets=[], done=None, total=None, complete=None, state="unreadable")
@@ -487,7 +491,7 @@ def cmd_cases(p: Project, args) -> tuple:
                      "statements_complete": rounds_mod.complete_of(book), "pets_complete": themes.complete_of(data),
                      # how far each stage is decided, as Home draws it, the researcher's own marks beside (dashcounts)
                      "progress": ({"unreadable": True} if torn_progress else routes.participant_progress(book, p.info.get("method", "ipa"))),
-                     **({"progress_unreadable": i18n.t("cli.cases.progress_unreadable", name=rounds_mod.progress_path(book).name)} if torn_progress else {}),
+                     **({"progress_unreadable": guidance} if torn_progress else {}),
                      "current": next((x["name"] for x in boards if x["current"]), None), "boards": boards,
                      **({"timepoints": [timepoint_entry(t) for t in tps]} if tps else {}),
                      **({"unread": unread} if unread else {})})
