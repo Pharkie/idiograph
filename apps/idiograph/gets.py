@@ -68,7 +68,7 @@ import formats
 import i18n
 import locks
 import themes
-from workbook import (WorkbookError, torn_line, no_quote, note_written, time_span, timecode, timecodes_at, timecodes_for,
+from workbook import (WorkbookError, damaged_line, no_quote, note_written, time_span, timecode, timecodes_at, timecodes_for,
                       written_here)
 
 FILE = "idiograph-gets.json"
@@ -5322,7 +5322,7 @@ def book_turns(book):
         try:
             return [t for t in themes.transcript_turns(Path(book)) if f"T{t['at']}" == at]
         except (WorkbookError, OSError):
-            line = torn_line(Path(book))
+            line = damaged_line(Path(book))
             if line:
                 raise WorkbookError(line) from None
             return []

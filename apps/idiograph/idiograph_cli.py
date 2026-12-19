@@ -472,7 +472,7 @@ def cmd_cases(p: Project, args) -> tuple:
         person = routes.person_of(p.root, people, b["case"])
         # their own workbook missing, copies or another workbook in its place, which every read and write refuses
         lost = wb_mod.displaced(book)
-        sick = None if lost is not None else wb_mod.torn_line(book)
+        sick = None if lost is not None else wb_mod.damaged_line(book)
         # a progress file that will not read, named in the row and not left as no progress (idg-3me)
         torn_progress = rounds_mod.is_unreadable(book)
         if torn_progress and tps is None and routes.longitudinal(p.info["timepoints"]):
@@ -10387,7 +10387,7 @@ def cmd_validate(p: Project, args) -> tuple:
         if lost is not None:
             problems.append(wb_mod.displaced_said(lost))
         # their workbook torn by a save cut off, a copy of its old bytes beside it: the line that names the copy (idg-ciic)
-        sick = wb_mod.torn_line(book) if lost is None else None
+        sick = wb_mod.damaged_line(book) if lost is None else None
         if sick:
             problems.append(sick)
         for path, name, word in ((rounds_mod.progress_path(book), "progress", i18n.t("cli.validate.progress_file")),

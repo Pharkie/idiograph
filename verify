@@ -2299,22 +2299,28 @@ def commit_main(argv: list[str]) -> int:
     # Standalone commits and ./land acquire the same directory before waiting for the snapshot lock.
     if os.environ.get("IDIOGRAPH_LAND_PID"):
         try:
-            holder = owner.read_text()
+            holder = owner.read_bytes()  # bytes: a message with a byte no encoding reads is in the stamp
         except OSError:
-            holder = ""
-        if os.environ["IDIOGRAPH_LAND_PID"] != parent or not holder.startswith(f"land pid={parent} "):
+            holder = b""
+        if os.environ["IDIOGRAPH_LAND_PID"] != parent or not holder.startswith(f"land pid={parent} ".encode("ascii")):
             return commit_verdict(False, reason="landing-locked")
         return commit_wait(argv)
+    # Bytes both ways: a text-mode write is \r\n on Windows, so it never read back as the stamp and the lock was kept.
+    # Built before the folder is made, so nothing stands between the mkdir and the try.
+    stamp = f"commit pid={os.getpid()} {time.ctime()}\n".encode("utf-8", "surrogateescape")
     try:
         landing.mkdir(parents=True)
     except FileExistsError:
         return commit_verdict(False, reason="landing-locked")
-    stamp = f"commit pid={os.getpid()} {time.ctime()}\n"
     try:
-        owner.write_text(stamp)
+        owner.write_bytes(stamp)
         return commit_wait(argv)
     finally:
-        if owner.exists() and owner.read_text() == stamp:
+        try:  # read at once, with no look first
+            held = owner.read_bytes()
+        except OSError:
+            held = None
+        if held == stamp:
             owner.unlink()
             landing.rmdir()
 
@@ -2391,7 +2397,7 @@ def commit_locked(messages: list[str], paths: list[str], work: Path) -> int:
 
     code, out, err = git_run("write-tree", env=env)
     tree = out.decode().strip()
-    message = git_run("stripspace", stdin="\n\n".join(messages).encode())[1]
+    message = git_run("stripspace", stdin="\n\n".join(messages).encode("utf-8", "surrogateescape"))[1]
     code2, out2, err2 = git_run("commit-tree", tree, "-p", old, "-F", "-", stdin=message)
     new = out2.decode().strip()
     if code != 0 or code2 != 0 or not new:

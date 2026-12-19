@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import zipfile
 from collections import Counter
@@ -269,6 +270,60 @@ def test_qdpx_export(scratch):
           done.get("counts", {}).get("recordings") == 1 and len(copied) == 1 and copied[0].read_bytes() == sent.read_bytes()
           and [p["seconds"] for p in passages_of(book_of(root, "Juno"))] == [p["seconds"] for p in passages_of(book_of(back, "Juno"))],
           str(done)[:300] + str(copied))
+
+    # idg-b8xh: a read-only offset file where the import puts the recording's offset is said in one plain line on Windows (forced
+    # here), the import taking back what it made; on Mac and Linux, where a file is put over a read-only one, it goes through
+    import audio as audio_mod
+    import stat as stat_mod
+    from unittest import mock
+
+    def import_over_read_only(force: bool):
+        ro_back = empty("a340-rec-ro", "ipa")
+        run(root, "project", "export-qdpx", "--to", str(ro_back / "Imports" / "trip.qdpx"), "--json", "--recordings")
+        code, dry, err = run(ro_back, "qdpx", "Imports/trip.qdpx", "--dry-run", "--json")
+        spec = ",".join(f"{x['source']}={x['name'].split(' - ')[0]}" for x in dry.get("sources", []))
+        before_tree = {k: v for k, v in tree(ro_back).items() if not k.startswith("Imports/")}
+        real_write = audio_mod.write_offset
+
+        def staged(folder, seconds):
+            held = Path(folder) / audio_mod.OFFSET_FILE
+            held.write_text('{"offset": 9}\n', encoding="utf-8")
+            held.chmod(stat_mod.S_IREAD)
+            try:
+                return real_write(folder, seconds)
+            finally:
+                # writable again before the import's rollback runs, which on Windows cannot take a read-only file away
+                if held.exists():
+                    held.chmod(stat_mod.S_IREAD | stat_mod.S_IWRITE)
+
+        real_unlink = os.unlink
+
+        def windows_unlink(name, *a, dir_fd=None, **k):
+            # Windows takes no read-only file away, forced here with the rest of Windows (review 2 of idg-b8xh)
+            if force:
+                try:
+                    os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                    held_ro = not os.access(name, os.W_OK, dir_fd=dir_fd)
+                except OSError:
+                    held_ro = False
+                if held_ro:
+                    raise PermissionError(13, "Permission denied", str(name))
+            return real_unlink(name, *a, dir_fd=dir_fd, **k)
+        with mock.patch.object(audio_mod, "write_offset", staged), mock.patch.object(audio_mod, "REPLACE_NEEDS_WRITABLE_TARGET", force), \
+                mock.patch.object(os, "unlink", windows_unlink), mock.patch.object(os, "remove", windows_unlink):
+            code, made, err = run(ro_back, "qdpx", "Imports/trip.qdpx", "--sources", spec, "--show", "--pets", "--note", "x", "--json")
+        after_tree = {k: v for k, v in tree(ro_back).items() if not k.startswith("Imports/")}
+        read_only_left = [str(q) for q in ro_back.rglob("*") if q.is_file() and not os.access(q, os.W_OK)]
+        return code, f"{err} {made}", before_tree == after_tree and not read_only_left, len(list(ro_back.glob("P* - Juno")))
+
+    ro_code, ro_err, ro_same, ro_cases = import_over_read_only(True)
+    check("340: with Windows forced, an import whose recording's offset meets a read-only offset file is refused in the one plain "
+          "line and takes back what it made", ro_code != 0 and "could not be saved" in ro_err and ro_same and ro_cases == 0,
+          f"{ro_code} {ro_err[:300]} {ro_same} {ro_cases}")
+    ok_code, ok_err, ok_same, ok_cases = import_over_read_only(False)
+    check("340: and with nothing forced the same import goes through on Mac and Linux, refused only on Windows",
+          (ok_code == 0 and ok_cases == 1) if os.name != "nt" else (ok_code != 0 and "could not be saved" in ok_err),
+          f"{ok_code} {ok_err[:300]} {ok_cases}")
 
     # ── the MCP tool, on the same function
     agent_out = scratch / "a340-mcp"

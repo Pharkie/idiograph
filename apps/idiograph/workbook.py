@@ -29,6 +29,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import time
 import zipfile
 import zlib
@@ -92,11 +93,21 @@ def lock_file(path: Path) -> Path:
     return path.with_name("~$" + path.name)
 
 
-def guard_lock(path: Path) -> None:
+def guard_excel(path: Path) -> None:
+    """Refused while Excel holds the workbook open (its `~$` lock file), and nothing else: for a call that puts other
+    bytes in the workbook's place whole (Reset demo, a demo shipped again), which must not refuse a workbook that is
+    damaged or torn, since putting good bytes over it is what mends it (tornfollow3, train 429's area 427)."""
     lock = lock_file(path)
     if lock.exists():
         raise WorkbookError(i18n.t("server.open_excel_close_excel_first_2", name=Path(path).name))
-    # a workbook a save left torn, its old bytes kept beside it, is refused here too (idg-ect)
+
+
+def guard_lock(path: Path) -> None:
+    """`guard_excel`, and a workbook that will not read refused in its line (`refuse_torn`): for a reader and a
+    writer that changes the workbook in place, never for one that replaces it whole."""
+    guard_excel(path)
+    # a workbook a save left torn, its old bytes kept beside it, is refused here too (idg-ect), and a case's own
+    # workbook damaged with no copy (idg-1smm)
     refuse_torn(path)
 
 
@@ -1026,11 +1037,43 @@ RECOVERY = "idiograph-recovery"
 
 
 def is_whole(data: bytes) -> bool:
-    """Whether `data` is a zip whose every member passes its CRC, as a whole workbook is."""
+    """Whether `data` is a zip whose every member passes its CRC, as a whole workbook is. Any failure of the test is
+    not whole, never an error out of the caller: a damaged flag bit makes `testzip` raise RuntimeError (encrypted)
+    and an unknown compression method NotImplementedError, and a listing that asks this of every workbook would
+    otherwise fail for the whole project (tornfollow review 2)."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             return z.testzip() is None
-    except (zipfile.BadZipFile, OSError, EOFError, ValueError, zlib.error):
+    except ZIP_FAILS:
+        return False
+
+
+# what a damaged zip raises when it is opened or a member read: a damaged flag bit (encrypted) RuntimeError, an unknown
+# compression method NotImplementedError, the rest the zip's own and the decompressor's
+ZIP_FAILS = (zipfile.BadZipFile, OSError, EOFError, ValueError, zlib.error, RuntimeError, NotImplementedError, KeyError,
+             IndexError, struct.error)
+
+# the members of a workbook its readers open (openpyxl, and the search's own read): a bad CRC in any other, docProps/app.xml,
+# a thumbnail or the printer settings, leaves every word readable, and the next save writes the zip whole again
+# (tornfollow review 3)
+READ_MEMBERS = ("[Content_Types].xml", "_rels/", "xl/", "docProps/core.xml", "docProps/custom.xml")
+NOT_READ = ("xl/printerSettings/",)
+
+
+def reads_whole(data: bytes) -> bool:
+    """Whether `data` is a zip whose members the readers open all pass their CRC (`READ_MEMBERS`), the test for a
+    case's own workbook with no copy of its old bytes beside it: damage only in a member no reader opens refuses
+    nothing. Never raises."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for info in z.infolist():
+                name = info.filename
+                if name.startswith(READ_MEMBERS) and not name.startswith(NOT_READ) and not info.is_dir():
+                    with z.open(info) as member:
+                        while member.read(1 << 20):
+                            pass
+        return True
+    except ZIP_FAILS:
         return False
 
 
@@ -1082,14 +1125,24 @@ def another_writer(lock: Path) -> bool:
 
 
 def refuse_torn(path: Path, data: bytes | None = None, wait: bool = True) -> None:
-    """A workbook that is not a whole zip, with a recovery copy beside it, is refused in one line naming the copy.
-    Costs one folder look when there is no copy, which is every time but after a save that did not end. While another
+    """A workbook that is not a whole zip, with a recovery copy beside it, is refused in one line naming the copy, and
+    a case's own workbook that is not whole with no copy beside it (damaged outside Idiograph, or its copy cleared) in
+    the line `recovery_error` gives for it, so every reader that opens a participant's workbook gives that line, never
+    the zip's own error (idg-1smm, tornfollow review 2). While another
     writer holds the case's lock the bytes may be a save half done, so they are read again until whole, up to
     `locks.WAIT`, and then refused as busy, never as damaged (review, 16 December 2026): a reader told to copy the old
     file over one still being saved would throw that save away. `wait` False takes `data` as already waited for."""
     path = Path(path)
     if not recovery_files(path):
-        return
+        # with no copy, only a case's own workbook is looked at, by its bytes' CRCs, remembered while the file and
+        # the bytes stay the same (`seen_whole`), so a reader pays one look in the folder and one stat (idg-1smm)
+        if not own_workbook(path):
+            return
+        if data is None and seen_whole(path) is not False:
+            return
+        test = READ
+    else:
+        test = EVERY
     lock = case_lock(path)
     limit = time.monotonic() + locks.WAIT
     while True:
@@ -1098,7 +1151,7 @@ def refuse_torn(path: Path, data: bytes | None = None, wait: bool = True) -> Non
                 data = path.read_bytes()
             except OSError:
                 return
-        if is_whole(data):
+        if whole_bytes(data, test):
             return
         if not another_writer(lock):
             raise recovery_error(path)
@@ -1122,10 +1175,101 @@ def torn_line(path: Path) -> str | None:
     return None if is_whole(data) else str(recovery_error(path))
 
 
+def own_workbook(path: Path) -> bool:
+    """Whether `path` is a case's own workbook: one its `Working/` folder holds a progress or themes file for by its
+    stem (`OWN_TAILS`), and not a raw source in its `Source/` folder, so an Excel file that is none of a case's is
+    never taken for one."""
+    path = Path(path)
+    if path.parent.name == "Source":
+        return False
+    folder = case_folder(path) / "Working"
+    return any((folder / f"{path.stem}{tail}").exists() for tail in OWN_TAILS)
+
+
+# whether a workbook was whole when last looked at, by the file's inode, change time, time and size, so a listing or
+# a reader that asks for the same workbook again does not read and test the same bytes again (`seen_whole`); and by
+# the bytes' own length and CRC for a reader that has read them already (`whole_bytes`)
+WHOLE_SEEN: dict = {}
+BYTES_SEEN: dict = {}
+SEEN_MOST = 256
+# the two tests: every member's CRC (`is_whole`, a workbook with a copy beside it), or the members the readers open
+# (`reads_whole`, a case's own workbook with no copy)
+EVERY, READ = "every", "read"
+
+
+def whole_bytes(data: bytes, test: str = EVERY) -> bool:
+    """`is_whole(data)`, or `reads_whole` for `READ`, remembered by the bytes' length and CRC-32. The verdict is
+    returned from a local, so another thread's clearing of the memory between the store and the return is no
+    KeyError (tornfollow review 3)."""
+    key = (test, len(data), zlib.crc32(data))
+    verdict = BYTES_SEEN.get(key)
+    if verdict is None:
+        verdict = reads_whole(data) if test == READ else is_whole(data)
+        if len(BYTES_SEEN) > SEEN_MOST:
+            BYTES_SEEN.clear()
+        BYTES_SEEN[key] = verdict
+    return verdict
+
+
+def seen_whole(path: Path) -> bool | None:
+    """Whether the members of the workbook at `path` its readers open are whole (`reads_whole`), remembered while its inode, change time, time and size stay the same
+    (a copy put over it with its time kept still changes the change time); None when it cannot be read."""
+    path = Path(path)
+    try:
+        seen = path.stat()
+        mark = (seen.st_ino, seen.st_ctime_ns, seen.st_mtime_ns, seen.st_size)
+        held = WHOLE_SEEN.get(str(path))
+        if held is not None and held[0] == mark:
+            return held[1]
+        data = path.read_bytes()
+        verdict = whole_bytes(data, READ)
+        after = path.stat()
+    except OSError:
+        return None
+    if (after.st_ino, after.st_ctime_ns, after.st_mtime_ns, after.st_size) == mark:
+        if len(WHOLE_SEEN) > SEEN_MOST:
+            WHOLE_SEEN.clear()
+        WHOLE_SEEN[str(path)] = (mark, verdict)
+    return verdict
+
+
+def damaged_line(path: Path) -> str | None:
+    """`torn_line`, and also the line for a case's own workbook (`own_workbook`) that is not whole with no copy of its
+    old bytes beside it, damaged outside Idiograph or its copy cleared (idg-1smm): `recovery_error`'s line, so the
+    participant stays listed on Home and for agents and every read and send refuses it in those words (`refuse_torn`
+    gives the same line). None for a whole workbook, one not there or unreadable, and while another writer holds the
+    case's lock. Never raises."""
+    path = Path(path)
+    line = torn_line(path)
+    if line or recovery_files(path):
+        return line
+    if not own_workbook(path) or another_writer(case_lock(path)):
+        return None
+    return None if seen_whole(path) is not False else str(recovery_error(path))
+
+
 def checked(path: Path) -> Path:
     """`path`, after `refuse_torn`: for the readers that open a workbook by its path."""
     refuse_torn(path)
     return path
+
+
+def refuse_unreadable(path: Path) -> None:
+    """A workbook that is not a whole zip refused in the line `recovery_error` gives, whether or not a copy of its old
+    bytes stands beside it (idg-1smm): for a reader whose own read of it came back holding nothing and said nothing,
+    so a workbook damaged outside Idiograph, or whose copy was cleared, is not taken for one with nothing in it.
+    Nothing when the file is whole or not there. While another writer holds the case's lock the bytes may be a save
+    half done, and the refusal is the busy line, never damage (`refuse_torn`)."""
+    path = Path(path)
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return
+    if whole_bytes(data, EVERY if recovery_files(path) else READ):
+        return
+    if another_writer(case_lock(path)):
+        raise WorkbookError(i18n.t("errors.another_write_these_files_under"), code="busy")
+    raise recovery_error(path)
 
 
 def free_room(path: Path, size: int) -> None:

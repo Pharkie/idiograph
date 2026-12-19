@@ -14,6 +14,7 @@ import contextlib
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import signal
@@ -216,22 +217,40 @@ def main():
         require(args.message.strip(), "provide a commit message")
         patch = args.patch.read_bytes()
         LOCK.parent.mkdir(exist_ok=True)
-        stamp = f"land pid={os.getpid()} {time.ctime()} {args.patch.name} {args.message.splitlines()[0] if args.message else ''}\n"
+        # A per-run nonce follows the pid in the stamp (./verify reads it for "land pid=<parent> ") and names a file of its
+        # own in the lock folder: that file, which no other land's folder holds, is what says the folder is ours, however
+        # the owner file stands (empty from a write that failed, gone, or another land's).
+        nonce = secrets.token_hex(8)
+        ours = LOCK / f"held-{nonce}"
+        stamp = f"land pid={os.getpid()} nonce={nonce} {time.ctime()} {args.patch.name} {args.message.splitlines()[0] if args.message else ''}\n"
         stamp_bytes = stamp.encode("utf-8", "surrogateescape")  # once, before it is used: a stamp that will not encode keeps no lock
+        marked = []  # filled once `ours` is made
         CRITICAL.append("lock")  # a stop as the folder is made waits until the finally below is sure to let it go
         try:
             LOCK.mkdir()
         except FileExistsError:
             CRITICAL.clear()  # the lock was never ours: a stop met here is no stop "while land took the lock"
             DEFERRED.clear()
-            raise ValueError("landing busy: " + (owner.read_text().strip() if owner.exists() else str(LOCK)))
+            try:  # read at once, with no look first: the other land may let go between a look and a read
+                holder = owner.read_bytes().decode("utf-8", "replace").strip()
+            except OSError:
+                holder = ""
+            raise ValueError("landing busy: " + (holder or str(LOCK)))
+        except OSError:
+            CRITICAL.clear()  # not made at all (a read-only folder, a full disk): no lock was taken, so no stop came as it was
+            DEFERRED.clear()
+            raise
         held = True  # ours from here: set at once after mkdir, so the lock is let go whatever the owner file holds
         try:
+            # `ours` is made, and that it was made recorded, while a stop is still put off: a stop between the two kept
+            # the folder, now holding `ours`, with nothing to say it was ours (gatenits round 2's review).
+            ours.write_bytes(b"")
+            marked.append(1)
             CRITICAL.clear()
             if DEFERRED:
                 ignore_signals()
                 raise KeyboardInterrupt  # the stop that came while the lock was taken
-            owner.write_bytes(stamp_bytes)  # bytes, so the prefix test below holds on Windows too
+            owner.write_bytes(stamp_bytes)
             with tempfile.TemporaryDirectory(dir=LOCK.parent) as folder:
                 try:
                     head = run(patch, args.message, Path(folder) / "index")
@@ -250,13 +269,22 @@ def main():
                 ignore_signals()
             CRITICAL.clear()
             if held:
-                # Only our own lock is let go. A land whose lock was removed by hand must not remove the folder another
-                # land has made since: its owner file is not our stamp (a half-written stamp is a prefix of ours, an empty one too).
-                # A release that fails is not silent: it is a RED with its reason.
-                text = owner.read_bytes() if owner.exists() else b""
-                if stamp_bytes.startswith(text):
+                # Only our own lock is let go: the folder holds our file `held-<nonce>` (no other land's does), whatever
+                # the owner file holds or whether it is there, and a write of `ours` that made the file and then failed
+                # counts too. A release of it that fails is not silent: it is a RED with its reason. A land whose lock
+                # was removed by hand after `ours` was made finds no such file and leaves the folder another land has
+                # made since. Only if `ours` was never made (nothing else was written then) is the folder taken for ours
+                # by being empty: `rmdir` cannot remove one that holds anything, so its failure (another land's folder,
+                # or one gone) is left unsaid and the RED keeps the reason `ours` was not made. One race stays open, and
+                # needs a hand removal: in the moment after another land's mkdir and before its own `held-*` file, that
+                # bare `rmdir` would remove its empty folder.
+                if ours.exists():
                     owner.unlink(missing_ok=True)
+                    ours.unlink(missing_ok=True)
                     with contextlib.suppress(FileNotFoundError):  # a lock removed by hand leaves a pushed land GREEN
+                        LOCK.rmdir()
+                elif not marked:
+                    with contextlib.suppress(OSError):
                         LOCK.rmdir()
     except (ValueError, OSError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
         print(f"LAND: RED {exc}")

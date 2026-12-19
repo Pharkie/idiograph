@@ -644,9 +644,10 @@ def test_outside_check():
             check("498: a finding fails, printing its rule, file, line and fingerprint and never the secret",
                   run.out[0].status == "FAIL" and "generic-api-key" in run.out[0].detail and "abc:x.py:generic-api-key:3" in run.out[0].detail
                   and "REDACTED" not in run.out[0].detail, run.out[0].detail)
-            run = run_of(oc, FakeFetcher(oc, {}))
-            oc.check_secrets(run, str(stub), logs=False, source=str(work / "no-such-repo"))
-            check("498: a clone that fails is UNCHECKED, not a leak", run.out[0].status == "UNCHECKED", run.out[0].line())
+        # the clone fails before any scanner starts, so any program `which` finds will do, on Windows too (gatenits, idg-ngli nit 9)
+        run = run_of(oc, FakeFetcher(oc, {}))
+        oc.check_secrets(run, sys.executable, logs=False, source=str(work / "no-such-repo"))
+        check("498: a clone that fails is UNCHECKED, not a leak", run.out[0].status == "UNCHECKED", run.out[0].line())
         real = shutil.which("gitleaks")
         if real:
             # a real gitleaks on a repository holding a made-up key: it fails and prints a fingerprint; with that

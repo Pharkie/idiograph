@@ -11,8 +11,8 @@ byte what the old way writes.
 What is checked, on two copies of the longitudinal demo as a fresh clone fills it, each worked on as a project of its
 own with the clock and the History's ids frozen alike and each file it writes given a time of its own (`Stamped`,
 so Windows's coarse clock reads as the Mac's, and every reading taking the file's sha as Windows's does of a file just
-written, whatever the time since), one the new way and one with the old way put back: the same
-series of writes, the app's statement edit on a board (a statement in an LGET at the last timepoint, one at the first,
+written, whatever the time since, and once more with the platform's own marks where they keep no sha), one the new way
+and one with the old way put back: the same series of writes, the app's statement edit on a board (a statement in an LGET at the last timepoint, one at the first,
 the same words again, one just added and so in no LGET), the agents' `turn write` (reworded in place, a statement
 added, the passage's statements moved, the added one removed) and the statements screen's save, on a participant
 whose LGETs copy stands as its files do and one whose LPETs copy does, leaves every file of the two projects the same
@@ -199,20 +199,22 @@ class Stamped:
     keeps the file's sha with its time and size, in a case's `seen` (`gets.seen_of`) and a restore point's marks
     (`agent_changes.tracked`), the time since read off the real clock, which no series can freeze alike: on Windows
     Nell's themes file, written in one step, was read in the next within 2 s of its write the new way and past it the
-    old, which does more work, so the new way's LPETs copy kept its sha and the old way's did not, and the LPETs file,
+    old (the logs do not show why, the two runs took about the same time), so the new way's LPETs copy kept its sha and the old way's did not, and the LPETs file,
     its copy in the restore point and the run file differed at every step after (CI run 50377935149, 18 December; on
     the Mac the same reading comes about 0.45 s after the write, both ways). So
     the series runs with the coarse marks on, on every system, and every reading counts as within a tick, each mark
-    kept with its sha whenever it is read; `late` puts the readings' clock that far on, as a slower run's would be,
-    which then changes nothing. Put back as they were on leaving."""
+    kept with its sha whenever it is read. And where the platform's own marks are not coarse (the Mac and Linux, so
+    `file_marks.COARSE` is off) the series runs once more with `native`, which leaves `COARSE` and `TICK_NS` as the
+    platform has them, so the path no sha is kept on is compared too (on Windows a reading's time since its write
+    is the real clock's, so there is no such series). Put back as they were on leaving."""
 
     STEP = 1_000_000
     # past any time between a file's write and a reading of it, so every reading is within a tick
     EVERY_TICK = 10 ** 30
 
-    def __init__(self, late: int = 0):
+    def __init__(self, native: bool = False):
         self.last = 0
-        self.late = late
+        self.native = native
 
     def stamp(self, target) -> None:
         try:
@@ -226,19 +228,15 @@ class Stamped:
         os.utime(target, ns=(ns, ns))
 
     def __enter__(self):
-        import time
-        import types
         import agent_changes
         import gets
         import locks
         self.locks, self.changes = locks, agent_changes
         self.saved = (os.replace, locks.write_over, Path.write_text, Path.write_bytes, agent_changes.append)
-        self.marks = [(m, m.COARSE, m.TICK_NS, m.time) for m in (gets, agent_changes)]
-        # the readings' clock, `late` on from the real one, the module's own `time` otherwise
-        reading = types.SimpleNamespace(**{k: getattr(time, k) for k in dir(time) if not k.startswith("__")})
-        reading.time_ns = lambda: time.time_ns() + self.late
-        for m in (gets, agent_changes):
-            m.COARSE, m.TICK_NS, m.time = True, self.EVERY_TICK, reading
+        self.marks = [(m, m.COARSE, m.TICK_NS) for m in (gets, agent_changes)]
+        if not self.native:
+            for m in (gets, agent_changes):
+                m.COARSE, m.TICK_NS = True, self.EVERY_TICK
         real_replace, real_over, real_text, real_bytes, real_append = self.saved
         held = self
 
@@ -271,8 +269,8 @@ class Stamped:
 
     def __exit__(self, *exc):
         (os.replace, self.locks.write_over, Path.write_text, Path.write_bytes, self.changes.append) = self.saved
-        for m, coarse, tick, clock in self.marks:
-            m.COARSE, m.TICK_NS, m.time = coarse, tick, clock
+        for m, coarse, tick in self.marks:
+            m.COARSE, m.TICK_NS = coarse, tick
         return False
 
 
@@ -331,6 +329,7 @@ def test_lgets_fast(scratch: Path):
           "(lgetsfast, 16 November)")
     import agent_log
     import cli
+    import file_marks
     import gets as gets_mod
     import idiograph_routes as routes
     import server as server_mod
@@ -384,7 +383,7 @@ def test_lgets_fast(scratch: Path):
         demo = server_mod.demo_lipa_dir()
         routes.fill_demo()
 
-        def run_series(name: str, old: bool) -> tuple[dict, dict, Path]:
+        def run_series(name: str, old: bool, native: bool = False) -> tuple[dict, dict, Path]:
             root = scratch / f"lgetsfast-411-{name}"
             shutil.rmtree(root, ignore_errors=True)
             shutil.copytree(demo, root, ignore=support.leave("pristine", "source"))
@@ -398,8 +397,7 @@ def test_lgets_fast(scratch: Path):
             answers: dict = {}
             old_way(old)
             try:
-                # the old way's readings 3 s on from the new way's, as on a runner that much slower (`Stamped`)
-                with Frozen() as clock, Stamped(late=3_000_000_000 if old else 0):
+                with Frozen() as clock, Stamped(native):
                     routes.api_project({"root": str(root), "agents": True})
                     aligned(root, {"Hollis"})
 
@@ -493,10 +491,10 @@ def test_lgets_fast(scratch: Path):
         from unittest.mock import patch
         import itertools
         import workbook
-        def replay(name, old):
+        def replay(name, old, native=False):
             ids = itertools.count(1)
             with patch.object(workbook, "reference_id", side_effect=lambda: f"{next(ids):032x}"):
-                return run_series(name, old)
+                return run_series(name, old, native)
 
         new_steps, new_answers, new_root = replay("new", False)
         old_steps, old_answers, _old_root = replay("old", True)
@@ -510,6 +508,21 @@ def test_lgets_fast(scratch: Path):
               f"{differ}\n{first_difference(new_steps, old_steps)}" if differ else len(new_steps), room=4000)
         check("411: and both answer every step the same", new_answers == old_answers,
               [k for k in new_answers if new_answers[k] != old_answers.get(k)])
+
+        if not file_marks.COARSE:
+            # the platform's own marks (no sha kept), the new way against the old once more: where file times are
+            # fine, as on the Mac and Linux, this is deterministic (`Stamped`)
+            nat_new, nat_new_answers, _r = replay("native-new", False, native=True)
+            nat_old, nat_old_answers, _r = replay("native-old", True, native=True)
+            nat_differ = {k: sorted(f for f in set(v) | set(nat_old.get(k, {})) if v.get(f) != nat_old.get(k, {}).get(f))
+                          for k, v in nat_new.items()}
+            nat_differ = {k: v for k, v in nat_differ.items() if v}
+            check("411: and with the platform's own marks, which keep no sha, the same series leaves every file of the "
+                  "two projects the same after each step and both answer alike",
+                  len(nat_new) == len(nat_old) == 21 and not nat_differ and nat_new_answers == nat_old_answers,
+                  f"{nat_differ}\n{first_difference(nat_new, nat_old)}" if nat_differ
+                  else [len(nat_new), [k for k in nat_new_answers if nat_new_answers[k] != nat_old_answers.get(k)]],
+                  room=4000)
 
         names = list(new_steps)
         # the statements screen's save keeps its words to the workbook, the copies taking only a History line (see

@@ -31,6 +31,10 @@
      POST /relay/v1/operator/requests/:id/approve|decline   the operator's answer to one
      GET  /relay/v1/operator/starters        the operator's: who started each project, and when
      POST /relay/v1/operator/starters/:device/revoke        the operator's: a computer may start no more projects
+     POST /relay/v1/operator/requests/decline-waiting       the operator's: every waiting request declined, `?all=1`
+                                             or those of one UTC day, `?day=YYYY-MM-DD`
+     POST /relay/v1/operator/starters/:device/revoke-delete the operator's: a dry run listing what a computer started;
+                                             with `?confirm=1` its approval ends and every project it started is deleted
 
    Open since relayopen (18 November 2026, Adam's rulings that day): anyone with the app starts a project and no
    code is asked. Small limits keep the bill small, each named once in LIMITS below. A project made before then
@@ -383,8 +387,17 @@ async function operator(request, env, parts) {
     return json({ ok: true, approval: approvalOn(env), fields_source: 'applicant', requests: await counter(env).requests(state) });
   }
   if (parts.length === 3 && parts[1] === 'requests' && parts[2] === 'decline-waiting' && request.method === 'POST') {
-    const day = new URL(request.url).searchParams.get('day') || '';
-    const stamp = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : NaN;
+    // every waiting request in one call: those made on a UTC day (`?day=`), or all of them with `?all=1`, never both
+    const query = new URL(request.url).searchParams;
+    const day = query.get('day');
+    const all = query.get('all');
+    if (all !== null && all !== '1') return refuse(400, 'all');
+    if (all === '1') {
+      if (day !== null) return refuse(400, 'day');
+      const done = await counter(env).declineWaiting();
+      return json({ ok: true, all: true, declined: done.declined });
+    }
+    const stamp = day !== null && /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day) : NaN;
     if (!Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0, 10) !== day) return refuse(400, 'day');
     const done = await counter(env).declineWaiting(stamp / 1000);
     return json({ ok: true, day, declined: done.declined });
@@ -401,6 +414,46 @@ async function operator(request, env, parts) {
   if (parts.length === 4 && parts[1] === 'starters' && HEX32.test(parts[2]) && parts[3] === 'revoke' && request.method === 'POST') {
     const done = await counter(env).revoke(parts[2]);
     return done.ok ? json({ ok: true, device: parts[2], revoked: done.revoked }) : refuse(404, 'no starter');
+  }
+  if (parts.length === 4 && parts[1] === 'starters' && HEX32.test(parts[2]) && parts[3] === 'revoke-delete' && request.method === 'POST') {
+    /* A computer's approval ended and every project it started deleted, in one call. Without `?confirm=1` it is a dry
+       run: it lists what it would do and changes nothing. `?final=1` (with confirm) keeps no restart record, as the
+       project delete's does. The approval ends first, so no new project is begun while the others go. */
+    const query = new URL(request.url).searchParams;
+    const confirm = query.get('confirm');
+    const final = query.get('final');
+    if (confirm !== null && confirm !== '1') return refuse(400, 'confirm');
+    if (final !== null && final !== '1') return refuse(400, 'final');
+    if (final !== null && confirm === null) return refuse(400, 'final');
+    const device = parts[2];
+    const there = counter(env);
+    if (confirm === null) {
+      const found = await there.starterProjects(device);
+      if (!found.known) return refuse(404, 'no starter');
+      return json({ ok: true, dry_run: true, device, state: found.state, would_revoke: found.approved,
+        would_delete: found.projects.filter((p) => !p.starting), would_leave_busy: found.projects.filter((p) => p.starting) });
+    }
+    const revoked = await there.revoke(device);
+    const found = await there.starterProjects(device);
+    if (!revoked.ok && !found.known) return refuse(404, 'no starter');
+    const deleted = [];
+    const busy = [];
+    const failed = [];
+    for (const { project, starting } of found.projects) {
+      // a project still being made is never erased: its mailbox is made after this look and would live on with no
+      // starter linked, so it is listed busy and the next call finds it among the starts
+      if (starting) { busy.push(project); continue; }
+      try {
+        const gone = await projects(env).get(projects(env).idFromName(project)).erase(project, final === '1');
+        if (gone.busy) busy.push(project);
+        else deleted.push({ project, files: gone.files, messages: gone.messages });
+      } catch (err) {
+        console.error('relay', err && err.stack ? err.stack : String(err));
+        failed.push(project);
+      }
+    }
+    return json({ ok: true, device, revoked: revoked.revoked || 0, final: final === '1', deleted, busy, failed,
+      complete: !busy.length && !failed.length });
   }
   if (parts.length === 3 && parts[1] === 'p' && HEX32.test(parts[2]) && request.method === 'DELETE') {
     const box = projects(env).get(projects(env).idFromName(parts[2]));
@@ -1402,10 +1455,13 @@ export class Counter extends DurableObject {
     return (state ? this.sql.exec(sql, state) : this.sql.exec(sql)).toArray()
       .map((row) => ({ ...row, ...applicantFields(row) }));
   }
+  // every waiting request declined, or with `from` (Unix seconds) those made in the day from it
   declineWaiting(from) {
     this.tidy();
-    const declined = this.sql.exec("UPDATE requests SET state = 'declined', decided = ? WHERE state = 'waiting' AND at >= ? AND at < ?",
-      now(), from, from + DAY).rowsWritten;
+    const declined = from === undefined
+      ? this.sql.exec("UPDATE requests SET state = 'declined', decided = ? WHERE state = 'waiting'", now()).rowsWritten
+      : this.sql.exec("UPDATE requests SET state = 'declined', decided = ? WHERE state = 'waiting' AND at >= ? AND at < ?",
+        now(), from, from + DAY).rowsWritten;
     return { declined };
   }
   // the operator's answer to a request
@@ -1434,6 +1490,17 @@ export class Counter extends DurableObject {
       out.get(device).projects.push({ project, at });
     }
     return [...out.values()];
+  }
+  /* What one computer started, for the operator's dry run and its revoke-and-delete: whether the relay knows it, the
+     state of its newest request, how many approvals would end, and each project it started or is starting. It writes
+     nothing. */
+  starterProjects(device) {
+    this.tidy();
+    const asked = this.sql.exec('SELECT state FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];
+    const projects = this.sql.exec('SELECT project, at, 0 AS starting FROM starts WHERE device = ? UNION ALL SELECT project, at, 1 FROM starting WHERE device = ? ORDER BY at DESC',
+      device, device).toArray().map((r) => ({ project: r.project, at: r.at, starting: !!r.starting }));
+    const approved = this.sql.exec("SELECT COUNT(*) AS c FROM requests WHERE device = ? AND state = 'approved'", device).one().c;
+    return { known: !!asked || projects.length > 0, state: asked ? asked.state : 'none', approved, projects };
   }
   // a computer may start no more projects: its requests marked revoked. The projects it started stay until the operator deletes them
   revoke(device) {

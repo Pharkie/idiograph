@@ -261,7 +261,7 @@ def ship_rta(force: bool = False, demo: Path | None = None, verbose: bool = True
         raise DemoError(f"The reflexive thematic analysis demo's {there[0]} is already there. Pass --force to build it "
                         f"again.")
     for live in lives.values():
-        wb_mod.guard_lock(live)
+        wb_mod.guard_excel(live)
     pristine = rta / "pristine"
     with tempfile.TemporaryDirectory(prefix="demo-rta-built-") as tmp:
         built = build_all(Path(tmp) / FOLDER, demo)

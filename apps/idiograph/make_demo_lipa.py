@@ -671,7 +671,7 @@ def ship_lipa(force: bool = False, demo: Path | None = None, verbose: bool = Tru
     if there and not force:
         raise DemoError(f"The longitudinal demo's {there[0]} is already there. Pass --force to build it again.")
     for live in lives.values():
-        wb_mod.guard_lock(live)
+        wb_mod.guard_excel(live)
     pristine = lipa / "pristine"
     with tempfile.TemporaryDirectory(prefix="demo-lipa-built-") as tmp:
         built = build_all(Path(tmp) / FOLDER, demo)

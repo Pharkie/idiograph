@@ -387,9 +387,11 @@ def reset(pristine: Path | None = None, workbook: Path | None = None) -> dict:
     source = pristine / workbook.name
     if not source.exists():
         raise DemoError("The pristine copy of the demo is missing, so it cannot be reset.")
-    wb_mod.guard_lock(workbook)
+    wb_mod.guard_excel(workbook)
     workbook.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, workbook)
+    # a copy of the old bytes a torn save left is stale once the shipped workbook stands whole in its place
+    wb_mod.clear_recovery(workbook)
     sidecar = rounds_mod.progress_path(workbook)
     seed_file = pristine / "Working" / sidecar.name
     sidecar.parent.mkdir(parents=True, exist_ok=True)
@@ -448,7 +450,7 @@ def reset_all(pristine: Path | None = None, demo: Path | None = None) -> dict:
     if not books:
         raise DemoError("The pristine copy of the demo is missing, so it cannot be reset.")
     for book in books:
-        wb_mod.guard_lock(book)
+        wb_mod.guard_excel(book)
     for book in books:
         reset(pristine, book)
     # the GETs file and, in the thematic analysis demo, the code list, and the longitudinal demo's two
@@ -945,7 +947,7 @@ def ship_written(name: str, force: bool = False, demo: Path | None = None, verbo
     live = demo / name / f"{name}{EN_ES}"
     if live.exists() and not force:
         raise DemoError(f"{live.name} is already there. Pass --force to build it again.")
-    wb_mod.guard_lock(live)
+    wb_mod.guard_excel(live)
     with tempfile.TemporaryDirectory(prefix="demo-written-") as tmp:
         built = build_written(name, Path(tmp), demo)
         put(built, live, demo / "pristine")
@@ -1093,7 +1095,7 @@ def ship_all(force: bool = False, demo: Path | None = None, verbose: bool = True
     if there and not force:
         raise DemoError(f"{there[0]} is already there. Pass --force to build it again.")
     for live in lives.values():
-        wb_mod.guard_lock(live)
+        wb_mod.guard_excel(live)
     pristine = demo / "pristine"
     with tempfile.TemporaryDirectory(prefix="demo-built-") as tmp:
         built = build_all(Path(tmp) / "demo", demo)
@@ -1374,7 +1376,7 @@ def ship_ta(force: bool = False, demo: Path | None = None, verbose: bool = True)
     if there and not force:
         raise DemoError(f"The thematic analysis demo's {there[0]} is already there. Pass --force to build it again.")
     for live in lives.values():
-        wb_mod.guard_lock(live)
+        wb_mod.guard_excel(live)
     pristine = ta / "pristine"
     with tempfile.TemporaryDirectory(prefix="demo-ta-built-") as tmp:
         built = build_ta_all(Path(tmp) / "ta", demo)

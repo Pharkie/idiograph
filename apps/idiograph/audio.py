@@ -12,6 +12,7 @@ on its own.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -136,18 +137,27 @@ def offset_replaceable(folder: Path) -> bool:
 
 
 def write_offset(folder: Path, seconds: float) -> Path:
-    """The offset written beside a sheet's recording, through a temporary file."""
+    """The offset written beside a sheet's recording, through a temporary file (`put_offset_bytes`)."""
+    return put_offset_bytes(folder, (json.dumps({"offset": seconds}) + "\n").encode("utf-8"))
+
+
+def put_offset_bytes(folder: Path, data: bytes) -> Path:
+    """`data` made the offset file in `folder`: written whole into a temporary file beside it, then put in its place,
+    so a write that fails, at any point, leaves the file that was there whole and no temporary file behind. Refused
+    where `offset_replaceable` says the platform will not put it over the one there. Every writer of the offset file
+    but the offset card's Undo (`locks.write_over`, which keeps the old bytes the same way) goes through this."""
     folder = Path(folder)
     target = folder / OFFSET_FILE
     if not offset_replaceable(folder):
         raise PermissionError(13, "Permission denied", str(target))
     tmp = folder / f".{OFFSET_FILE}.tmp"
     try:
-        tmp.write_text(json.dumps({"offset": seconds}) + "\n", encoding="utf-8", newline="\n")
+        tmp.write_bytes(data)
         os.replace(tmp, target)
-    except OSError:
-        # a file that cannot be put over (read-only on Windows) leaves no temporary file behind
-        tmp.unlink(missing_ok=True)
+    except BaseException:
+        # a file that cannot be put over (read-only on Windows), a full disk or a stop part way leaves no temporary file
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
         raise
     return target
 

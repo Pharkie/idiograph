@@ -38,7 +38,7 @@ import i18n
 import participants as people_mod
 import themes as th
 import themes_print as tp
-from workbook import WorkbookError, checked, detect_columns, torn_line, ts_seconds
+from workbook import WorkbookError, checked, damaged_line, detect_columns, ts_seconds
 
 WHATS = ("table", "trail", "all")
 DETAILS = ("full", "selected")
@@ -475,7 +475,7 @@ def read_turns(get_list: list[dict], recs: dict, books: dict) -> dict:
         try:
             out[case] = turns(book, keys) if book else None
         except (WorkbookError, OSError):
-            line = torn_line(book) if book else None
+            line = damaged_line(book) if book else None
             if line:
                 raise WorkbookError(line) from None
             out[case] = None

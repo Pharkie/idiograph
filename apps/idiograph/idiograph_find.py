@@ -19,7 +19,8 @@ import app_search as engine
 import gets as gets_mod
 import i18n
 import themes as th
-from workbook import checked, detect_columns, field_to_lines, quote_entries, split_entries, timecode, timecodes_for, ts_seconds
+from workbook import (checked, detect_columns, field_to_lines, quote_entries, refuse_unreadable, split_entries, timecode,
+                      timecodes_for, ts_seconds)
 
 # Every kind a search of Distil finds, in the order the card lists them and the results stand: the
 # transcript, then what the analysis made of it, case by case and then across the cases, then the project
@@ -225,10 +226,16 @@ def distil_found(words: list[str], scope: str, cases: list[dict], project: dict 
     if scope == "case":
         # one case is searched whole or not at all: `engine.held` takes a workbook that will not read for one that
         # holds nothing, so a torn workbook with a copy beside it is refused here with the recovery line, never
-        # answered with the hits of its boards alone (idg-ciic). A project's search gives no line: the workbook's
+        # answered with the hits of its boards alone (idg-ciic, idg-1smm). A project's search gives no line: the workbook's
         # hits of a participant it cannot read drop out and their boards' stay (idg-vaaa).
         for case in cases:
-            checked(Path(case["workbook"]))
+            book = Path(case["workbook"])
+            checked(book)
+            # and one that is not whole with no copy beside it (damaged outside Idiograph, or its copy cleared) is
+            # refused in the workbook's own line when its read held nothing, as the engine's memory of it cannot say
+            # a workbook with no passage from one that would not read (idg-1smm)
+            if not engine.held(book, "workbook", workbook_items, timecodes_for(book)):
+                refuse_unreadable(book)
     for rank, case in enumerate(cases):
         who = gets_mod.who(case["case"])
         book = Path(case["workbook"])

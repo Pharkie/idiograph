@@ -2723,7 +2723,7 @@ def list_cases(root) -> list[dict]:
         if read is None and not in_source and path.suffix.lower() == ".xlsx":
             # a workbook a save left torn, its old bytes kept beside it, stays a participant's row with the line that
             # names the copy, never dropped from Home (idg-6sr8, idg-ect)
-            sick = wb_mod.torn_line(path)
+            sick = wb_mod.damaged_line(path)
             if sick:
                 found.append({"path": srv.rel_path(path), "name": path.stem,
                               "case": label_for(wb_mod.case_folder(path), names), "kind": "annotated", "sheets": [],
@@ -3769,6 +3769,21 @@ def card_options(card) -> dict:
                  "leave_out": ["gets"] if pets else ["pets", "gets"]}, **boards)
 
 
+def refuse_torn_send(root: Path, chosen: dict | None) -> None:
+    """A send refused, nothing written, with the one recovery line (`workbook.damaged_line`) when a workbook it would
+    pack is not whole, its old bytes kept beside it or not: the file would carry the torn bytes and leave the copy
+    out (`idiograph-recovery/` is never sent), so the recipient would get a workbook that will not open and nothing to
+    mend it from (idg-jmb1). A participant a chosen send leaves out is not looked at. `chosen` is `send_chosen`'s plan,
+    None for the whole project."""
+    files = pack_mod.project_files(root) if chosen is None else chosen["files"]
+    for src, rel in files:
+        if isinstance(src, bytes) or not rel.lower().endswith(".xlsx"):
+            continue
+        line = wb_mod.damaged_line(Path(src))
+        if line:
+            raise WorkbookError(line)
+
+
 def send_project(root: Path, dest: Path | None = None, dry_run: bool = False, participants=None,
                  leave_out=None, with_kinds=None, blind: bool = False, pets=None, audio=None, boards=None) -> dict:
     """The project at `root` written as one file to `dest`, under the writers' lock so no save lands
@@ -3781,10 +3796,13 @@ def send_project(root: Path, dest: Path | None = None, dry_run: bool = False, pa
                    pets=pets, audio=audio, boards=boards)
     if dry_run or dest is None:
         chosen = send_chosen(root, **options)
+        refuse_torn_send(root, chosen)
         made = {"uid_made": not project_file(root).get(pack_mod.UID_KEY)}
         if chosen is None:
             return dict(pack_mod.plan_send(root, name), dry_run=True, **made)
         return dict(pack_mod.plan_chosen(name, chosen), dry_run=True, chosen=True, **made)
+    # a torn workbook is refused before the project's id is written or anything else (idg-jmb1)
+    refuse_torn_send(root, send_chosen(root, skip=Path(dest).resolve(), **options))
     # the project's own id, written at its first send, so a copy coming back is known as its own (26 October)
     uid_made = False
     if not project_file(root).get(pack_mod.UID_KEY):
@@ -3793,6 +3811,7 @@ def send_project(root: Path, dest: Path | None = None, dry_run: bool = False, pa
     held = locks.root(root) if locks.root_lock(root).exists() else contextlib.nullcontext()
     with srv._lock, held:
         chosen = send_chosen(root, skip=Path(dest).resolve(), **options)
+        refuse_torn_send(root, chosen)
         labels = chosen["participants"] if chosen is not None else None
         try:
             done = pack_mod.send(root, name, Path(dest), srv.VERSION, chosen=chosen,
@@ -7112,7 +7131,9 @@ def qdpx_case(path: Path, pkg: dict, asks: dict, case: dict, entries: list[dict]
                 raise WorkbookError(i18n.t("server.recording_too_large_copy", name=media['name'], name2=path.name))
             back.append(("file", target))
             # the difference between the transcript's own times and the recording's, its offset (qdpx.offset_of)
-            audio_mod.write_offset(place, mapped.get("offset") or 0.0)
+            # a file there that cannot be put over (read-only on Windows) is said in the one plain line, and the import
+            # takes back what it made, as it does for any other failure
+            write_offset_said(place, mapped.get("offset") or 0.0, case["label"], each["interview"])
             back.append(("file", place / audio_mod.OFFSET_FILE))
     described = "" if case["joins"] else (made_by or i18n.t("server.qdpx_imported_from", **qdpx_note(path, pkg)))
     put_pairs(book, rows, described)
@@ -8599,6 +8620,7 @@ def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False, *, pa
     folder = audio_mod.source_folder(path, sheet)
     side = folder / audio_mod.OFFSET_FILE
     token = None
+    label = case_label(path)
     with contextlib.nullcontext() if dry_run else writing(path):
         was = audio_mod.offset_in(folder)
         if undo is not None:
@@ -8607,19 +8629,30 @@ def set_audio_offset(path: Path, sheet: str, value, dry_run: bool = False, *, pa
                     or audio_mod.for_sheet(path, sheet) != found):
                 raise WorkbookError(i18n.t("server.offset_undo_changed"))
             seconds, previous = kept[4:]
+            if dry_run and (not audio_mod.offset_replaceable(folder) if previous is None
+                            else side.exists() and not os.access(side, os.W_OK)):
+                # what the Undo's own step would meet: the dry run says it in the same line
+                raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label, sheet=sheet))
             if not dry_run:
-                if previous is None:
-                    side.unlink()
-                else:
-                    locks.write_over(side, previous)
+                try:
+                    if previous is None:
+                        side.unlink()
+                    else:
+                        locks.write_over(side, previous)
+                except OSError:
+                    # a file the platform will not change (read-only): said plainly, the Undo kept for another try
+                    raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label, sheet=sheet)) from None
                 del _offset_undo[undo]
         else:
             seconds = audio_mod.offset_value(value)
             if seconds is None:
                 raise WorkbookError(i18n.t("server.give_offset_seconds_plus_minus"))
+            if seconds != was and not audio_mod.offset_replaceable(folder):
+                # the write would refuse (a read-only offset file on Windows): the dry run says so too, by the write's own test
+                raise WorkbookError(i18n.t("server.attach_offset_not_written", label=label, sheet=sheet))
             if not dry_run and seconds != was:
                 previous = side.read_bytes() if page and side.exists() else None
-                audio_mod.write_offset(folder, seconds)
+                write_offset_said(folder, seconds, label, sheet)
                 if page:
                     token = secrets.token_hex(16)
                     while len(_offset_undo) >= 16:
@@ -8894,6 +8927,11 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
         if (offset_bytes != token["after_bytes"] or now is None or now.name != name or now.parent.resolve() != folder.resolve()
                 or seen != token["stat"] or (held_name and (keep is None or (held_name != name and (folder / held_name).exists())))):
             raise refuse
+        if not audio_mod.offset_replaceable(folder):
+            # the offset file as it stands cannot be put over or taken away (read-only on Windows): refused before anything moves,
+            # by the same test the offset's own write makes (`audio.put_offset_bytes`); on Mac and Linux a read-only file is put
+            # over, as the attach's write puts it, since the replace asks only the folder
+            raise WorkbookError(i18n.t("server.attach_undo_offset_not_put_back", label=case_label(path), sheet=sheet))
         progress = rounds_mod.load_progress(path)
         progress_was = copy.deepcopy(progress)
         imports = progress.get("imports") or []
@@ -8901,6 +8939,7 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
         aside_dir = folder / f".undo-{token['id'][:8]}"
         aside = aside_dir / now.name
         done: list = []                         # the steps taken, each put back if a later one fails
+        cause = None                            # the step of the Undo's own that refused, for the line
         try:
             # a folder of that name left from an Undo that was interrupted is never taken over, nor removed
             try:
@@ -8916,10 +8955,15 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
             if keep is not None:
                 shutil.move(str(keep), str(folder / held_name))
                 done.append("old")
-            if token["was_bytes"] is None:
-                offset_file.unlink(missing_ok=True)
-            else:
-                offset_file.write_bytes(token["was_bytes"])
+            try:
+                if token["was_bytes"] is None:
+                    offset_file.unlink(missing_ok=True)
+                else:
+                    # through a temporary file: a write that fails part way leaves the attach's offset file whole
+                    audio_mod.put_offset_bytes(folder, token["was_bytes"])
+            except OSError:
+                cause = "offset"
+                raise WorkbookError(i18n.t("server.attach_undo_offset_not_put_back", label=case_label(path), sheet=sheet)) from None
             done.append("offset")
             if len(left) != len(imports):
                 if left:
@@ -8929,20 +8973,61 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
                 rounds_mod.save_progress(path, progress)
                 done.append("progress")
             # the Trash last: where it refuses, every step above is put back
-            trash_mod.file_away(aside)
-        except BaseException:
-            with contextlib.suppress(Exception):
-                if "progress" in done:
+            try:
+                trash_mod.file_away(aside)
+            except WorkbookError:
+                # the Trash's own line speaks of an export: the Undo's says what was not done
+                cause = "trash"
+                raise WorkbookError(i18n.t("server.attach_undo_not_trashed", label=case_label(path), sheet=sheet,
+                                           where=trash_mod.where())) from None
+        except BaseException as why:
+            # each put-back on its own: one that fails never stops the rest, and what it left is said, where
+            label = case_label(path)
+            said = []
+            if "progress" in done:
+                try:
                     rounds_mod.save_progress(path, progress_was)
-                if "offset" in done:
-                    offset_file.write_bytes(token["after_bytes"])
-                if "old" in done:
+                except Exception:                       # noqa: BLE001
+                    said.append(i18n.t("server.attach_undo_left_history", label=label, sheet=sheet))
+            stuck = []
+            if "offset" in done:
+                try:
+                    # through a temporary file, so the earlier offset stays whole where this fails
+                    audio_mod.put_offset_bytes(folder, token["after_bytes"])
+                except OSError:
+                    stuck.append(offset_file)
+            if "old" in done:
+                try:
                     shutil.move(str(folder / held_name), str(keep))
-                if "aside" in done and aside.exists():
+                except OSError:
+                    said.append(i18n.t("server.attach_undo_left_held", label=label, sheet=sheet, name=held_name))
+            if "aside" in done and not aside.exists():
+                # the Trash took the copy and then answered with an error: it is not where it was set aside
+                said.append(i18n.t("server.attach_undo_left_trash", label=label, sheet=sheet, name=aside.name,
+                                   where=trash_mod.where()))
+            elif "aside" in done:
+                try:
+                    # never over a file now at the copy's name (the earlier recording, if it could not go back to the Archive)
+                    if now.exists():
+                        raise FileExistsError(str(now))
                     shutil.move(str(aside), str(now))
+                except OSError:
+                    said.append(i18n.t("server.attach_undo_left_copy", label=label, sheet=sheet,
+                                       folder=aside_dir.name, name=aside.name))
             if aside_dir is not None:
                 with contextlib.suppress(OSError):
                     aside_dir.rmdir()
+            if stuck:
+                said.append(i18n.t("server.attach_rollback_left", label=label, sheet=sheet,
+                                   files=formats.list_words([d.name for d in stuck])))
+            if said and isinstance(why, Exception):
+                # something is left changed, so the line never opens with "Undo changed nothing": the reason it stopped in
+                # front, then what was left where
+                if cause == "offset":
+                    opening = i18n.t("server.attach_undo_offset_stopped", label=label, sheet=sheet)
+                else:
+                    opening = i18n.t("server.attach_undo_stopped", label=label, sheet=sheet)
+                raise WorkbookError(" ".join([opening] + said)) from None
             raise
         with contextlib.suppress(OSError):
             aside_dir.rmdir()
@@ -11170,7 +11255,7 @@ def lpet_passages(book: Path, board: dict) -> dict:
     except (WorkbookError, OSError):
         # a torn workbook with a copy beside it is refused with its line, never a table with a kept passage
         # silently gone (idg-ciic)
-        line = wb_mod.torn_line(Path(book))
+        line = wb_mod.damaged_line(Path(book))
         if line:
             raise WorkbookError(line) from None
         return {}
@@ -11722,7 +11807,7 @@ def traj_whole(books: list[dict]) -> None:
     """Trajectories refused with the recovery line while a participant's workbook is torn with a copy beside it, before
     anything is read or written: their key quotes taken from the transcript would show as not chosen (idg-ciic)."""
     for b in books:
-        line = wb_mod.torn_line(Path(b["workbook"]))
+        line = wb_mod.damaged_line(Path(b["workbook"]))
         if line:
             raise WorkbookError(line)
 

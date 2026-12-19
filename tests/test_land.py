@@ -360,9 +360,9 @@ class Landing(unittest.TestCase):
         loader.exec_module(land)
         return land
 
-    def run_land_in_process(self, land):
+    def run_land_in_process(self, land, message="first"):
         with mock.patch.dict(os.environ, self.env, clear=True), \
-                mock.patch.object(sys, "argv", ["land", "../change.patch", "-m", "first"]), \
+                mock.patch.object(sys, "argv", ["land", "../change.patch", "-m", message]), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             return land.main(), out.getvalue()
 
@@ -451,13 +451,17 @@ class Landing(unittest.TestCase):
     def test_a_half_written_owner_file_still_lets_go_of_the_lock(self):
         # idg-yryv: the lock was let go only when the owner file read back as the stamp, so a write that failed partway kept it
         land = self.land_module("land_under_test_owner")
+        real_write = Path.write_bytes
 
-        def fails(*args, **more):
-            (self.lock / "owner").write_text("land pid=")  # what a full disk leaves
-            raise ValueError("forced RED")
-        land.run = fails
-        code, out = self.run_land_in_process(land)
+        def write_bytes(path, data):
+            if path.name == "owner":
+                real_write(path, data[:9])  # what a full disk leaves, and then the error
+                raise OSError("No space left on device")
+            return real_write(path, data)
+        with mock.patch.object(Path, "write_bytes", write_bytes):
+            code, out = self.run_land_in_process(land)
         self.assertEqual(code, 1, out)
+        self.assertIn("No space left", out)
         self.assertFalse(self.lock.exists())
 
     def test_a_stop_put_off_is_named_in_a_red_too(self):
@@ -584,14 +588,237 @@ class Landing(unittest.TestCase):
         self.assertIn("LAND: RED", out)
         self.assertIn("landing.lock", out)
 
-    def test_a_message_that_will_not_encode_keeps_no_lock(self):
+    def test_a_message_with_an_escaped_byte_lands_and_keeps_no_lock(self):
         # nitsdec18 review nit 2: the stamp is encoded once, before the lock is taken
         land = self.land_module("land_under_test_surrogate")
-        with mock.patch.dict(os.environ, self.env, clear=True), \
-                mock.patch.object(sys, "argv", ["land", "../change.patch", "-m", "first \udcff"]), \
+        code, out = self.run_land_in_process(land, "first \udcff")  # surrogateescape can encode this one
+        # ./commit reads the stamp as bytes (gatenits round 2): a 0xff byte in it was a UnicodeDecodeError there
+        self.assertEqual(code, 0, out)
+        self.assertIn("LAND: GREEN", out)
+        self.assertNotIn("UnicodeDecodeError", out)
+        self.assertFalse(self.lock.exists(), out)
+
+    def test_a_message_no_encoding_can_hold_is_a_red_before_the_lock(self):
+        # gatenits (idg-ngli nit 8): a lone surrogate that surrogateescape cannot encode stops land before the lock
+        land = self.land_module("land_under_test_lone_surrogate")
+        code, out = self.run_land_in_process(land, "first \ud800")
+        self.assertEqual(code, 1, out)
+        self.assertIn("LAND: RED", out)
+        self.assertFalse(self.lock.exists(), out)
+        self.assertEqual(self.call("git", "status", "--porcelain"), "")
+
+    def after_the_push(self, land, make):
+        """Runs `make` once the push is done, as another land's doings would come."""
+        real_git = land.git
+
+        def git(*args, **more):
+            result = real_git(*args, **more)
+            if args[0] == "push":
+                make()
+            return result
+        land.git = git
+
+    def test_an_empty_owner_file_after_ours_was_written_is_not_ours(self):
+        # gatenits (idg-ngli nit 1): a land that makes the folder after a hand removal truncates its owner file as it opens it,
+        # and an empty file was counted as ours, so the first land, finishing, removed that land's lock
+        land = self.land_module("land_under_test_empty")
+
+        def another_land_opens_its_owner_file():
+            shutil.rmtree(self.lock)
+            self.lock.mkdir()
+            (self.lock / "owner").write_bytes(b"")
+        self.after_the_push(land, another_land_opens_its_owner_file)
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 0, out)
+        self.assertIn("LAND: GREEN", out)
+        self.assertTrue((self.lock / "owner").exists(), "the other land's lock was removed")
+
+    def test_an_owner_file_deleted_alone_does_not_keep_the_lock(self):
+        # gatenits round 2, nit 1: with the owner file gone and the folder left, round 1 took the folder for another land's
+        # and left landing.lock held after land ended; our own file in it says it is ours
+        land = self.land_module("land_under_test_owner_gone")
+        self.after_the_push(land, lambda: (self.lock / "owner").unlink())
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 0, out)
+        self.assertIn("LAND: GREEN", out)
+        self.assertFalse(self.lock.exists(), "landing.lock stayed held")
+
+    def test_an_empty_owner_file_from_a_failed_write_is_not_proof_of_ours(self):
+        # gatenits round 2, nit 3: a stamp write that failed leaving an empty file made round 1 take any empty owner file for
+        # ours, so after a hand removal and another land's folder it removed that land's lock
+        land = self.land_module("land_under_test_failed_write")
+        real_write = Path.write_bytes
+
+        def write_bytes(path, data):
+            if path.name == "owner":
+                real_write(path, b"")  # the file made and empty, and then the error
+                shutil.rmtree(self.lock)  # taken for stale and removed by hand
+                self.lock.mkdir()  # another land makes the folder and opens its owner file
+                real_write(self.lock / "owner", b"")
+                raise OSError("No space left on device")
+            return real_write(path, data)
+        with mock.patch.object(Path, "write_bytes", write_bytes):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("No space left", out)
+        self.assertTrue((self.lock / "owner").exists(), "the other land's lock was removed")
+
+    def test_a_folder_with_no_owner_file_yet_after_ours_was_written_is_not_ours(self):
+        # gatenits (idg-ngli nit 1): the same window a moment earlier, the other land's folder made and its owner file not yet
+        land = self.land_module("land_under_test_no_owner")
+
+        def another_land_has_made_its_folder():
+            shutil.rmtree(self.lock)
+            self.lock.mkdir()
+        self.after_the_push(land, another_land_has_made_its_folder)
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.lock.is_dir(), "the other land's lock was removed")
+
+    def test_the_start_of_every_stamp_is_not_proof_of_ours(self):
+        # gatenits (idg-ngli nit 1): "land pid=" starts every land's stamp, so a start that short proves nothing
+        land = self.land_module("land_under_test_short")
+
+        def another_land_half_writes_its_stamp():
+            shutil.rmtree(self.lock)
+            self.lock.mkdir()
+            (self.lock / "owner").write_bytes(b"land pid=")
+        self.after_the_push(land, another_land_half_writes_its_stamp)
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.lock / "owner").exists(), "the other land's lock was removed")
+
+    def test_the_stamp_names_the_pid_and_a_nonce_of_the_run(self):
+        # gatenits (idg-ngli nit 1): the commit guard reads "land pid=<parent> ", so the nonce follows the pid
+        land = self.land_module("land_under_test_nonce")
+        seen = []
+        real_run = land.run
+
+        def run(*args, **more):
+            seen.append((self.lock / "owner").read_text(encoding="utf-8"))
+            return real_run(*args, **more)
+        land.run = run
+        code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(seen[0], rf"^land pid={os.getpid()} nonce=[0-9a-f]{{16}} ")
+
+    def test_an_owner_file_that_goes_between_a_look_and_a_read_is_no_error(self):
+        # gatenits (idg-ngli nit 2): `owner.exists()` and then `read_bytes()` raised when a hand removal came between them,
+        # so a pushed land printed RED. The look is made to say yes whatever is there, as a look made just before would.
+        land = self.land_module("land_under_test_race")
+        self.after_the_push(land, lambda: shutil.rmtree(self.lock))
+        real_exists = Path.exists
+        # gatenits3: the release looks for `held-<nonce>`, not the owner file, so the look made to say yes is that one
+        with mock.patch.object(Path, "exists",
+                               lambda path: True if path.name.startswith("held-") else real_exists(path)):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 0, out)
+        self.assertIn("LAND: GREEN", out)
+
+    def test_a_busy_lock_whose_owner_file_goes_as_it_is_read_is_still_busy(self):
+        # gatenits (idg-ngli nit 2): the same race in the busy line, which then said the OS's error and not that landing was busy
+        land = self.land_module("land_under_test_busy_race")
+        self.lock.mkdir(parents=True)
+        (self.lock / "owner").write_bytes(b"land pid=1 nonce=0 another")  # there for a look, gone for the read
+        real_open = Path.open
+
+        def opening(path, mode="r", *args, **more):
+            # gatenits3: the read itself finds the file gone, whichever read is used (read_bytes and read_text both open)
+            if path.name == "owner" and "r" in mode:
+                raise FileNotFoundError(2, "No such file or directory", str(path))
+            return real_open(path, mode, *args, **more)
+        with mock.patch.object(Path, "open", opening):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("LAND: RED landing busy", out)
+        self.assertTrue(self.lock.is_dir())
+
+    def test_a_lock_that_could_not_be_made_is_not_a_stop_while_land_took_it(self):
+        # gatenits (idg-ngli nit 4): any mkdir error but FileExistsError kept CRITICAL, so a stop put off then was said
+        # to have come "while land took the lock" that was never taken
+        land = self.land_module("land_under_test_mkdir")
+        real_mkdir = Path.mkdir
+
+        def mkdir(path, *args, **more):
+            if path == land.LOCK:
+                os.kill(os.getpid(), signal.SIGTERM)  # put off: the lock is being taken
+                raise PermissionError(13, "Permission denied")
+            return real_mkdir(path, *args, **more)
+        with mock.patch.object(Path, "mkdir", mkdir):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("LAND: RED", out)
+        self.assertIn("Permission denied", out)
+        self.assertNotIn("Signal", out)
+
+    def test_a_stop_just_after_our_file_is_made_still_lets_go_of_the_lock(self):
+        # gatenits round 2's review: `held-<nonce>` was made with the stop no longer put off, so a TERM between its
+        # making and the record of it kept landing.lock (then holding `held-*`) for good, with a RED that gave no reason.
+        # The TERM is sent from inside the write, once the file is there.
+        land = self.land_module("land_under_test_held_stop")
+        real_write = Path.write_bytes
+
+        def write_bytes(path, data):
+            result = real_write(path, data)
+            if path.name.startswith("held-"):
+                os.kill(os.getpid(), signal.SIGTERM)
+            return result
+        with mock.patch.object(Path, "write_bytes", write_bytes):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("LAND: RED", out)
+        self.assertIn(f"Signal {int(signal.SIGTERM)} came while land took the lock", out)
+        self.assertFalse(self.lock.exists(), "landing.lock stayed held")
+        self.assertEqual(self.call("git", "status", "--porcelain"), "")
+
+    def test_a_write_of_our_file_that_made_it_and_failed_keeps_no_lock(self):
+        # gatenits round 2's review: a write of `held-<nonce>` that made the file and then failed was not counted as ours,
+        # and the bare rmdir could not remove a folder holding it
+        land = self.land_module("land_under_test_held_fails")
+        real_write = Path.write_bytes
+
+        def write_bytes(path, data):
+            if path.name.startswith("held-"):
+                real_write(path, data)
+                raise OSError("No space left on device")
+            return real_write(path, data)
+        with mock.patch.object(Path, "write_bytes", write_bytes):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("No space left", out)
+        self.assertFalse(self.lock.exists(), "landing.lock stayed held")
+
+    def test_a_write_of_our_file_that_never_made_it_lets_the_empty_folder_go(self):
+        # the one case where the folder is taken for ours by being empty: `held-<nonce>` could not be made at all
+        land = self.land_module("land_under_test_held_never")
+        real_write = Path.write_bytes
+
+        def write_bytes(path, data):
+            if path.name.startswith("held-"):
+                raise PermissionError(13, "Permission denied")
+            return real_write(path, data)
+        with mock.patch.object(Path, "write_bytes", write_bytes):
+            code, out = self.run_land_in_process(land)
+        self.assertEqual(code, 1, out)
+        self.assertIn("Permission denied", out)
+        self.assertFalse(self.lock.exists(), "landing.lock stayed held")
+
+    def test_a_standalone_commit_lets_go_of_the_lock_where_text_is_written_with_crlf(self):
+        # gatenits round 2's review, nit 1: ./commit wrote its stamp in text mode, which is \r\n on Windows, and compared
+        # it as bytes with \n, so there it never let go of landing.lock. Windows' text mode is made here on any system.
+        loader = SourceFileLoader("verify_under_test_crlf", str(self.repo / "real-verify"))
+        verify = module_from_spec(spec_from_loader(loader.name, loader))
+        loader.exec_module(verify)
+        real_write_text = Path.write_text
+
+        def write_text(path, data, encoding=None, errors=None, newline=None):
+            return real_write_text(path, data, encoding=encoding, errors=errors, newline="\r\n")
+        env = {k: v for k, v in self.env.items() if k != "IDIOGRAPH_LAND_PID"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(Path, "write_text", write_text), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
-            land.main()
-        self.assertFalse(self.lock.exists(), out.getvalue())
+            verify.commit_main(["-m", "alone", "--", "new"])
+        self.assertIn("COMMIT: RED", out.getvalue())  # no GREEN full gate holds it: what matters is the lock
+        self.assertFalse(self.lock.exists(), "landing.lock stayed held")
 
     def test_a_red_after_the_push_says_the_push_finished(self):
         # landnits3: a RED that came after the push said nothing of it, so a reader could land the patch again

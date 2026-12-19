@@ -144,6 +144,8 @@ def test_relay_approval(scratch: Path):
         keeping(short[3])
         email_kept(mail[3])
         request_and_start_guards(guarded[3])
+        revoke_and_delete(on[3])
+        revoke_delete_stub(node)
     finally:
         stop(on[0])
         stop(off[0])
@@ -391,6 +393,105 @@ def request_and_start_guards(url: str) -> None:
           and operator_post(url, route, key="wrong-key-0123456789abcdef")[0] == 403
           and operator_post(url, route)[1].get("declined") == 2
           and ask(new, "2001:db8:1237::1")["state"] == "waiting")
+    # the same inbox full again: one call declines every waiting request whatever its day (`?all=1`)
+    # waiting now: `new`, left waiting by the check above, and `other`
+    other = rt.RelayTransport(Ed25519PrivateKey.generate(), url)
+    ask(other, "2001:db8:1240::1")
+    more = rt.RelayTransport(Ed25519PrivateKey.generate(), url)
+    full = refused(lambda: ask(more, "2001:db8:1241::1"))
+    bare = operator_post(url, "/operator/requests/decline-waiting")
+    waiting = len(operator_call(url, "GET", "/operator/requests?state=waiting")[1]["requests"])
+    check("459: the operator declines every waiting request in one call with `?all=1`, and only with the key and a "
+          "plain `all=1`: no key, a wrong key, no choice, both choices and another value change nothing",
+          full == (429, "requests waiting") and bare[0] == 400
+          and operator_post(url, "/operator/requests/decline-waiting?all=1", key="")[0] == 403
+          and operator_post(url, "/operator/requests/decline-waiting?all=1", key="wrong-key-0123456789abcdef")[0] == 403
+          and operator_post(url, f"/operator/requests/decline-waiting?all=1&day={day}")[0] == 400
+          and operator_post(url, "/operator/requests/decline-waiting?all=yes")[0] == 400
+          and len(operator_call(url, "GET", "/operator/requests?state=waiting")[1]["requests"]) == waiting == 2
+          and operator_post(url, "/operator/requests/decline-waiting?all=1")[1].get("declined") == 2
+          and not operator_call(url, "GET", "/operator/requests?state=waiting")[1]["requests"]
+          and ask(more, "2001:db8:1241::1")["state"] == "waiting", (full, bare, waiting))
+
+
+def revoke_and_delete(url: str) -> None:
+    """The operator ends a starter's approval and deletes every project it started in one call: a dry run lists them and
+    changes nothing, and only the key with `confirm=1` deletes (`final=1` as well keeps no restart record)."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import relay_transport as rt
+    from .a342_relay import operator_call, refused
+
+    def approved(name):
+        dev = rt.RelayTransport(Ed25519PrivateKey.generate(), url)
+        asked = dev.request_approval(name, "Hive University", "Winter bees", f"{name.lower()}@example.org")
+        operator_post(url, f"/operator/requests/{asked['request']}/approve")
+        return dev, asked["request"]
+
+    def starters():
+        return operator_call(url, "GET", "/operator/starters")[1]
+
+    def known():
+        return operator_call(url, "GET", "/operator/usage")[1]["known_projects"]
+
+    taker, taken = approved("Taker")
+    keeper, kept = approved("Keeper")
+    mine = [taker.make_project(), taker.make_project()]
+    theirs = keeper.make_project()
+    route = f"/operator/starters/{taker.device}/revoke-delete"
+    before, count = starters(), known()
+    dry = operator_post(url, route)
+    check("459: a dry run lists the projects a starter began and what would end, and changes nothing",
+          dry[0] == 200 and dry[1].get("dry_run") is True and dry[1].get("state") == "approved"
+          and dry[1].get("would_revoke") == 1
+          and sorted(p["project"] for p in dry[1]["would_delete"]) == sorted(mine)
+          and starters() == before and known() == count
+          and taker.approval_state(taken) == "approved", dry)
+    check("459: the revoke-and-delete route needs the operator key, a plain `confirm=1`, and `confirm` before `final`; "
+          "refused, nothing changes",
+          operator_post(url, route, key="")[0] == 403 and operator_post(url, route + "?confirm=1", key="")[0] == 403
+          and operator_post(url, route + "?confirm=1", key="wrong-key-0123456789abcdef")[0] == 403
+          and operator_post(url, route + "?confirm=yes")[0] == 400 and operator_post(url, route + "?final=1")[0] == 400
+          and operator_post(url, route + "?confirm=1&final=2")[0] == 400
+          and operator_post(url, f"/operator/starters/{'0' * 32}/revoke-delete")[0] == 404
+          and operator_post(url, f"/operator/starters/{'0' * 32}/revoke-delete?confirm=1")[0] == 404
+          and starters() == before and known() == count and taker.approval_state(taken) == "approved")
+    done = operator_post(url, route + "?confirm=1")
+    after = {x["device"]: x for x in starters()["starters"]}
+    check("459: with `confirm=1` the approval ends and every project it started is deleted, another starter's untouched",
+          done[0] == 200 and done[1].get("revoked") == 1 and done[1].get("complete") is True and done[1].get("final") is False
+          and sorted(d["project"] for d in done[1]["deleted"]) == sorted(mine)
+          and after[taker.device]["state"] == "revoked" and not after[taker.device]["projects"]
+          and [p["project"] for p in after[keeper.device]["projects"]] == [theirs]
+          and known() == count - 2 and refused(taker.make_project) == (403, "approval needed"), done)
+    check("459: the same call again deletes nothing more",
+          operator_post(url, route + "?confirm=1")[1].get("deleted") == [] and known() == count - 2)
+    final = operator_post(url, f"/operator/starters/{keeper.device}/revoke-delete?confirm=1&final=1")
+    operator_post(url, f"/operator/requests/{kept}/approve")
+    check("459: with `final=1` too the delete keeps no restart record, even for a computer approved again",
+          final[1].get("final") is True and [d["project"] for d in final[1]["deleted"]] == [theirs]
+          and refused(lambda: keeper.make_project(project=theirs)) == (404, "no record") and known() == count - 3, final)
+    softer, softer_request = approved("Softer")
+    soft = softer.make_project()
+    plain = operator_post(url, f"/operator/starters/{softer.device}/revoke-delete?confirm=1")
+    operator_post(url, f"/operator/requests/{softer_request}/approve")
+    check("459: without `final` a computer approved again can restart what was deleted, as the single delete allows",
+          [d["project"] for d in plain[1]["deleted"]] == [soft] and softer.make_project(project=soft) == soft, plain)
+
+
+def revoke_delete_stub(node: str) -> None:
+    """The revoke-and-delete route run alone in Node with a Counter and project objects that say what they are given
+    (relay/test/revoke_delete_route.mjs): a project still being made is never erased and is listed busy, an erase that
+    throws is listed failed, and either leaves `complete` false."""
+    try:
+        ran = subprocess.run([node, str(support.source("relay/test/revoke_delete_route.mjs"))],
+                             capture_output=True, text=True, encoding="utf-8", timeout=60)
+        said = json.loads(ran.stdout.strip().splitlines()[-1])
+    except (subprocess.TimeoutExpired, ValueError, IndexError):
+        return check("459: the revoke-and-delete route runs on its own in Node", False, "no answer")
+    if isinstance(said, dict):
+        return skip("459: the revoke-and-delete route's stand-ins", said.get("skip", "no reason given"))
+    for one in said:
+        check(f"459: revoke and delete, {one['name']}", one["ok"], one["detail"])
 
 
 def app_side(scratch: Path, url: str, off_url: str) -> None:

@@ -831,6 +831,275 @@ def test_recattach(scratch: Path):
             Path.stat, Path.is_file = real_stat, real_is_file
         check("497: a recording that is gone between the listing and the look is skipped, the others still listed",
               isinstance(listed, list) and [n for n, _ in listed] == ["b.m4a"] and chosen is not None and chosen.name == "b.m4a", [listed, chosen])
+        # idg-b8xh: every writer of offset.json asks the one test the attach's write asks, so on Windows a read-only offset file
+        # is said in one plain line, by the screen and by an agent alike, with nothing changed; and an Undo's put-backs each stand alone
+        offw = base / "Offw"
+        make_project(offw, server_mod, ("Juno",))
+        server_mod.ROOT_OVERRIDE = offw
+        offw_book = offw / "Juno" / "Juno - EN & ES.xlsx"
+        offw_dir = audio_mod.source_folder(offw_book, "Initial")
+        offw_dir.mkdir(parents=True, exist_ok=True)
+        (offw_dir / "held.m4a").write_bytes(b"\x00\x00\x00\x18ftypM4A" + b"h" * 300)
+        offw_side = offw_dir / "offset.json"
+        audio_mod.write_offset(offw_dir, 1.0)
+        offw_new = offw / "Juno" / "Fresh.m4a"
+        offw_new.write_bytes(b"\x00\x00\x00\x18ftypM4A.")
+        offw_ask = lambda **kw: routes.api_audio_offset(dict({"path": rel(offw_book), "sheet": "Initial"}, **kw))
+        offw_route = lambda **kw: routes.api_audio_attach(dict({"path": rel(offw_book), "sheet": "Initial"}, **kw))
+        forced = mock.patch.object(audio_mod, "REPLACE_NEEDS_WRITABLE_TARGET", True)
+
+        @contextlib.contextmanager
+        def read_only(target):
+            target.chmod(stat_mod.S_IREAD)
+            try:
+                yield
+            finally:
+                if target.exists():
+                    target.chmod(stat_mod.S_IREAD | stat_mod.S_IWRITE)
+
+        def said_of(call):
+            try:
+                return "ok:" + json.dumps(call(), default=str)[:120]
+            except WorkbookError as exc:
+                return str(exc)
+            except Exception as exc:                    # noqa: BLE001
+                return "RAISED " + repr(exc)
+
+        def offw_state():
+            return (files(offw / "Juno"), json.dumps(rounds_mod.load_progress(offw_book).get("imports")),
+                    [q.name for q in offw_dir.iterdir()])
+
+        # the offset card's write (the screen's route and an agent's `audio offset`, one function)
+        was_state = offw_state()
+        with forced, read_only(offw_side):
+            screen_said = {"real": said_of(lambda: offw_ask(offset=3)), "dry": said_of(lambda: offw_ask(offset=3, dry_run=True))}
+            agent_said = {"real": said_of(lambda: routes.set_audio_offset(offw_book, "Initial", 3)),
+                          "dry": said_of(lambda: routes.set_audio_offset(offw_book, "Initial", 3, dry_run=True))}
+            same_said = said_of(lambda: offw_ask(offset=1))
+        check("497: with Windows forced, a new offset over a read-only offset file is refused in the one plain line, by the screen's "
+              "route and an agent's call, the real write and the dry run alike, and nothing changes",
+              all("could not be saved" in v for v in [*screen_said.values(), *agent_said.values()])
+              and screen_said == agent_said and offw_state() == was_state, [screen_said, agent_said])
+        check("497: and an offset the same as the one held is no write, so it is not refused", same_said.startswith("ok:"), same_said)
+        with forced:
+            writable = said_of(lambda: offw_ask(offset=2))
+        check("497: with Windows forced, a writable offset file is written as ever", writable.startswith("ok:")
+              and audio_mod.offset_in(offw_dir) == 2.0, writable)
+        # Mac and Linux, nothing forced: a read-only file is put over (the replace asks only the folder), Windows refuses
+        with read_only(offw_side):
+            here = said_of(lambda: offw_ask(offset=3))
+        check("497: with nothing forced, a read-only offset file is put over on Mac and Linux and refused only on Windows",
+              (here.startswith("ok:") and audio_mod.offset_in(offw_dir) == 3.0) if os.name != "nt"
+              else ("could not be saved" in here and audio_mod.offset_in(offw_dir) == 2.0), here)
+        audio_mod.write_offset(offw_dir, 1.0)
+        # the card's Undo of an offset: the file made read-only after, the Undo refused in the same line, kept, and run once it is writable
+        changed = offw_ask(offset=5)
+        with read_only(offw_side):
+            undo_dry = said_of(lambda: offw_ask(undo=changed["undo"], dry_run=True))
+            undo_real = said_of(lambda: offw_ask(undo=changed["undo"]))
+            held_5 = audio_mod.offset_in(offw_dir)
+        undone = said_of(lambda: offw_ask(undo=changed["undo"]))
+        check("497: an Undo of an offset over a read-only offset file is refused in the one plain line, dry run and real, the offset "
+              "kept and the Undo kept for when the file can be written",
+              "could not be saved" in undo_dry and "could not be saved" in undo_real and held_5 == 5.0
+              and undone.startswith("ok:") and audio_mod.offset_in(offw_dir) == 1.0, [undo_dry, undo_real, held_5, undone])
+
+        # the Undo of an attach (`unattach_audio`) over a read-only offset file: refused before anything moves, in a line of its own
+        offw_side.unlink()
+        att = offw_route(file=str(offw_new), offset="2", replace=True)
+        att_state = offw_state()
+        with forced, read_only(offw_side):
+            win_undo = said_of(lambda: offw_route(op="undo", undo=att["undo"]))
+            win_state = offw_state()
+        check("497: with Windows forced, the Undo of an attach over a read-only offset file is refused in one plain line before "
+              "anything moves, the copy, the Archive, the offset and History as they were",
+              "could not be put back" in win_undo and "Undo changed nothing" in win_undo and win_state == att_state, win_undo)
+        if not offw_side.exists():
+            # (the Undo went through, as it did on the old code: the attach again, so the next checks still run)
+            att = offw_route(file=str(offw_new), offset="2", replace=True)
+            att_state = offw_state()
+        with read_only(offw_side):
+            here_undo = said_of(lambda: offw_route(op="undo", undo=att["undo"]))
+        check("497: and with nothing forced the Undo goes through on Mac and Linux, where taking away a file asks only the folder",
+              (here_undo.startswith("ok:") and offw_state() != att_state) if os.name != "nt" else "could not be put back" in here_undo,
+              here_undo)
+        if not here_undo.startswith("ok:"):
+            routes.api_audio_attach({"path": rel(offw_book), "sheet": "Initial", "op": "undo", "undo": att["undo"]})
+
+        # each put-back of a failed Undo stands on its own: the Trash refusing, the offset's put-back failing, the rest still done
+        def trash_fails_with(patches):
+            att2 = offw_route(file=str(offw_new), offset="2", replace=True)
+            before = offw_state()
+            names_before = sorted(files(offw / "Juno"))
+            real_trash = trash_mod.TRASH
+
+            def refuses(_path):
+                raise OSError("no")
+            trash_mod.TRASH = refuses
+            try:
+                with contextlib.ExitStack() as stack:
+                    for p in patches:
+                        stack.enter_context(p)
+                    out = said_of(lambda: offw_route(op="undo", undo=att2["undo"]))
+            finally:
+                trash_mod.TRASH = real_trash
+            return att2, before, names_before, out
+
+        real_write_bytes = Path.write_bytes
+
+        offset_names = ("offset.json", ".offset.json.tmp")     # the file and the temporary one its write goes through
+
+        def write_bytes_failing(self, data):
+            if self.name in offset_names:
+                raise PermissionError(13, "Permission denied", str(self))
+            return real_write_bytes(self, data)
+        att2, before, names_before, out = trash_fails_with([mock.patch.object(Path, "write_bytes", write_bytes_failing)])
+        left_names = sorted(files(offw / "Juno"))
+        folders_left = sorted(q.name for q in offw_dir.iterdir() if q.is_dir())
+        check("497: an Undo that fails at the Trash with the offset's put-back failing still puts the copy and the earlier recording "
+              "back and says which file is left, never nothing",
+              "offset.json" in out and "put back exactly" in out and not folders_left
+              and "changed nothing" not in out and "nothing was" not in out
+              and [n for n in names_before if not n.endswith("offset.json")] == [n for n in left_names if not n.endswith("offset.json")],
+              [out, folders_left, names_before, left_names])
+        # the History's put-back failing does not stop the others either
+        real_save_progress, calls = rounds_mod.save_progress, []
+
+        def save_second_fails(book, data):
+            calls.append(1)
+            if len(calls) == 2:
+                raise OSError("no")
+            return real_save_progress(book, data)
+        offw_side.unlink(missing_ok=True)
+        att3 = offw_route(file=str(offw_new), offset="2", replace=True)
+        names_before3 = sorted(files(offw / "Juno"))
+        real_trash = trash_mod.TRASH
+        trash_mod.TRASH = lambda _p: (_ for _ in ()).throw(OSError("no"))
+        try:
+            with mock.patch.object(rounds_mod, "save_progress", save_second_fails):
+                out3 = said_of(lambda: offw_route(op="undo", undo=att3["undo"]))
+        finally:
+            trash_mod.TRASH = real_trash
+        check("497: an Undo whose History put-back fails says so, and the copy and the earlier recording are still back",
+              "History could not be put back" in out3 and sorted(files(offw / "Juno")) == names_before3
+              and not [q for q in offw_dir.iterdir() if q.is_dir()], [out3, names_before3])
+        # review of idg-b8xh: the copy is never moved back over the earlier recording when that one could not go back to the Archive
+        def same_name_pair(tag):
+            proj = base / tag
+            make_project(proj, server_mod, ("Juno",))
+            server_mod.ROOT_OVERRIDE = proj
+            book = proj / "Juno" / "Juno - EN & ES.xlsx"
+            sdir = audio_mod.source_folder(book, "Initial")
+            sdir.mkdir(parents=True, exist_ok=True)
+            one, two = proj / "Juno" / "One.m4a", proj / "Juno" / "Two.m4a"
+            one.write_bytes(b"\x00\x00\x00\x18ftypM4A first copy")
+            two.write_bytes(b"\x00\x00\x00\x18ftypM4A second copy longer")
+            ask = lambda **kw: routes.api_audio_attach(dict({"path": rel(book), "sheet": "Initial"}, **kw))
+            ask(file=str(one), offset="1")
+            second = ask(file=str(two), offset="2", replace=True)
+            return proj, sdir, ask, second
+
+        real_move = shutil.move
+
+        def move_not_to_archive(src, dst, *a, **k):
+            if Path(dst).parent.name == "_Archive":
+                raise PermissionError(13, "Permission denied", str(dst))
+            return real_move(src, dst, *a, **k)
+
+        def everything_bytes(proj):
+            return [q.read_bytes() for q in sorted((proj / "Juno").rglob("*.m4a"))]
+        proj_a, dir_a, ask_a, second_a = same_name_pair("OffwA")
+        real_trash = trash_mod.TRASH
+        trash_mod.TRASH = lambda _p: (_ for _ in ()).throw(OSError("no"))
+        try:
+            with mock.patch.object(shutil, "move", move_not_to_archive):
+                out_a = said_of(lambda: ask_a(op="undo", undo=second_a["undo"]))
+        finally:
+            trash_mod.TRASH = real_trash
+        held_bytes = b"\x00\x00\x00\x18ftypM4A first copy"
+        check("497: an Undo that fails at the Trash while the earlier recording cannot go back to the Archive never puts the copy "
+              "over it (the same name): both stay, and the line says where each was left",
+              held_bytes in everything_bytes(proj_a) and b"\x00\x00\x00\x18ftypM4A second copy longer" in everything_bytes(proj_a)
+              and "could not be moved back" in out_a and "hidden folder .undo-" in out_a and "changed nothing" not in out_a, [out_a, [q.name for q in (proj_a / "Juno").rglob("*.m4a")]])
+        # the Undo's own reason stays in front of what was left
+        proj_b, dir_b, ask_b, second_b = same_name_pair("OffwB")
+        with mock.patch.object(shutil, "move", move_not_to_archive), mock.patch.object(Path, "write_bytes", write_bytes_failing):
+            out_b = said_of(lambda: ask_b(op="undo", undo=second_b["undo"]))
+        check("497: and the Undo's own reason is kept in the line, in front of what was left, never saying Undo changed nothing",
+              out_b.startswith("The offset beside") and "stopped part way" in out_b and "changed nothing" not in out_b
+              and "could not be moved back" in out_b and held_bytes in everything_bytes(proj_b), out_b)
+        # a read-only offset file that the Undo would have to write over is refused before anything moves, on every platform
+        proj_c, dir_c, ask_c, second_c = same_name_pair("OffwC")
+        moves = []
+
+        def counting_move(src, dst, *a, **k):
+            moves.append(dst)
+            return real_move(src, dst, *a, **k)
+        with read_only(dir_c / "offset.json"), mock.patch.object(shutil, "move", counting_move):
+            out_c = said_of(lambda: ask_c(op="undo", undo=second_c["undo"]))
+            offset_c = audio_mod.offset_in(dir_c)
+        # round 3: the offset is put in place through a temporary file, which Mac and Linux put over a read-only file as the
+        # attach's own write does (the replace asks only the folder), so only Windows refuses, before any file moves
+        check("497: an Undo that writes the earlier offset over a read-only offset file goes through on Mac and Linux, as the "
+              "attach's write does, and is refused on Windows before any file moves",
+              (out_c.startswith("ok:") and offset_c == 1.0) if os.name != "nt" else ("could not be put back" in out_c and not moves),
+              [out_c, offset_c, moves])
+        proj_d, dir_d, ask_d, second_d = same_name_pair("OffwD")
+        moves.clear()
+        state_d = files(proj_d / "Juno")
+        with forced, read_only(dir_d / "offset.json"), mock.patch.object(shutil, "move", counting_move):
+            out_d = said_of(lambda: ask_d(op="undo", undo=second_d["undo"]))
+        check("497: and with Windows forced that Undo is refused in its line before any file moves, nothing changed",
+              "could not be put back" in out_d and "Undo changed nothing" in out_d and not moves and files(proj_d / "Juno") == state_d,
+              [out_d, moves])
+        # round 3: an offset write that fails part way (a full disk) leaves the attach's offset file whole, so "Undo changed
+        # nothing" is true: on round 2 the file was opened over and left cut short
+        proj_e, dir_e, ask_e, second_e = same_name_pair("OffwE")
+        offset_e = (dir_e / "offset.json").read_bytes()
+        state_e = files(proj_e / "Juno")
+
+        def write_bytes_part_way(self, data):
+            if self.name in offset_names:
+                with open(self, "wb") as fh:
+                    fh.write(data[:3])
+                raise OSError(28, "No space left on device", str(self))
+            return real_write_bytes(self, data)
+        with mock.patch.object(Path, "write_bytes", write_bytes_part_way):
+            out_e = said_of(lambda: ask_e(op="undo", undo=second_e["undo"]))
+        check("497: an Undo whose offset write fails part way leaves the offset file whole and no temporary file, so its line "
+              "that Undo changed nothing is true",
+              "Undo changed nothing" in out_e and (dir_e / "offset.json").read_bytes() == offset_e
+              and not (dir_e / ".offset.json.tmp").exists() and files(proj_e / "Juno") == state_e,
+              [out_e, (dir_e / "offset.json").read_bytes(), offset_e])
+        # round 3: the Trash refusing, everything put back, is said as the Undo's own line, never the Trash's line of an export
+        proj_f, dir_f, ask_f, second_f = same_name_pair("OffwF")
+        state_f = files(proj_f / "Juno")
+        real_trash = trash_mod.TRASH
+        trash_mod.TRASH = lambda _p: (_ for _ in ()).throw(OSError("no"))
+        try:
+            out_f = said_of(lambda: ask_f(op="undo", undo=second_f["undo"]))
+        finally:
+            trash_mod.TRASH = real_trash
+        check("497: an Undo the Trash refuses, everything put back, says so in its own line that Undo changed nothing",
+              "could not be moved to the" in out_f and "Undo changed nothing" in out_f and "exported" not in out_f
+              and files(proj_f / "Juno") == state_f, [out_f])
+        # round 3: the Trash taking the copy and then answering with an error: the line says where to look, never nothing changed
+        proj_g, dir_g, ask_g, second_g = same_name_pair("OffwG")
+        caught = base / "OffwG-trash"
+        caught.mkdir()
+
+        def takes_then_fails(target):
+            shutil.move(str(target), str(caught / Path(target).name))
+            raise OSError("no")
+        trash_mod.TRASH = takes_then_fails
+        try:
+            out_g = said_of(lambda: ask_g(op="undo", undo=second_g["undo"]))
+        finally:
+            trash_mod.TRASH = real_trash
+        check("497: an Undo whose Trash took the copy and then failed says it stopped part way and where to look for the copy",
+              "stopped part way" in out_g and "Look for it in the" in out_g and "changed nothing" not in out_g
+              and "exported" not in out_g and [q.name for q in caught.iterdir()] == [Path(second_g["undo"]["recording"]).name],
+              [out_g, [q.name for q in caught.iterdir()]])
     finally:
         server_mod.ROOT_OVERRIDE = prev_override
     check("497: the page raised no error", not o.get("errors"), o.get("errors"))
