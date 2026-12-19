@@ -405,6 +405,105 @@ def _check_external_rows(root):
           and [s["id"] for s in legacy_answer["statements"]] == ["ES1", "ES2"])
 
 
+def _check_external_timepoints(root):
+    import openpyxl
+    import themes
+    from unittest.mock import patch
+
+    folder = root / "Synthetic timepoints"
+    working = folder / "Working"
+    working.mkdir(parents=True)
+    path = folder / "Synthetic.xlsx"
+    progress = working / "Synthetic.progress.json"
+    mapping = json.dumps({"timepoints": {"Later": 2}})
+    project_file = root / "idiograph-project.json"
+    project_bytes = project_file.read_bytes()
+
+    def stored():
+        book = openpyxl.load_workbook(path)
+        try:
+            return wb_mod.es_index(book)
+        finally:
+            book.close()
+
+    def archives():
+        return set((folder / "_Archive").glob("*.xlsx"))
+
+    try:
+        project_file.write_text(json.dumps(dict(json.loads(project_bytes), method="ipa",
+                                                timepoints=[{"label": "T1"}, {"label": "T2"}])), encoding="utf-8")
+        progress.write_text(mapping, encoding="utf-8")
+        book = openpyxl.Workbook()
+        book.active.title = "Initial"
+        book.create_sheet("Later")
+        for sheet in book.worksheets:
+            sheet.append(wb_mod.HEADER)
+            for n in (1, 2):
+                sheet.append(["Synthetic", f"00:00:0{n}", f"Statement {n}", "Synthetic transcript"])
+        wb_mod.write_es_index(book, wb_mod.indexed_statements(book, path))
+        book.save(path)
+        book.close()
+
+        original = stored()
+        first, later = original["1"]["live"]["Initial:2:0"], original["2"]["live"]["Later:2:0"]
+        check("453: both timepoints have their own ES1 with distinct permanent identities",
+              first[1] == later[1] == 1 and first[0] != later[0])
+        book = openpyxl.load_workbook(path)
+        book["Later"].cell(2, 3).value = "External replacement"
+        book.save(path)
+        book.close()
+        snapshot, prior_archives = path.read_bytes(), archives()
+
+        for name, broken in (("missing progress", None), ("torn progress", '{"timepoints":'),
+                             ("empty assignments", '{"timepoints": {}}'),
+                             ("swapped assignments", '{"timepoints": {"Initial": 2}}')):
+            if broken is None:
+                progress.unlink()
+            else:
+                progress.write_text(broken, encoding="utf-8")
+            for action in (themes.read_cards, wb_mod.reconcile_open):
+                try:
+                    action(path)
+                except wb_mod.WorkbookError as exc:
+                    refused = "timepoints" in str(exc)
+                else:
+                    refused = False
+                check(f"453: {action.__name__} refuses {name} without changing ES references",
+                      refused and path.read_bytes() == snapshot and stored() == original and archives() == prior_archives)
+
+        progress.write_text(mapping, encoding="utf-8")
+        archive = wb_mod.archive_copy
+
+        def lose_progress(*args, **kwargs):
+            kept = archive(*args, **kwargs)
+            progress.unlink()
+            return kept
+
+        with patch.object(wb_mod, "archive_copy", lose_progress):
+            try:
+                wb_mod.reconcile_open(path)
+            except wb_mod.WorkbookError:
+                refused = True
+            else:
+                refused = False
+        copies = archives() - prior_archives
+        check("453: losing progress during the backup leaves the workbook intact",
+              refused and path.read_bytes() == snapshot and len(copies) == 1
+              and next(iter(copies)).read_bytes() == snapshot)
+        prior_archives = archives()
+        progress.write_text(mapping, encoding="utf-8")
+        backup = wb_mod.reconcile_open(path)
+        state = stored()
+        check("453: restoring the timepoint assignment lets reconciliation change only the affected scope",
+              backup is not None and backup.read_bytes() == snapshot and archives() == prior_archives | {backup}
+              and state["1"] == original["1"] and state["2"]["last"] == 3
+              and state["2"]["retired"] == {"ES1": later}
+              and state["2"]["live"]["Later:3:0"] == original["2"]["live"]["Later:3:0"]
+              and state["2"]["live"]["Later:2:0"][1:] == [3, wb_mod.es_digest("External replacement")])
+    finally:
+        project_file.write_bytes(project_bytes)
+
+
 def test_es_ids(scratch):
     print("\n453. A statement's number is its ES id, and the card steps from statement to statement")
     import locks
@@ -446,6 +545,7 @@ def test_es_ids(scratch):
 
         _check_restore(book, numbers)
         _check_external_rows(root)
+        _check_external_timepoints(root)
         # a passage holding two or more statements, and one after it, to delete a statement from
         case = wb_mod.read_case(book)
         sheet = next(s for s in case["sheets"] if s["name"] == DEMO_SHEET)

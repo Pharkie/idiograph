@@ -10722,6 +10722,12 @@ def api_export(body: dict) -> dict:
     return result
 
 
+def guard_board_progress(path: Path) -> None:
+    """A longitudinal participant's board cannot be opened without knowing its sheet timepoints."""
+    if longitudinal(project_timepoints(path)) and rounds_mod.is_unreadable(path):
+        raise WorkbookError(i18n.t("server.es_timepoints_changed"))
+
+
 def api_themes(body: dict) -> dict:
     """The Themes screen for one case: its cards read afresh from column C, merged with the board
     stored beside the progress file. The workbook is only read, so one Excel has open is read as it
@@ -10729,6 +10735,7 @@ def api_themes(body: dict) -> dict:
     switcher, puts that board on the canvas in place of the one last open, and writes nothing there
     either."""
     path = case_path(body.get("workbook") or body.get("path") or body["workbook"])
+    guard_board_progress(path)
     answer = themes_mod.state(path, case_label(path),
                               board=str(body.get("board") or "") or None)
     # opening the PETs screen goes to the head of the recent list as opening a case does. A board
@@ -11245,6 +11252,9 @@ def api_gets(body: dict) -> dict:
     open. A thematic analysis project made before its code list has the list made first (codes), which
     gathers each code's cards on its boards."""
     root = gets_root(body)
+    participant = LPETS_FOR.get()
+    if participant is not None:
+        guard_board_progress(participant)
     if i18n.method_now() == "ta" and not codes_mod.path_of(root).exists():
         codes_list(root)
     # the case list's read of each workbook is handed on to the survey's read of its cards, so a first open parses

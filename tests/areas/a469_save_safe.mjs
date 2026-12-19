@@ -69,24 +69,30 @@ try {
     // the page did not go, so it takes the version the close wrote, as a page opened again would
     await p.evaluate(async () => { TH.meta.v = (await window.__read()).version.v; TH.dirty = false; });
   };
-  // the board changed under the page by a second window, then an act on this canvas: its save is refused and its card shows
+  // Both windows start from one version. Hold the first window's unsaved edit while the other saves:
+  // a clean window could refresh to the other version during the read and then rightly save without a refusal.
   const staleThenGo = async (name, history) => {
     const before = await p.evaluate(async () => {
       const route = TH.mode === 'gets' ? '/api/gets-save' : '/api/themes-save';
-      const body = thBody(thLiveV(), Object.assign({}, TH.meta));
+      const body = structuredClone(thBody(thLiveV(), Object.assign({}, TH.meta)));
       const other = Object.keys(body.cards)[1];
       body.cards[other].x += 77;
       body.cards[other].y += 3;
-      await api(route, { workbook: TH.path, version: body });
-      const d = await window.__read();
-      return { other, otherX: window.__card(d, other), kept: (d.history || []).filter((h) => h.kind === 'reload_kept').length };
-    });
-    const mine = await p.evaluate(() => {
       const k = Object.keys(TH.v.cards)[0];
       TH.v.cards[k].x += 55;
       thSoon();
-      return { k, mine: Math.round(TH.v.cards[k].x) };
+      clearTimeout(TH.saveTimer);
+      TH.saveTimer = null;
+      const mine = { k, mine: Math.round(TH.v.cards[k].x) };
+      await api(route, { workbook: TH.path, version: body });
+      const d = await window.__read();
+      return { other, otherX: window.__card(d, other), kept: (d.history || []).filter((h) => h.kind === 'reload_kept').length,
+        mine, base: body.v, local: TH.meta.v, saved: d.version.v };
     });
+    const mine = before.mine;
+    c(name + ': the local edit still has the earlier version', !!before.base && before.local === before.base
+      && !!before.saved && before.saved !== before.local, before);
+    await p.evaluate(() => thSoon());
     await wait('the refused save', () => !!TH.stale);
     const asked = await p.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
     c(name + ': a window closed over a refused save is asked about the canvas', asked, asked);

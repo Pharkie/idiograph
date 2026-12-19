@@ -215,6 +215,33 @@ def test_timepoint_boards(scratch):
               sorted(c["text"] for c in project_gets["cards"] if c["kind"] == "pet") == ["From order to neighbours"],
               str([c["text"] for c in project_gets["cards"]]))
 
+        # A torn progress file no longer establishes which sheets belong to each timepoint.
+        progress = rounds_mod.progress_path(book)
+        good_progress = progress.read_bytes()
+        progress.write_bytes(b'{"version": 1, "sheet_timepoints":')
+        try:
+            held = {f: f.read_bytes() for f in (progress, t1_file, t2_file, lfile)}
+            problems = [
+                refused("/api/themes", {"workbook": str(book)}),
+                refused("/api/themes", {"workbook": str(book), "timepoint": 2}),
+                refused("/api/gets", {"workbook": str(book), "lpets": True}),
+            ]
+            check("235: unreadable longitudinal progress refuses both PETs and LPETs openings and asks to restore "
+                  "matching progress without suggesting starting over",
+                  all("Restore the matching progress file" in problem and "_Archive" not in problem
+                      for problem in problems), str(problems))
+            check("235: the refusal preserves progress and both kinds of boards byte for byte",
+                  all(f.read_bytes() == content for f, content in held.items()))
+            project_problem = refused("/api/gets", {"workbook": str(book)})
+            check("235: an unreadable participant's progress does not refuse the project's LGETs opening",
+                  project_problem == "answered", project_problem)
+        finally:
+            progress.write_bytes(good_progress)
+        restored = state(book, timepoint=2)
+        restored_lp = call("/api/gets", {"workbook": str(book), "lpets": True})
+        check("235: restoring matching progress opens the original T2 PETs and LPETs again",
+              sheets_of(restored) == {"Midsummer"} and [g["label"] for g in restored_lp["groups"]] == ["From order to neighbours"])
+
         # ── D. the API: the command line and the MCP server name a timepoint or the LPETs
         def run(*args):
             code, out, err = cli.run(["--root", str(garden), "--config", str(cfg_file), *args, "--json"])

@@ -4,6 +4,7 @@
   "server.es_move_pair": "Pair the destination passage's quotes before moving the statement.",
   "server.es_move_refs": "The destination statement references have changed.",
   "server.es_move_refresh": "Refresh the board copy before moving this statement.",
+  "server.es_timepoints_changed": "Idiograph cannot confirm the interview timepoints from this participant’s progress file. Restore the matching progress file and open the workbook again.",
   "server.es_open_changed": "The workbook changed while Idiograph was checking ES numbers. Please open it again.",
   "server.offset_undo_changed": "The recording or its offset has changed, or Undo has expired. Nothing was written.",
   "server.primary_board_required": "Choose a primary board. Nothing changed.",

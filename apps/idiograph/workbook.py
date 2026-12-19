@@ -1321,11 +1321,25 @@ def reconcile_es(scope, current):
             live[key] = new_reference(scope, digest)
 
 
+def es_timepoints(path, state, sheets):
+    """A lost progress file must not silently turn a later interview into T1.
+    Check surviving sheets only. Never infer assignments from retired numbers."""
+    import themes
+    placement = themes.placed_sheets(path)
+    present = set(sheets)
+    for point, scope in state.items():
+        for key in scope["live"]:
+            sheet = key.rsplit(":", 2)[0]
+            if sheet in present and placement.get(sheet, 1) != int(point):
+                raise WorkbookError(i18n.t("server.es_timepoints_changed"))
+    return placement
+
+
 def indexed_statements(book, path):
     """Adopt the existing order before the first change, never when opening a file."""
     import themes
     state = es_index(book)
-    placement = themes.placed_sheets(path)
+    placement = es_timepoints(path, state, book.sheetnames)
     current = {}
     for ws, cols in _passage_sheets(book):
         if "es" not in cols:
@@ -1396,6 +1410,7 @@ def reconcile_open(path: Path) -> Path | None:
         prior = es_index(book)
         if not prior:
             return None
+        sheets = book.sheetnames
         state = indexed_statements(book, path)
         if state == prior:
             return None
@@ -1421,6 +1436,8 @@ def reconcile_open(path: Path) -> Path | None:
         if backup.read_bytes() != source:
             changed()
         guard_lock(path)
+        # A sync can replace progress independently of the workbook while we archive.
+        es_timepoints(path, state, sheets)
         # Keep the edit marked as external so boards still ask before taking it.
         write_protected(path, data, guard=changed, expected=source)
         return backup
@@ -1452,7 +1469,7 @@ def update_references(book, path, sheet, row, before, after, refs=None, lines=No
     initial = not any(prop.name.startswith(_REF_PREFIX) for prop in book.custom_doc_props)
     if state is None:
         state = indexed_statements(book, path)
-    scope = state[str(themes.placed_sheets(path).get(sheet, 1))]
+    scope = state[str(es_timepoints(path, state, book.sheetnames).get(sheet, 1))]
     key = lambda i: themes.card_key(sheet, row, i)
     old = [scope["live"].pop(key(i)) for i in range(len(before))]
     if refs is not None:
@@ -1497,7 +1514,7 @@ def reword_references(book, path, rows):
     state = es_index(book)
     if not state:
         return
-    placed = themes.placed_sheets(path)
+    placed = es_timepoints(path, state, book.sheetnames)
     for row in rows:
         change = row.get("cells", {}).get("es")
         if not change:
@@ -1519,7 +1536,7 @@ def shift_references(book, path, sheet, first, before, after, backup=None):
     state = es_index(book)
     if not state:
         return
-    n = str(themes.placed_sheets(path).get(sheet, 1))
+    n = str(es_timepoints(path, state, book.sheetnames).get(sheet, 1))
     if n not in state:
         return
     scope = state[n]
@@ -1660,7 +1677,7 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None, *,
     initial = not any(prop.name.startswith(_REF_PREFIX) for prop in book.custom_doc_props)
     if state is None:
         state = indexed_statements(book, path)
-    scope = state[str(themes.placed_sheets(path).get(sheet, 1))]
+    scope = state[str(es_timepoints(path, state, book.sheetnames).get(sheet, 1))]
     key = lambda r, n: themes.card_key(sheet, r, n)
     origin = [key(row, n) for n in range(len(old))]
     receiving = [key(dest, n) for n in range(len(other))]
@@ -1754,7 +1771,7 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
             wb.close()
             raise WorkbookError("Invalid ES references.")
         ref_state = indexed_statements(wb, path)
-        scope = ref_state[str(themes.placed_sheets(path).get(sheet, 1))]
+        scope = ref_state[str(es_timepoints(path, ref_state, wb.sheetnames).get(sheet, 1))]
         current_refs = [f"ES{scope['live'][themes.card_key(sheet, row, i)][1]}"
                         for i in range(len(split_entries(held("es"))))]
         if expected_refs is not None and expected_refs != current_refs:
@@ -2726,7 +2743,7 @@ def row_cells(path: Path, sheet: str, row: int) -> tuple:
         state = es_index(book)
         if state:
             import themes
-            point = str(themes.placed_sheets(path).get(sheet, 1))
+            point = str(es_timepoints(path, state, book.sheetnames).get(sheet, 1))
             scope = state.get(point, {"last": 0, "live": {}, "retired": {}})
             prefix = f"{sheet}:{int(row)}:"
             live = {k: v for k, v in scope["live"].items() if k.startswith(prefix)}

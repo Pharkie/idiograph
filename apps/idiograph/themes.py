@@ -852,10 +852,11 @@ def read_cards(workbook: Path, explore: bool = False, turns: bool = False, form:
             raise WorkbookError(i18n.t("server.could_read", name=workbook.name, exc=exc))
     sheets, cards, quotes, explored, words_of = [], [], {}, {}, {}
     # in a project of two or more timepoints the sheets of the timepoint in scope alone (see SCOPE)
-    placed, here = placed_sheets(workbook), timepoint_now()
+    here = timepoint_now()
     try:
         import workbook as wb_mod
         index = wb_mod.es_index(book) if book is not None else handed[1]
+        placed = wb_mod.es_timepoints(workbook, index, book.sheetnames if book is not None else handed[0])
         for ws in (book.worksheets if book is not None else [HandedSheet(t, c, r) for t, (c, r) in handed[0].items()]):
             if (placed or here > 1) and placed.get(ws.title, 1) != here:
                 continue
