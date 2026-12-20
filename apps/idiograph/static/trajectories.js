@@ -718,7 +718,7 @@ function trajPcellHtml(c, span) {
       aria-label="${escAttr(c.who + (c.title ? `, ${c.title}` : ''))}"><div class="tf-who">${tjPicHtml(c)}`
     + `<b class="tf-name">${esc(c.who)}</b>${c.title ? `<span class="tf-label">${esc(c.title)}</span>` : ''}${tags}</div>`
     + `<button type="button" class="tf-more" data-more="${escAttr(c.case)}" data-fkey="more-${escAttr(c.case)}" aria-haspopup="menu" aria-expanded="${TJ.menu === c.case}"
-        title="${escAttr(t('trajectories.menu', { who: c.who }))}" aria-label="${escAttr(t('trajectories.menu', { who: c.who }))}">${TJ_MORE}</button>${menu}${note}</div>`;
+        title="${escAttr(t('trajectories.menu', { who: c.who }))}" aria-label="${escAttr(t('trajectories.menu', { who: c.who }))}">${TJ_MORE}</button>${menu}${note}${c.unavailable ? `<p role="status">${esc(c.unavailable)}</p>` : ''}</div>`;
 }
 
 function trajPersonHtml(case_, tps) {
@@ -731,7 +731,7 @@ function trajPersonHtml(case_, tps) {
   let html = TJ.editing === c.case ? trajEditHtml(c) : '';
   html += trajPcellHtml(c, span);
   if (!shown.length) {
-    html += `<div class="tf-rowc tf-rowc-none" style="grid-column: 2 / -1">${esc(t((c.rows || []).length ? 'trajectories.no_lpets_shown' : 'trajectories.no_lpets'))}</div>`;
+    html += `<div class="tf-rowc tf-rowc-none" style="grid-column: 2 / -1">${c.unavailable ? '' : esc(t((c.rows || []).length ? 'trajectories.no_lpets_shown' : 'trajectories.no_lpets'))}</div>`;
   }
   shown.forEach((r, i) => {
     const rule = i ? ' tf-rule' : '';

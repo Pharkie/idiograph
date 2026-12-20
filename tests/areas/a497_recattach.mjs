@@ -208,7 +208,8 @@ try {
   await until('the Undo on the toast', `!!document.querySelector('#toast .toast-undo')`);
   await p.evaluate(() => document.querySelector('#toast .toast-undo').click());
   await until('the board player after the second Undo', `document.getElementById('th-pnote').textContent === ${JSON.stringify(spec.rowanName)} && document.getElementById('th-prec').textContent === 'Replace recording…'`);
-  out.rowanUndo2 = { again: rowanAgain, replaced: rowanReplaced, undone: snap(spec.rowanDir) };
+  await until('the Trash warning after the board player refreshed', `document.getElementById('toast').textContent.includes('reported an error')`);
+  out.rowanUndo2 = { again: rowanAgain, replaced: rowanReplaced, undone: snap(spec.rowanDir), toast: await toast() };
 
   // ── the statements screen on Rowan, who has a recording now: the dry run says before Replace that another recording in the
   //    sheet's folder would play first, and an Undo that comes after another participant is in front redraws nothing there

@@ -34,7 +34,7 @@
      POST /relay/v1/operator/requests/decline-waiting       the operator's: every waiting request declined, `?all=1`
                                              or those of one UTC day, `?day=YYYY-MM-DD`
      POST /relay/v1/operator/starters/:device/revoke-delete the operator's: a dry run listing what a computer started;
-                                             with `?confirm=1` its approval ends and every project it started is deleted
+                                             with `?confirm=1` its approval ends and the projects it started still on the relay are deleted
 
    Open since relayopen (18 November 2026, Adam's rulings that day): anyone with the app starts a project and no
    code is asked. Small limits keep the bill small, each named once in LIMITS below. A project made before then
@@ -416,9 +416,10 @@ async function operator(request, env, parts) {
     return done.ok ? json({ ok: true, device: parts[2], revoked: done.revoked }) : refuse(404, 'no starter');
   }
   if (parts.length === 4 && parts[1] === 'starters' && HEX32.test(parts[2]) && parts[3] === 'revoke-delete' && request.method === 'POST') {
-    /* A computer's approval ended and every project it started deleted, in one call. Without `?confirm=1` it is a dry
-       run: it lists what it would do and changes nothing. `?final=1` (with confirm) keeps no restart record, as the
-       project delete's does. The approval ends first, so no new project is begun while the others go. */
+    /* A computer's approval ended and the projects it started still on the relay deleted, in one call. Without
+       `?confirm=1` it is a dry run: it performs routine expiry and lists what it would do. `?final=1` (with confirm)
+       keeps no restart record for a project erased by this call; restart records from earlier soft deletes remain.
+       The approval ends first, so no new project is begun while the others go. */
     const query = new URL(request.url).searchParams;
     const confirm = query.get('confirm');
     const final = query.get('final');
@@ -1492,8 +1493,8 @@ export class Counter extends DurableObject {
     return [...out.values()];
   }
   /* What one computer started, for the operator's dry run and its revoke-and-delete: whether the relay knows it, the
-     state of its newest request, how many approvals would end, and each project it started or is starting. It writes
-     nothing. */
+     state of its newest request, how many approvals would end, and each live project it started or is starting.
+     It performs routine expiry before reading. */
   starterProjects(device) {
     this.tidy();
     const asked = this.sql.exec('SELECT state FROM requests WHERE device = ? ORDER BY at DESC LIMIT 1', device).toArray()[0];

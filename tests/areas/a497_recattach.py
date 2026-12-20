@@ -130,7 +130,8 @@ def test_recattach(scratch: Path):
         "repo, bin_dir, *rest = sys.argv[1:]\nsys.path.insert(0, repo)\nimport boot\nboot.setup()\nimport trash\n"
         "def stand_in(path):\n    target, n = Path(bin_dir) / Path(path).name, 1\n"
         "    while target.exists():\n        n += 1\n        target = Path(bin_dir) / f'{Path(path).name}.{n}'\n"
-        "    shutil.move(str(path), str(target))\n    trash.LAST_PATH = str(target)\n    return trash.where()\n"
+        "    shutil.move(str(path), str(target))\n    trash.LAST_PATH = str(target)\n"
+        "    if target.name == 'Rowan.mp3':\n        raise OSError('mock move took copy then raised')\n    return trash.where()\n"
         "trash.TRASH = stand_in\nsys.argv = [str(Path(repo) / 'server.py'), *rest]\n"
         "runpy.run_path(str(Path(repo) / 'server.py'), run_name='__main__')\n", encoding="utf-8")
     port = free_port()
@@ -288,6 +289,11 @@ def test_recattach(scratch: Path):
           "under its name and its offset back, the files byte for byte as before the Replace and nothing left in the Archive",
           two["replaced"] != two["again"] and two["undone"] == two["again"] and "Rowan.mp3" in binned
           and not any("_Archive" in k for k in two["undone"]), {"again": two["again"], "undone": two["undone"]})
+    check("497: the board player refreshes after an Undo that restored the recording but got a Trash warning, and the warning "
+          "is shown without another Undo",
+          "reported an error" in two["toast"]["words"] and "Look for that copy" in two["toast"]["words"]
+          and not two["toast"]["undo"] and (bin_dir / "Rowan.mp3").read_bytes() == rowan_file2.read_bytes(),
+          two["toast"])
     check("497: an Undo that comes while the board's player is drawn for another sheet is done on disk and draws nothing there",
           o["boardElsewhere"]["note"] == "Rowan.m4a" and o["boardElsewhere"]["files"] == one["before"], o["boardElsewhere"])
     rowan_imports = rounds_mod.load_progress(rowan).get("imports") or []
@@ -1190,13 +1196,114 @@ def test_recattach(scratch: Path):
             raise OSError("no")
         trash_mod.TRASH = takes_then_fails
         try:
-            out_g = said_of(lambda: ask_g(op="undo", undo=second_g["undo"]))
+            out_g = ask_g(op="undo", undo=second_g["undo"])
         finally:
             trash_mod.TRASH = real_trash
-        check("497: an Undo whose Trash took the copy and then failed says it stopped part way and where to look for the copy",
-              "stopped part way" in out_g and "Look for it in the" in out_g and "changed nothing" not in out_g
-              and "exported" not in out_g and [q.name for q in caught.iterdir()] == [Path(second_g["undo"]["recording"]).name],
-              [out_g, [q.name for q in caught.iterdir()]])
+        book_g = proj_g / "Juno" / "Juno - EN & ES.xlsx"
+        imports_g = rounds_mod.load_progress(book_g).get("imports") or []
+        old_g = audio_mod.for_sheet(book_g, "Initial")
+        check("497: an Undo whose Trash took the copy and then failed keeps the earlier recording, its offset and History "
+              "restored, returns success with a warning and tells the person where to look for the copy",
+              out_g.get("undone") is True and "reported an error" in out_g.get("warning", "")
+              and "Look for that copy" in out_g.get("warning", "") and "changed nothing" not in out_g.get("warning", "")
+              and "exported" not in out_g.get("warning", "") and "no longer in the sheet's Source folder" not in out_g.get("warning", "")
+              and old_g is not None and old_g.read_bytes() == held_bytes
+              and audio_mod.offset_in(dir_g) == 1.0 and len(imports_g) == 1
+              and imports_g[0].get("id") != second_g["undo"]["id"]
+              and not list(dir_g.glob(".undo-*"))
+              and not server_mod.abs_path(second_g["undo"]["kept"]).exists()
+              and [q.name for q in caught.iterdir()] == [Path(second_g["undo"]["recording"]).name]
+              and (caught / second_g["undo"]["recording"]).read_bytes() == b"\x00\x00\x00\x18ftypM4A second copy longer",
+              [out_g, imports_g, [q.name for q in caught.iterdir()]])
+        # A failed copy-and-unlink move of the earlier recording can leave it at both names. Keep both files,
+        # even if the Source one is incomplete, and leave the replacement in the hidden aside rather than overwrite it.
+        for direction in ("forward", "back"):
+            proj, target, ask, second = same_name_pair("OffwPartial" + direction)
+            book = proj / "Juno" / "Juno - EN & ES.xlsx"
+            history = rounds_mod.load_progress(book)
+            kept = server_mod.abs_path(second["undo"]["kept"])
+            old = target / second["undo"]["held"]
+            hidden = target / (".undo-" + second["undo"]["id"][:8]) / second["undo"]["recording"]
+
+            def move_partly(src, dst, *a, **k):
+                if ((direction == "forward" and Path(src) == kept)
+                        or (direction == "back" and Path(dst) == kept)):
+                    # simulate a copy followed by a failed unlink, and keep exact distinguishable bytes at both names
+                    shutil.copy2(src, dst)
+                    raise OSError("source unlink refused")
+                return real_move(src, dst, *a, **k)
+
+            def refuse_trash(_):
+                if direction == "forward":
+                    raise AssertionError("Trash should not be reached")
+                raise OSError("no")
+
+            with mock.patch.object(shutil, "move", move_partly), mock.patch.object(trash_mod, "TRASH", refuse_trash):
+                out_partial = said_of(lambda: ask(op="undo", undo=second["undo"]))
+            check("497: an Undo whose earlier recording's " + direction + " move leaves both names keeps both and "
+                  "the replacement in its hidden aside, reporting each location",
+                  "stopped part way" in out_partial and "changed nothing" not in out_partial
+                  and "Source folder" in out_partial and "_Archive folder" in out_partial and kept.name in out_partial
+                  and hidden.parent.name in out_partial and "hidden folder" in out_partial
+                  and old.read_bytes() == kept.read_bytes() == held_bytes
+                  and hidden.read_bytes() == b"\x00\x00\x00\x18ftypM4A second copy longer"
+                  and audio_mod.offset_in(target) == 2.0 and rounds_mod.load_progress(book) == history, out_partial)
+        # The other failures before Trash have plain Undo refusals and restore the exact original files.
+        for stage in ("aside", "old", "progress"):
+            proj, target, ask, second = same_name_pair("OffwFailure" + stage)
+            state = files(proj / "Juno")
+            book = proj / "Juno" / "Juno - EN & ES.xlsx"
+            history = rounds_mod.load_progress(book)
+
+            def move_fails(src, dst, *a, **k):
+                if ((stage == "aside" and Path(dst).parent.name.startswith(".undo-"))
+                        or (stage == "old" and Path(src).parent.name == "_Archive")):
+                    raise OSError("raw move failure")
+                return real_move(src, dst, *a, **k)
+
+            def progress_fails(book, data):
+                if stage == "progress":
+                    raise OSError("raw History failure")
+                return real_save_progress(book, data)
+
+            with mock.patch.object(shutil, "move", move_fails), mock.patch.object(rounds_mod, "save_progress", progress_fails), \
+                    mock.patch.object(trash_mod, "TRASH", side_effect=AssertionError("Trash should not be reached")):
+                out_failed = said_of(lambda: ask(op="undo", undo=second["undo"]))
+            check("497: an Undo whose " + stage + " step fails and rolls back gives a plain refusal, with nothing changed",
+                  "Undo changed nothing" in out_failed and "raw" not in out_failed
+                  and files(proj / "Juno") == state and rounds_mod.load_progress(book) == history
+                  and not list(target.glob(".undo-*")), out_failed)
+        # Interrupts remain interrupts, with the rollback outcome attached to the exception.
+        proj_i, dir_i, ask_i, second_i = same_name_pair("OffwInterrupt")
+        state_i = files(proj_i / "Juno")
+        book_i = proj_i / "Juno" / "Juno - EN & ES.xlsx"
+        history_i = rounds_mod.load_progress(book_i)
+        interrupted = KeyboardInterrupt()
+        notes = []
+        with mock.patch.object(rounds_mod, "save_progress", side_effect=interrupted), \
+                mock.patch.object(trash_mod, "TRASH", side_effect=AssertionError("Trash should not be reached")):
+            try:
+                ask_i(op="undo", undo=second_i["undo"])
+            except KeyboardInterrupt as exc:
+                if exc is interrupted:
+                    notes = exc.__notes__
+        check("497: an interrupted Undo restores the files and preserves the interrupt with its outcome",
+              any("Undo changed nothing" in note for note in notes) and files(proj_i / "Juno") == state_i
+              and rounds_mod.load_progress(book_i) == history_i and not list(dir_i.glob(".undo-*")), notes)
+        proj_j, dir_j, ask_j, second_j = same_name_pair("OffwExit")
+        stopped = SystemExit(3)
+        notes_j = []
+        with mock.patch.object(shutil, "move", move_not_to_archive), \
+                mock.patch.object(trash_mod, "TRASH", side_effect=stopped):
+            try:
+                ask_j(op="undo", undo=second_j["undo"])
+            except SystemExit as exc:
+                if exc is stopped:
+                    notes_j = exc.__notes__
+        check("497: a SystemExit with an incomplete rollback preserves the exit and describes the copies left behind",
+              any("stopped part way" in note and "hidden folder" in note and "changed nothing" not in note
+                  for note in notes_j) and held_bytes in everything_bytes(proj_j)
+              and b"\x00\x00\x00\x18ftypM4A second copy longer" in everything_bytes(proj_j), notes_j)
     finally:
         server_mod.ROOT_OVERRIDE = prev_override
     check("497: the page raised no error", not o.get("errors"), o.get("errors"))

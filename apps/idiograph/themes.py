@@ -1101,17 +1101,20 @@ TURNS_HELD: dict = {}
 TURNS_MOST = 24
 
 
-def transcript_turns(workbook: Path, form: str | None = None) -> list[dict]:
+def transcript_turns(workbook: Path, form: str | None = None, *, strict_stat: bool = False) -> list[dict]:
     """Every turn of the workbook's transcript sheets that has words, in sheet order: its `turn`, `<sheet>:<row>`,
     its sheet and row, `at`, the timepoint its sheet is at by the participant's progress file (1 for T1, and in a
     project of one), the speaker's `name`, whether the workbook marks it another speaker's, `context`, its
     `seconds` and `time`, and its words as the transcript cell holds them. Opened read-only, as `read_cards`
-    opens it, never against Excel's lock. A workbook not there has none."""
+    opens it, never against Excel's lock. A workbook not there has none unless `strict_stat` is set, when a failed
+    stat raises so callers can distinguish an unreadable workbook from a transcript with no turns."""
     workbook = Path(workbook)
     form = form or timecodes_for(workbook)
     try:
         stat = workbook.stat()
     except OSError:
+        if strict_stat:
+            raise
         return []
     placed = placed_sheets(workbook)
     key = (str(workbook.resolve()), stat.st_mtime_ns, stat.st_size, form, tuple(sorted(placed.items())))

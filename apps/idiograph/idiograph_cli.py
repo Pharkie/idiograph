@@ -623,7 +623,8 @@ def traj_lines(answer: dict) -> list[str]:
         c = cards[case]
         out = [f"   {c['who']}" + (f", {c['title']}" if c.get("title") else "")
                + (f" [{', '.join(t['word'] for t in c.get('tags') or [])}]" if c.get("tags") else "")
-               + (f": {'; '.join(c['lpets'])}" if c["lpets"] else i18n.t("cli.traj_lines.no_lpets_yet"))]
+               + (f": {c['unavailable']}" if c.get("unavailable") else
+                  f": {'; '.join(c['lpets'])}" if c["lpets"] else i18n.t("cli.traj_lines.no_lpets_yet"))]
         for r in c.get("rows") or []:
             if not r.get("shown", True):
                 continue

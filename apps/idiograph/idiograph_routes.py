@@ -8898,9 +8898,9 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
     the offset file as it was (taken away where the attach made it) and the attach's line out of History's `imports`,
     so the sheet's folder reads byte for byte as it did. Refused in one line, nothing touched, when the token is not one,
     the sheet's recording is no longer the copy the attach made or the Archive no longer holds the one it kept. It
-    finishes or leaves everything as it was: the copy is set aside in the folder first, each step after it that fails
-    puts the steps before it back, and the copy goes to the Trash last. `undo` is what the attach's answer gave
-    (`attach_audio` with `undo`)."""
+    sets the copy aside in the folder first and puts steps back on failure while the copy is there. The copy goes to
+    the Trash last; if the Trash reports failure after the copy has gone, keep the restored state and report the
+    uncertainty. `undo` is what the attach's answer gave (`attach_audio` with `undo`)."""
     sheet = str(sheet)
     refuse = WorkbookError(i18n.t("server.attach_undo_changed", label=case_label(path), sheet=sheet))
     token = undo_token(undo)
@@ -8943,8 +8943,10 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
         left = [r for r in imports if not (r.get("attach") and r.get("id") and r.get("id") == token["id"])]
         aside_dir = folder / f".undo-{token['id'][:8]}"
         aside = aside_dir / now.name
+        old_path = folder / held_name if keep is not None else None
         done: list = []                         # the steps taken, each put back if a later one fails
         cause = None                            # the step of the Undo's own that refused, for the line
+        trash_failure = None
         try:
             # a folder of that name left from an Undo that was interrupted is never taken over, nor removed
             try:
@@ -8957,8 +8959,8 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
                 raise WorkbookError(i18n.t("server.attach_undo_not_made", label=case_label(path), sheet=sheet))
             shutil.move(str(now), str(aside))
             done.append("aside")
-            if keep is not None:
-                shutil.move(str(keep), str(folder / held_name))
+            if old_path is not None:
+                shutil.move(str(keep), str(old_path))
                 done.append("old")
             try:
                 if token["was_bytes"] is None:
@@ -8977,14 +8979,18 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
                     progress.pop("imports", None)
                 rounds_mod.save_progress(path, progress)
                 done.append("progress")
-            # the Trash last: where it refuses, every step above is put back
+            # Roll back a refusal only while the copy is still available to restore. Once the copy is gone,
+            # the earlier recording, offset and History are already restored; putting them back would leave no recording.
             try:
                 trash_mod.file_away(aside)
-            except WorkbookError:
-                # the Trash's own line speaks of an export: the Undo's says what was not done
-                cause = "trash"
-                raise WorkbookError(i18n.t("server.attach_undo_not_trashed", label=case_label(path), sheet=sheet,
-                                           where=trash_mod.where())) from None
+            except BaseException as why:
+                if aside.exists():
+                    if isinstance(why, WorkbookError):
+                        cause = "trash"
+                        raise WorkbookError(i18n.t("server.attach_undo_not_trashed", label=case_label(path), sheet=sheet,
+                                                   where=trash_mod.where())) from None
+                    raise
+                trash_failure = why
         except BaseException as why:
             # each put-back on its own: one that fails never stops the rest, and what it left is said, where
             label = case_label(path)
@@ -9001,11 +9007,20 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
                     audio_mod.put_offset_bytes(folder, token["after_bytes"])
                 except OSError:
                     stuck.append(offset_file)
-            if "old" in done:
-                try:
-                    shutil.move(str(folder / held_name), str(keep))
-                except OSError:
+            if old_path is not None and "aside" in done and ("old" in done or old_path.exists()):
+                # shutil.move can copy a file and then fail to unlink its source. Never overwrite either file:
+                # if both names exist, one may contain only part of the recording.
+                if not keep.exists():
+                    with contextlib.suppress(OSError):
+                        shutil.move(str(old_path), str(keep))
+                if old_path.exists() and keep.exists():
+                    said.append(i18n.t("server.attach_undo_left_held_both", label=label, sheet=sheet,
+                                       name=held_name, kept=keep.name))
+                elif old_path.exists():
                     said.append(i18n.t("server.attach_undo_left_held", label=label, sheet=sheet, name=held_name))
+                elif not keep.exists():
+                    said.append(i18n.t("server.attach_undo_missing_held", label=label, sheet=sheet,
+                                       name=held_name, kept=keep.name))
             if "aside" in done and not aside.exists():
                 # the Trash took the copy and then answered with an error: it is not where it was set aside
                 said.append(i18n.t("server.attach_undo_left_trash", label=label, sheet=sheet, name=aside.name,
@@ -9025,14 +9040,22 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
             if stuck:
                 said.append(i18n.t("server.attach_rollback_left", label=label, sheet=sheet,
                                    files=formats.list_words([d.name for d in stuck])))
-            if said and isinstance(why, Exception):
+            if said:
                 # something is left changed, so the line never opens with "Undo changed nothing": the reason it stopped in
                 # front, then what was left where
                 if cause == "offset":
                     opening = i18n.t("server.attach_undo_offset_stopped", label=label, sheet=sheet)
                 else:
                     opening = i18n.t("server.attach_undo_stopped", label=label, sheet=sheet)
-                raise WorkbookError(" ".join([opening] + said)) from None
+                line = " ".join([opening] + said)
+                if isinstance(why, Exception):
+                    raise WorkbookError(line) from None
+                why.add_note(line)
+            elif isinstance(why, (OSError, KeyboardInterrupt, SystemExit)):
+                line = i18n.t("server.attach_undo_failed", label=label, sheet=sheet)
+                if isinstance(why, OSError):
+                    raise WorkbookError(line) from None
+                why.add_note(line)
             raise
         with contextlib.suppress(OSError):
             aside_dir.rmdir()
@@ -9042,6 +9065,13 @@ def unattach_audio(path: Path, sheet: str, undo: dict) -> dict:
             if d.is_dir() and case_folder.resolve() in d.resolve().parents:
                 with contextlib.suppress(OSError):
                     d.rmdir()
+        if trash_failure is not None:
+            line = i18n.t("server.attach_undo_trash_uncertain", label=case_label(path), sheet=sheet,
+                          name=aside.name, where=trash_mod.where())
+            if isinstance(trash_failure, Exception):
+                return {"undone": True, "sheet": sheet, "recording": held_name, "warning": line}
+            trash_failure.add_note(line)
+            raise trash_failure
     return {"undone": True, "sheet": sheet, "recording": held_name}
 
 
@@ -11844,7 +11874,8 @@ def traj_people(root: Path, people: dict | None = None, whole: bool = True) -> l
     `gets.interview_quotes`), and their workbook. Their picture and label are their own, from the project file
     (pbiobuild, `people_view`). `whole` False is the reply to a change or an Undo that asked `traj_whole` before it
     wrote: asked again, another process's save cut off in between would refuse after the write, losing the Undo step
-    and saying nothing was written (tornread review 3). Only reads."""
+    and saying nothing was written (tornread review 3). The reply marks an unreadable participant instead of
+    pretending their saved transcript quotes are gone. Only reads."""
     people = people_view(root) if people is None else people
     with board_scope(root):
         books = gets_books(root)
@@ -11854,31 +11885,49 @@ def traj_people(root: Path, people: dict | None = None, whole: bool = True) -> l
         look = gets_mod.looks([b["case"] for b in books], data)
         out = []
         for b in books:
+            book = Path(b["workbook"])
+            unavailable = ""
+            if not whole and wb_mod.damaged_line(book):
+                unavailable = i18n.t("server.trajectory_workbook_unavailable")
             try:
-                snap = gets_mod.lpets_snapshot(Path(b["workbook"]))
+                snap = gets_mod.lpets_snapshot(book)
                 titles = [p["title"] for p in snap["pets"] if p.get("parent") is None]
             except (WorkbookError, OSError):
                 titles = []
-            try:
-                lp = traj_lpets(Path(b["workbook"]))
-                rows, quotes = lp[2], gets_mod.interview_quotes(lp[0], lp[3]) if lp[0] else {}
-            except (WorkbookError, OSError):
-                rows, quotes = [], {}
-            out.append({"case": b["case"], "colour": look[b["case"]]["colour"], "lpets": titles, "rows": rows,
-                        "quotes": quotes, "path": srv.rel_path(Path(b["workbook"])),
-                        "person": people_mod.find(people, b["case"])})
+            rows, quotes = [], {}
+            if not unavailable:
+                try:
+                    lp = traj_lpets(book)
+                    rows, quotes = lp[2], gets_mod.interview_quotes(lp[0], lp[3]) if lp[0] else {}
+                except (WorkbookError, OSError) as exc:
+                    if getattr(exc, "code", None) == "busy":
+                        if whole:
+                            raise
+                        unavailable = i18n.t("server.trajectory_workbook_busy")
+                    else:
+                        unavailable = i18n.t("server.trajectory_workbook_unavailable")
+            card = {"case": b["case"], "colour": look[b["case"]]["colour"], "lpets": titles, "rows": rows,
+                    "quotes": quotes, "path": srv.rel_path(book),
+                    "person": people_mod.find(people, b["case"])}
+            if unavailable:
+                card["unavailable"] = unavailable
+            out.append(card)
     return out
 
 
 def traj_turns(book: Path):
     """A participant's transcript turns at a timepoint by its key, T2, for a key quote taken from the transcript
     (trajchoose, 11 November 2026), the workbook read once while it is unchanged (`themes.transcript_turns`). A
-    workbook that cannot be read has none, so a passage kept from it falls back as a lost quote does."""
+    workbook that cannot be read raises, so its saved passages are never mistaken for lost quotes."""
     def turns(at: str) -> list[dict]:
         try:
-            return [t for t in themes_mod.transcript_turns(Path(book)) if tp_label(t["at"]) == at]
-        except (WorkbookError, OSError):
-            return []
+            every = themes_mod.transcript_turns(Path(book), strict_stat=True)
+        except WorkbookError:
+            raise
+        except Exception as exc:
+            # Reading worksheet rows is lazy, so parsing a workbook cut off during the read can fail after it opened.
+            raise WorkbookError(i18n.t("server.idiograph_could_read", name=Path(book).name)) from exc
+        return [t for t in every if tp_label(t["at"]) == at]
     return turns
 
 

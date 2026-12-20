@@ -108,7 +108,7 @@ def python_codes(where: dict | None = None) -> set:
     with the files each code was found in, so a failure can name the file that raised a code errors.CODES lacks."""
     found = set()
     for path in support.code_files():
-        if "tests" in path.parts:
+        if "tests" in path.relative_to(support.TOOL).parts:
             continue
         text = path.read_text(encoding="utf-8")
         here = set(re.findall(r"""\bcode=["']([a-z_]+)["']""", text)) | set(
@@ -177,7 +177,7 @@ def test_refusal_codes(scratch: Path):
     # a refusal raised with its words alone, where a page or a module tests its code, would read as no code at all
     plain = []
     for path in support.code_files():
-        if "tests" in path.parts:
+        if "tests" in path.relative_to(support.TOOL).parts:
             continue
         text = path.read_text(encoding="utf-8")
         for m in re.finditer(r"WorkbookError\((themes(?:_mod)?\.NOT_A_BOARD_OP|gets(?:_mod)?\.NOT_A_GETS_OP|"

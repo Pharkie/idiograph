@@ -251,9 +251,13 @@ class Landing(unittest.TestCase):
                 os.killpg(proc.pid, 0)
             except ProcessLookupError:
                 break
+            except PermissionError:
+                # macOS can briefly return EPERM while a killed group is being reaped.
+                # Only ESRCH establishes that the group is gone.
+                pass
             time.sleep(0.1)
         else:
-            self.fail("the gate land started is still running")
+            self.fail("the gate land started is still running or its disappearance could not be confirmed")
 
     def slow_push(self):
         """The upstream takes its time over the push, so a check can send its signal in the middle of it."""

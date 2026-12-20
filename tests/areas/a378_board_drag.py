@@ -412,6 +412,32 @@ def test_board_drag(scratch: Path):
               f"card {data.get(2)}, PET title {data.get(3)}")
         return run, data
 
+    def behaviour_checks(said: dict) -> list:
+        m, title, uneven, old, dropped = (said.get(i) or {} for i in (2, 3, 5, 7, 8))
+        return [
+            ("378: a PET dragged by its title is drawn out of the board's world while it moves, its cards and labels in "
+                  "a layer of their own over it, so WebKit never lifts the whole board into a layer as it is picked up, and "
+                  "after Esc nothing is left there, and since pickup one card dragged alone goes there too (dragfix, pickup)",
+                  title.get("carried", 0) >= 10 and title.get("inWorld") == 0 and title.get("carryLeft") == 0
+                  and m.get("carried") == 1 and m.get("inWorld") == 0 and m.get("carryLeft") == 0,
+                  f"title {title.get('carried')} carried, {title.get('inWorld')} in the world, {title.get('carryLeft')} left; "
+                  f"card {m.get('carried')} carried, {m.get('inWorld')} in the world"),
+            ("378: each frame taking the latest move as it is, as a drag did until perfreview, put back on the same board "
+                  "steps unevenly, which the watch sees", uneven.get("dragging") is True and not even(uneven), f"{uneven}"),
+            ("378: while the card is dragged nothing is added to the board or taken from it after the drag's first frame, "
+                  "the close pairs' lines among it, and the pointer's moves read no layout",
+                  m.get("added") == 0 and m.get("reads") == 0, f"{m}"),
+            ("378: the lines drawn afresh on every frame of a drag, as they were until boardperf, rebuild them on the same "
+                  "board, which the watch sees", old.get("dragging") is True and old.get("added", 0) > 0, f"{old}"),
+            ("378: a PET let go by its title lands drawn in the carry while it eases, so WebKit never lifts the whole board "
+                  "into a layer in the frames after a drop, and once it has settled every card is back in the world and the carry "
+                  "is empty; the drop is one step of undo, and Undo puts the board back as it was (pickup)",
+                  dropped.get("easing", 0) >= 10 and dropped.get("carryLeft") == 0 and dropped.get("cards") == said.get(0)
+                  and dropped.get("steps") == 1 and dropped.get("moved") is True and dropped.get("left") == 0
+                  and dropped.get("back") is True and dropped.get("carryAfterUndo") == 0 and dropped.get("cardsAfterUndo") == said.get(0),
+                  f"{dropped}"),
+        ]
+
     def stalled(run, said: dict) -> bool:
         """Only the frame limits failed: it exited 0, both drags were under way with frames enough and stepped evenly,
         and what was over was a median or a frame. Any other failure is not given another attempt."""
@@ -435,37 +461,20 @@ def test_board_drag(scratch: Path):
     attempt = 1
     while (ran.returncode != 0 or not held(said)) and (
             attempt < 2 or (attempt < MAX_LOADED_ATTEMPTS and stalled(ran, said) and starved())):
+        # A completed drive's behavioural failures must not be replaced by a later drive's successful checks.
+        if ran.returncode == 0 and (said.get(0) != 105 or not all(ok for _, ok, _ in behaviour_checks(said))):
+            break
         attempt += 1
         ran, said = measured(attempt)
-    m, title, uneven, old = said.get(2) or {}, said.get(3) or {}, said.get(5) or {}, said.get(7) or {}
+    m, title = said.get(2) or {}, said.get(3) or {}
     check("378: in WebKit at 1587 by 1234, a card dragged left and right across a board of 105 cards in six PETs for two "
           "seconds keeps its median frame at 20 ms or less, a screen's frame being 16.7, and none over 50 ms",
           ran.returncode == 0 and said.get(0) == 105 and smooth(m), f"{said.get(0)} {m} {ran.stdout[-300:]} {ran.stderr[-300:]}")
     check("378: a PET dragged by its title across the same board, fifteen cards and labels with it, keeps its median "
           "frame at 20 ms or less and none over 50 ms after the frame that picks it up (perfreview)",
           ran.returncode == 0 and smooth(title, "over50late"), f"{title}")
-    check("378: a PET dragged by its title is drawn out of the board's world while it moves, its cards and labels in "
-          "a layer of their own over it, so WebKit never lifts the whole board into a layer as it is picked up, and "
-          "after Esc nothing is left there, and since pickup one card dragged alone goes there too (dragfix, pickup)",
-          title.get("carried", 0) >= 10 and title.get("inWorld") == 0 and title.get("carryLeft") == 0
-          and m.get("carried") == 1 and m.get("inWorld") == 0 and m.get("carryLeft") == 0,
-          f"title {title.get('carried')} carried, {title.get('inWorld')} in the world, {title.get('carryLeft')} left; "
-          f"card {m.get('carried')} carried, {m.get('inWorld')} in the world")
     check("378: what is dragged moves an even step a frame, each frame's step within 0.7 to 1.35 of an even hand's for "
           "eight frames in ten, the card and the PET alike (perfreview)", even(m) and even(title),
           f"card {m.get('even')} over {m.get('steps')}, title {title.get('even')} over {title.get('steps')}")
-    check("378: each frame taking the latest move as it is, as a drag did until perfreview, put back on the same board "
-          "steps unevenly, which the watch sees", uneven.get("dragging") is True and not even(uneven), f"{uneven}")
-    check("378: while the card is dragged nothing is added to the board or taken from it after the drag's first frame, "
-          "the close pairs' lines among it, and the pointer's moves read no layout",
-          m.get("added") == 0 and m.get("reads") == 0, f"{m}")
-    check("378: the lines drawn afresh on every frame of a drag, as they were until boardperf, rebuild them on the same "
-          "board, which the watch sees", old.get("dragging") is True and old.get("added", 0) > 0, f"{old}")
-    dropped = said.get(8) or {}
-    check("378: a PET let go by its title lands drawn in the carry while it eases, so WebKit never lifts the whole board "
-          "into a layer in the frames after a drop, and once it has settled every card is back in the world and the carry "
-          "is empty; the drop is one step of undo, and Undo puts the board back as it was (pickup)",
-          dropped.get("easing", 0) >= 10 and dropped.get("carryLeft") == 0 and dropped.get("cards") == said.get(0)
-          and dropped.get("steps") == 1 and dropped.get("moved") is True and dropped.get("left") == 0
-          and dropped.get("back") is True and dropped.get("carryAfterUndo") == 0 and dropped.get("cardsAfterUndo") == said.get(0),
-          f"{dropped}")
+    for name, ok, detail in behaviour_checks(said):
+        check(name, ok, detail)

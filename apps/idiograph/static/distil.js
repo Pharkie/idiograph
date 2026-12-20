@@ -9772,9 +9772,10 @@ async function recAttachGo() {
 /* the toast's Undo of an Add or Replace: the route puts the files back as they were, then the player is drawn again */
 async function recAttachUndo(ctx, undo) {
   try {
-    await api('/api/audio-attach', { op: 'undo', path: ctx.path, sheet: ctx.sheet, undo });
+    const result = await api('/api/audio-attach', { op: 'undo', path: ctx.path, sheet: ctx.sheet, undo });
     if (ctx.done) await ctx.done(ctx.sheet);
-    say(t('distil.recattach.said_undone', { sheet: ctx.sheet }));
+    if (result.warning) say(result.warning, 9000);
+    else say(t('distil.recattach.said_undone', { sheet: ctx.sheet }));
   } catch (err) {
     say(needsRestart(err) ? RESTART_LINE : err.message, 9000);
   }

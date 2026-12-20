@@ -1014,6 +1014,8 @@ def torn_nits_trajectories(scratch: Path):
     after the write refuses nothing and the Undo step is kept, and the command line never says nothing was written; a domain
     of a healthy participant's LPETs is refused only when the participant it names is damaged, whichever way Nell's workbook
     is damaged; every other change still is, as the board is."""
+    import zipfile
+    from unittest.mock import patch
     import cli
     import gets as gets_mod
     import idiograph_routes as routes
@@ -1113,6 +1115,89 @@ def torn_nits_trajectories(scratch: Path):
         finally:
             wb_mod.damaged_line, traj_mod.change, traj_mod.step_back = asked, changed, stepped
 
+        # idg-9el4 nit 2: save a transcript passage before another participant's workbook becomes unreadable.
+        turns = routes.api_trajectories_turns(dict(body, participant="Nell", timepoint="T1"))["turns"]
+        passage = {"op": "quote", "participant": "Nell", "lpet": "G1", "timepoint": "T1",
+                   "passage": {"interview": "T1", "turn": turns[0]["turn"]}}
+        saved = routes.api_trajectories_ops(dict(body, ops=[passage]))
+        def card(answer, who="Nell"):
+            return next(c for c in answer["participants"] if c["case"] == who)
+        def quote(answer):
+            return next(r for r in card(answer)["rows"] if r["id"] == "G1")["cells"]["T1"]["quote"]
+        kept = quote(saved)
+        check("499 (nits): Nell's saved quote really comes from the transcript",
+              kept["source"] == "transcript" and bool(kept["text"]), str(kept))
+
+        # A busy transcript refuses a normal read and a named edit of Nell, while a reply to Arlo's change
+        # or Undo remains successful and describes Nell's rows as temporarily unavailable.
+        reader = routes.themes_mod.transcript_turns
+        def busy_nell(path, *a, **k):
+            if Path(path).resolve() == nell.resolve():
+                raise WorkbookError("busy line", code="busy")
+            return reader(path, *a, **k)
+        before_nell = lpets_file("Nell")
+        routes.themes_mod.transcript_turns = busy_nell
+        try:
+            said = refused(lambda: routes.api_trajectories(body))
+            check("499 (nits): normal Trajectories read reports the busy transcript", said == "busy line", said)
+            said = refused(lambda: routes.api_trajectories_ops(dict(body, ops=[domain("Nell", "No busy")])))
+            check("499 (nits): a named edit on the busy transcript does not save", said == "busy line"
+                  and lpets_file("Nell") == before_nell, said)
+            got = routes.api_trajectories_ops(dict(body, step=True, ops=[domain("Arlo", "While busy")]))
+            check("499 (nits): a busy participant is unavailable after another's edit and Undo is kept",
+                  "temporarily unavailable" in card(got).get("unavailable", "") and not card(got)["rows"]
+                  and got["steps"]["undo"] and lpets_file("Nell") == before_nell, str(card(got))[:200])
+            got = routes.api_trajectories_undo(dict(body))
+            check("499 (nits): Undo also replies while the other participant is busy",
+                  "temporarily unavailable" in card(got).get("unavailable", "") and got["steps"]["redo"],
+                  str(card(got))[:200])
+        finally:
+            routes.themes_mod.transcript_turns = reader
+        check("499 (nits): Nell's saved passage returns when the busy transcript can be read again",
+              quote(routes.api_trajectories(body)) == kept, "")
+
+        # The lazy worksheet reader can also fail after opening a workbook (for example a partly written ZIP).
+        def cut_off(path, *a, **k):
+            if Path(path).resolve() == nell.resolve():
+                raise zipfile.BadZipFile("cut off while reading")
+            return reader(path, *a, **k)
+        routes.themes_mod.transcript_turns = cut_off
+        try:
+            got = routes.api_trajectories_ops(dict(body, step=True, ops=[domain("Arlo", "While cut off")]))
+            check("499 (nits): a late transcript parsing error cannot refuse another participant's saved edit or lose Undo",
+                  bool(card(got).get("unavailable")) and not card(got)["rows"] and got["steps"]["undo"],
+                  str(card(got))[:200])
+        finally:
+            routes.themes_mod.transcript_turns = reader
+
+        # A workbook disappearing or becoming inaccessible between discovery and the transcript read has no stat.
+        # Simulate that race at stat itself, keeping the earlier participant discovery and damage check real.
+        stat = Path.stat
+        for error in (FileNotFoundError, PermissionError):
+            def unavailable_stat(path, *a, **k):
+                if path == nell:
+                    raise error("transcript unavailable")
+                return stat(path, *a, **k)
+
+            def unavailable_nell(path, *a, **k):
+                with patch.object(Path, "stat", unavailable_stat):
+                    return reader(path, *a, **k)
+
+            routes.themes_mod.transcript_turns = unavailable_nell
+            try:
+                check(f"499 ({error.__name__}): legacy transcript callers still get no turns", routes.themes_mod.transcript_turns(nell) == [], "")
+                said = refused(lambda: routes.traj_turns(nell)("T1"))
+                check(f"499 ({error.__name__}): strict transcript reading refuses an unavailable file",
+                      said == routes.i18n.t("server.idiograph_could_read", name=nell.name), said)
+                got = routes.api_trajectories_ops(dict(body, step=True, ops=[domain("Arlo", error.__name__)]))
+                check(f"499 ({error.__name__}): an unrelated change marks the transcript unavailable and keeps Undo",
+                      bool(card(got).get("unavailable")) and not card(got)["rows"] and got["steps"]["undo"]
+                      and lpets_file("Nell") == before_nell, str(card(got))[:200])
+            finally:
+                routes.themes_mod.transcript_turns = reader
+            check(f"499 ({error.__name__}): the saved quote returns unchanged when the stat succeeds again",
+                  quote(routes.api_trajectories(body)) == kept, "")
+
         # ── idg-y1tv 2: Nell's workbook damaged, Arlo's own edits go through and Nell's are refused, with the line
         old = nell.read_bytes()
         for damage in ("late", "torn"):
@@ -1154,8 +1239,15 @@ def torn_nits_trajectories(scratch: Path):
                 else:
                     check(f"499 (nits, {damage}): the command line's trajectories apply of Arlo's domain goes through, as the screen's does",
                           code == 0 and text.encode() in lpets_file(who), f"{code} {said[:200]}")
+                    check(f"499 (nits, {damage}): the command line marks Nell unavailable, without reporting her passage lost",
+                          code == 0 and bool(card(out).get("unavailable")) and not card(out)["rows"]
+                          and "nothing was written" not in json.dumps(out).lower() and lpets_file("Nell") == before,
+                          str(card(out))[:200])
         nell.write_bytes(old)
         wb_mod.clear_recovery(nell)
+
+        check("499 (nits): Nell's saved quote reappears unchanged after the workbook is restored",
+              quote(routes.api_trajectories(body)) == kept, "")
 
         # idg-9el4: Undo and Redo ask only for the participants named in an LPET-only change.
         before_arlo = lpets_file("Arlo")
