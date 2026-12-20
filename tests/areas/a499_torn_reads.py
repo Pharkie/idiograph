@@ -350,9 +350,14 @@ def torn_trajectories(scratch: Path, damage: str):
               not wb_mod.is_whole(arlo.read_bytes()) and bool(wb_mod.recovery_files(arlo)) == (damage == "torn"), line)
         before = snapshot(root)
 
-        said = refused(lambda: routes.api_trajectories(dict(body)))
-        check(f"499 ({damage}): Trajectories is refused with the recovery line, never the board with the ticked passage shown as not chosen",
-              said == line, said)
+        from errors import refusal
+        answer = {}
+        try:
+            routes.api_trajectories(dict(body))
+        except WorkbookError as exc:
+            answer = refusal(exc)
+        check(f"499 ({damage}): Trajectories is refused with the recovery line and damage code, never the board with the ticked passage shown as not chosen",
+              answer == {"error": line, "code": "workbook_damaged"}, str(answer))
         said = refused(lambda: routes.api_trajectories_turns(dict(body, participant="Arlo", timepoint="T1")))
         check(f"499 ({damage}): its transcript turns are refused with the line", said == line, said)
         for label, ops in (("a dry run", True), ("a change", False)):
@@ -1400,7 +1405,8 @@ const TJ = { ask: 0, left: null };
 const RESTART_LINE = 'Restart Idiograph.';
 let said = [], calls = [], failure = null;
 function say(message) { said.push(['say', message]); }
-function needsRestart() { return false; }
+function refusedAs(err, code) { return !!err && err.code === code; }
+function needsRestart(err) { return refusedAs(err, 'no_endpoint'); }
 async function api() { if (failure) throw failure; return { columns: [] }; }
 function trajSideStored() { return false; }
 function trajGuideStored() { return false; }
@@ -1408,20 +1414,35 @@ function trajLoad() { calls.push('loaded'); }
 """ + fn + r"""
 (async () => {
   const out = {};
-  failure = new Error('Nell could not be read, so nothing was written.');
   const home = () => said.push(['home']);
-  out.gone = await trajOpen('Allotment/Arlo/Arlo.xlsx', { back: home, to: 'cases', gone: home });
-  out.goneSaid = said.slice();
-  said = [];
-  out.plain = await trajOpen('Allotment/Arlo/Arlo.xlsx', { back: home, to: 'cases' });
-  out.plainSaid = said.slice();
+  for (const [kind, words, code] of [
+    ['damaged', 'Nell could not be read, so nothing was written.', 'workbook_damaged'],
+    ['moved', 'Project folder no longer found.', ''],
+    ['single', 'Trajectories come with two or more timepoints.', ''],
+    ['restart', 'No such endpoint.', 'no_endpoint'],
+  ]) {
+    failure = Object.assign(new Error(words), { code });
+    said = [];
+    const restored = await trajOpen('Allotment/Arlo/Arlo.xlsx', { back: home, to: 'cases', gone: home });
+    const restoreSaid = said.slice();
+    said = [];
+    const plain = await trajOpen('Allotment/Arlo/Arlo.xlsx', { back: home, to: 'cases' });
+    out[kind] = { restored, restoreSaid, plain, plainSaid: said.slice() };
+  }
   console.log(JSON.stringify(out));
 })();
 """, encoding="utf-8")
     ran = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8", timeout=60)
     out = support.plain(json.loads(ran.stdout)) if ran.returncode == 0 and ran.stdout.strip() else {}
     line = "Nell could not be read, so nothing was written."
-    check("499 (nits): reopening on Trajectories while a workbook is damaged goes Home and says the refusal's line",
-          out.get("gone") is False and out.get("goneSaid") == [["home"], ["say", line]], (ran.stderr or json.dumps(out))[:400])
-    check("499 (nits): and an open from a screen says the line and goes nowhere, as before",
-          out.get("plain") is False and out.get("plainSaid") == [["say", line]], (ran.stderr or json.dumps(out))[:400])
+    for kind, words, notice in (
+        ("damaged", line, True), ("moved", "Project folder no longer found.", False),
+        ("single", "Trajectories come with two or more timepoints.", False),
+        ("restart", "Restart Idiograph.", True),
+    ):
+        got = out.get(kind, {})
+        expected = [["home"], ["say", words]] if notice else [["home"]]
+        check(f"499 (nits): restoring Trajectories ({kind}) goes Home with the appropriate notice",
+              got.get("restored") is False and got.get("restoreSaid") == expected, (ran.stderr or str(got))[:400])
+        check(f"499 (nits): explicit Trajectories open ({kind}) shows the line and goes nowhere",
+              got.get("plain") is False and got.get("plainSaid") == [["say", words]], (ran.stderr or str(got))[:400])

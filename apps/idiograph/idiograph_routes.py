@@ -11847,7 +11847,7 @@ def traj_whole(books: list[dict]) -> None:
     for b in books:
         line = wb_mod.damaged_line(Path(b["workbook"]))
         if line:
-            raise WorkbookError(line)
+            raise WorkbookError(line, code="workbook_damaged")
 
 
 def traj_named(books: list[dict], ops) -> list[dict] | None:

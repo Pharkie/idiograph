@@ -123,9 +123,13 @@ async function trajOpen(path, how = {}) {
     data = await api('/api/trajectories', { workbook: path });
   } catch (err) {
     if (ask !== TJ.ask) return false;
-    // a project kept open on this screen comes back to Home, which says why: the line Home's row gives for a
-    // participant whose workbook is damaged (idg-y1tv), where it said nothing
-    if (how.gone) { how.gone(); say(needsRestart(err) ? RESTART_LINE : err.message, 9000); return false; }
+    // as on the PETs and GETs screens, a project or board that is gone quietly sends the page Home.
+    // A damaged workbook needs the recovery line (idg-y1tv), and an older server needs a restart.
+    if (how.gone) {
+      how.gone();
+      if (needsRestart(err) || refusedAs(err, 'workbook_damaged')) say(needsRestart(err) ? RESTART_LINE : err.message, 9000);
+      return false;
+    }
     say(needsRestart(err) ? RESTART_LINE : err.message, 9000);
     return false;
   }

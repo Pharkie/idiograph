@@ -53,6 +53,7 @@ ZZ = {
         "server.board_changed_conversation_canvas_saved": "Zz: someone talked to this board, your canvas is in its History.",
         "server.project_s_file_longer_held": "Zz: the file has slipped away, drop it again.",
         "server.progress_unreadable": "Zz: {name} would not read, move it aside?",
+        "server.could_read_nothing_written": "Zz: {name} would not read, no marks made.",
     },
     "lists.json": {
         "lists.and.two": "{a} & {b}", "lists.and.start": "{a} / {b}", "lists.and.middle": "{a} / {b}",
@@ -300,6 +301,16 @@ def test_refusal_codes(scratch: Path):
                                                                         code="unreadable_now"))]
         answers["busy"] = [409, errors.refusal(WorkbookError(i18n.t("errors.another_write_these_files_under"),
                                                               code="busy"))]
+        # The Trajectories read names a damaged workbook in its own language, including the code that the
+        # page's saved-screen restore tests. Tear only the scratch demo, and restore it before later checks.
+        whole = work.read_bytes()
+        work.write_bytes(whole[:len(whole) // 3])
+        try:
+            idiograph_routes.traj_whole([{"workbook": str(work)}])
+        except WorkbookError as exc:
+            answers["workbook_damaged"] = [409, errors.refusal(exc)]
+        finally:
+            work.write_bytes(whole)
         zz_list = [formats.list_words(["Ash"]), formats.list_words(["Ash", "Bryn"]),
                    formats.list_words(["Ash", "Bryn", "Cole", "Dara"]), formats.list_words(["Ash", "Bryn", "Cole"], "or")]
         i18n.CHOSEN_FORMATS = lambda: {"dates": "dmy"}
@@ -340,6 +351,8 @@ def test_refusal_codes(scratch: Path):
         "relay_needs_approval": [409, {"error": zz["team.refused.relay_needs_approval"], "code": "relay_needs_approval"}],
         "unreadable_now": [409, {"error": zz["review.draft.unreadable"].format(name="Wren"), "code": "unreadable_now"}],
         "busy": [409, {"error": zz["errors.another_write_these_files_under"], "code": "busy"}],
+        "workbook_damaged": [409, {"error": zz["server.could_read_nothing_written"].format(name=work.name),
+                                   "code": "workbook_damaged"}],
     }
     check("307: over HTTP in the made-up language the server answers each with its words and its code beside them: no "
           "such route, no such op of the rows, the boards and the AI help, the file no longer held, the board changed "
