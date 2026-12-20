@@ -33,8 +33,9 @@ async function open(width, height) {
 async function boardOpen(p) {
   await p.evaluate(() => document.querySelector('#hp-list [data-act="statements"]').click());
   await p.waitFor('the passage', () => !$('work').hidden && !!S.data && S.flat.length);
-  await p.evaluate(() => [...document.querySelectorAll('a,button,[role=button]')].filter((e) => /^PETs/.test(e.textContent.trim()))[0].click());
-  await p.waitFor('the board', () => !!TH.live && !!TH.v && !!TH.v.groups.length);
+  await p.waitFor('the PETs tab', () => !NAV.busy && !$('es-step-pets').disabled && $('es-step-pets').getClientRects().length > 0);
+  await p.evaluate(() => document.getElementById('es-step-pets').click());
+  await p.waitFor('the board', () => $('work').hidden && !$('themes').hidden && !!TH.live && !!TH.v && !!TH.v.groups.length);
 }
 const band = (p, text) => p.evaluate((t) => {
   let b = document.getElementById('shot-band');
@@ -148,8 +149,11 @@ try {
 
   // 4. the statements tab
   await p.evaluate(() => thViewMenu(false));
-  await p.evaluate(() => [...document.querySelectorAll('a,button,[role=button]')].filter((e) => /^Experiential statements/.test(e.textContent.trim()))[0].click());
-  await p.waitFor('the passage', () => !$('work').hidden && !!S.data && S.flat.length && !!current());
+  // The Home cards and the inactive screen's rail also name Experiential statements. Use the visible PETs rail.
+  await p.waitFor('the statements tab', () => TH.live && !TH.busy && !NAV.busy
+    && !$('th-step-es').disabled && $('th-step-es').getClientRects().length > 0);
+  await p.evaluate(() => document.getElementById('th-step-es').click());
+  await p.waitFor('the passage', () => $('themes').hidden && !$('work').hidden && !!S.data && S.flat.length && !!current());
   await p.evaluate(() => document.getElementById('btn-view').click());
   await p.waitFor('the menu', () => !document.getElementById('view-menu').hidden);
   const es = await everyRow(p, 'view-every');
