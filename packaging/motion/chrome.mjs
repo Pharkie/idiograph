@@ -238,7 +238,9 @@ export async function launch(viewport = null) {
       if (!ws) proc.kill('SIGTERM');
     });
     handle.below.end();
-    rmSync(profile, { recursive: true, force: true });
+    // Windows can still hold Account Web Data briefly after Chrome exits. Retry only
+    // removal of this launch's profile, letting a persistent lock fail the check.
+    rmSync(profile, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0 });
     rmSync(errPath, { force: true });
     LIVE.delete(handle);
   };
