@@ -79,6 +79,10 @@ try {
   const setOffset = (v) => p.evaluate((x) => { document.getElementById('recattach-offset').value = x; }, v);
   const toast = () => p.evaluate(() => ({ words: document.getElementById('toast').hidden ? '' : document.getElementById('toast').firstChild?.nodeValue || '',
     undo: !!document.querySelector('#toast .toast-undo') }));
+  // A Linux browser puts the live region back before drawing its words and button.
+  const waitUndo = (words) => until('the recording notice with Undo',
+    `!document.getElementById('toast').hidden && document.getElementById('toast').textContent.includes(${JSON.stringify(words)}) && !!document.querySelector('#toast .toast-undo')`);
+
   const settle = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
   // ── the statements screen, a sheet with no recording (Juno): it says so and offers Add a recording
@@ -102,6 +106,7 @@ try {
   await until('the player showing the new recording', `document.getElementById('player-note').textContent === ${JSON.stringify(spec.junoName)} && document.getElementById('recattach').hidden`);
   out.addDone = await player();
   out.addDoneCard = await card();
+  await waitUndo('Recording added to Juno’s Initial sheet.');
   out.addToast = await toast();
   out.keysAdd = await keysWork();
   out.recTab = await p.evaluate(() => document.getElementById('player-rec').tabIndex);
@@ -158,6 +163,7 @@ try {
   await click('recattach-go');
   await until('the player showing the new recording', `document.getElementById('player-note').textContent === ${JSON.stringify(spec.mabelNew)} && document.getElementById('recattach').hidden`);
   out.repDone = await player();
+  await waitUndo('Recording on Mabel’s Initial sheet replaced.');
   out.repToast = await toast();
   out.keysReplace = await keysWork();
 
@@ -176,6 +182,7 @@ try {
   await click('recattach-go');
   await until('the board player with it', `document.getElementById('th-pnote').textContent === ${JSON.stringify(spec.rowanName)} && document.getElementById('recattach').hidden`);
   out.boardDone = await board();
+  await waitUndo('Recording added to Rowan’s Initial sheet.');
   out.boardToast = await toast();
   const rowanAdded = snap(spec.rowanDir);
   // the toast's Undo: the copy away, the offset away, the board's player back to none
@@ -205,10 +212,10 @@ try {
   await click('recattach-go');
   await until('the board player with the second', `document.getElementById('th-pnote').textContent === ${JSON.stringify(spec.rowanName2)} && document.getElementById('recattach').hidden`);
   const rowanReplaced = snap(spec.rowanDir);
-  await until('the Undo on the toast', `!!document.querySelector('#toast .toast-undo')`);
+  await waitUndo('Recording on Rowan’s Initial sheet replaced.');
   await p.evaluate(() => document.querySelector('#toast .toast-undo').click());
   await until('the board player after the second Undo', `document.getElementById('th-pnote').textContent === ${JSON.stringify(spec.rowanName)} && document.getElementById('th-prec').textContent === 'Replace recording…'`);
-  await until('the Trash warning after the board player refreshed', `document.getElementById('toast').textContent.includes('reported an error')`);
+  await until('the Trash warning after the board player refreshed', `!document.getElementById('toast').hidden && document.getElementById('toast').textContent.includes('reported an error')`);
   out.rowanUndo2 = { again: rowanAgain, replaced: rowanReplaced, undone: snap(spec.rowanDir), toast: await toast() };
 
   // ── the statements screen on Rowan, who has a recording now: the dry run says before Replace that another recording in the
@@ -239,7 +246,7 @@ try {
     await until('the copy line', `!document.getElementById('recattach-copy').hidden`);
     await click('recattach-go');
     await until('the player showing the second recording', `document.getElementById('player-note').textContent === ${JSON.stringify(spec.rowanName2)} && document.getElementById('recattach').hidden`);
-    await until('the Undo on the toast', `!!document.querySelector('#toast .toast-undo')`);
+    await waitUndo('Recording on Rowan’s Initial sheet replaced.');
   };
   const countLoads = () => p.evaluate(() => { window.__loads = 0; window.__loadAudio = window.__loadAudio || window.loadAudio;
     window.loadAudio = (...a) => { window.__loads += 1; return window.__loadAudio(...a); }; });

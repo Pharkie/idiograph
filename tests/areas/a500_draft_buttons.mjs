@@ -46,6 +46,9 @@ try {
     agentSaid: [...document.querySelectorAll(`${sel.tray} .wt-said b`)].map((x) => x.textContent.replace(/:$/, '')).filter((x) => /Claude/.test(x)).sort(),
   }), where);
   const toastIs = () => p.evaluate(() => ({ words: document.getElementById('toast').hidden ? '' : (document.getElementById('toast').firstChild || {}).nodeValue || '', undo: !!document.querySelector('#toast .toast-undo') }));
+  // A Linux browser puts the live region back before drawing its words and button.
+  const removedNotice = (name) => until(`${name} removal notice with Undo`,
+    `!document.getElementById('toast').hidden && document.getElementById('toast').textContent.includes(${JSON.stringify(name + ' removed.')}) && !!document.querySelector('#toast .toast-undo')`);
   const names = { mineC: 'a person\'s comment', agentC: 'an agent\'s comment', mineS: 'a person\'s suggestion', agentS: 'an agent\'s suggestion' };
 
   // Remove then the foot's Undo, on each draft in each place: the file is the same bytes afterwards
@@ -56,6 +59,7 @@ try {
       await press(place, id, 'remove');
       await until(`${name} gone from the ${place}`, `!document.querySelector(${JSON.stringify(note(place, id))}) && !RVW.st.drafts.concat(RVW.st.suggested).some((d) => d.id === ${JSON.stringify(id)})`);
       const gone = !stored().drafts.concat(stored().suggestions).some((d) => d.id === id);
+      await removedNotice(name.endsWith('C') ? 'Comment' : 'Suggestion');
       const toast = await toastIs();
       await p.evaluate(() => document.querySelector('#toast .toast-undo').click());
       await until(`${name} drawn again in the ${place}`, `!!document.querySelector(${JSON.stringify(note(place, id))})`);
@@ -102,6 +106,7 @@ try {
   // an Undo whose draft is back already is refused in the foot's line, the file untouched
   await press('tray', ids.mineC, 'remove');
   await until('removed', `!RVW.st.drafts.some((d) => d.id === ${JSON.stringify(ids.mineC)})`);
+  await removedNotice('Comment');
   const was = await p.evaluate(() => { const c = window.__calls.filter((x) => x.op === 'draft_remove').pop(); if (!c) throw new Error('no removal was recorded'); return c.got.was; });
   await p.evaluate((w) => rvwCall(Object.assign({ op: 'draft_restore', draft_kind: 'comment', was: w }, rvwBody())), was);
   const afterFirst = file();
@@ -117,7 +122,8 @@ try {
   // there puts the draft back, once (draftundo3)
   const beforeS = file();
   await press('passage', ids.mineS, 'remove');
-  await until('the suggestion removed', `!RVW.st.suggested.some((d) => d.id === ${JSON.stringify(ids.mineS)}) && !!document.querySelector('#toast .toast-undo')`);
+  await until('the suggestion removed', `!RVW.st.suggested.some((d) => d.id === ${JSON.stringify(ids.mineS)})`);
+  await removedNotice('Suggestion');
   const removedS = file();
   const book = readFileSync(spec.book);
   renameSync(spec.book, spec.aside);
@@ -144,7 +150,8 @@ try {
   // a torn workbook with its recovery copy beside it will not mend by waiting: Undo says the recovery line, with no
   // Undo to press again, and writes nothing (draftundo3 round 4)
   await press('passage', ids.mineS, 'remove');
-  await until('the suggestion removed again', `!RVW.st.suggested.some((d) => d.id === ${JSON.stringify(ids.mineS)}) && !!document.querySelector('#toast .toast-undo')`);
+  await until('the suggestion removed again', `!RVW.st.suggested.some((d) => d.id === ${JSON.stringify(ids.mineS)})`);
+  await removedNotice('Suggestion');
   const removedT = file();
   let torn;
   try {
@@ -169,7 +176,8 @@ try {
   await p.evaluate(() => rvwTick());
   await until('the suggestion back for the copy check', `RVW.st.suggested.some((d) => d.id === ${JSON.stringify(ids.mineS)}) && !!document.querySelector(${JSON.stringify(note('passage', ids.mineS))})`);
   await press('passage', ids.mineS, 'remove');
-  await until('the suggestion removed a third time', `!RVW.st.suggested.some((d) => d.id === ${JSON.stringify(ids.mineS)}) && !!document.querySelector('#toast .toast-undo') && /removed/.test(document.getElementById('toast').textContent)`);
+  await until('the suggestion removed a third time', `!RVW.st.suggested.some((d) => d.id === ${JSON.stringify(ids.mineS)})`);
+  await removedNotice('Suggestion');
   const removedC = file();
   let copied;
   try {
