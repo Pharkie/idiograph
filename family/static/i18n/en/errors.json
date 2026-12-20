@@ -16,6 +16,7 @@
   "errors.file_found": "File not found: {exc}",
   "errors.folder_dialog_mac_only_type": "The folder dialog is on a Mac only. Type the folder's path.",
   "errors.file_dialog_mac_only_type": "The file dialog is on a Mac only. Type the document's path.",
+  "errors.search_incomplete_workbook": "Search incomplete: the workbook for {case} in {project} could not be read. Workbook hits may be missing.",
   "errors.say_which_participant_nothing_searched": "Say which participant, so nothing was searched.",
   "errors.say_which_project_nothing_searched": "Say which project, so nothing was searched.",
   "errors.search_participant_project_sift_project": "Search in is a participant, a project, a Sift project, a Trace project or everything, so nothing was searched.",

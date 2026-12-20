@@ -15,7 +15,7 @@ The standard library only.
 """
 from __future__ import annotations
 
-# Every code a refusal carries, and what it means. A code is a fixed word in the API, never translated and
+# Every code a refusal or warning carries, and what it means. A code is a fixed word in the API, never translated and
 # never shown: the page tests it (shell.js `refusedAs`), and so does a module of the server's that catches a
 # refusal of another's. A refusal no script reacts to carries none.
 CODES = {
@@ -27,6 +27,7 @@ CODES = {
     "progress_unreadable": "a participant's progress file will not read, so the page offers to move it aside and start their progress afresh",
     "busy": "another write holds the files' lock, so nothing was written",
     "unreadable_now": "a file the op reads could not be read at that moment (a file locked by another writer, one iCloud has not fetched yet, or a read that failed for the moment, never a torn file, which will not mend by waiting), so nothing was written and the same op can be tried again",
+    "workbook_unreadable": "a wider search could not read this participant's workbook, so its results may be incomplete",
     "workbook_damaged": "a participant's workbook has been found damaged, so its recovery line is shown when a saved screen cannot reopen",
     "not_yours": "in a project worked on together another member works on that participant or GETs board",
     "replace_team": "a join would take the project out of its team into another, so it asks first and goes ahead on replace",

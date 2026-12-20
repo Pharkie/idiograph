@@ -343,9 +343,8 @@ def is_text(rel: str) -> bool:
 
 
 def scan_reads(rel: str) -> bool:
-    """Whether the privacy scans read this path, so ./commit lays it out: the text kinds, the suite, every
-    kind of file the conflict check and the words scan read (anything but a picture, a font or another
-    binary) and every zip kind, new files among them wherever they sit (idg-a8uu)."""
+    """Whether the privacy scans read this path without first checking its contents: text, the suite,
+    named zip kinds and every kind the conflict check and words scan read."""
     suffix = Path(rel).suffix.lower()
     return (is_text(rel) or rel.startswith("tests/") or suffix in WORDS_ZIPS
             or suffix not in CONFLICT_SKIP_SUFFIXES)
@@ -1227,7 +1226,7 @@ def take_snapshot(base: Path) -> tuple[View, list[str]]:
         try:
             if stat.S_ISLNK(info.st_mode):
                 os.symlink(os.readlink(src), dst)
-            elif checks_read(rel):
+            elif checks_read(rel) or scan_reads(rel) or is_zip_file(src):
                 shutil.copy2(src, dst)
             else:
                 unsnapped.append(rel)
@@ -1351,23 +1350,47 @@ def is_zip_file(path: Path) -> bool:
 
 def view_zip_texts(view: View, paths: list[str], exempt: set[str] = frozenset(), joined: bool = False):
     """The workbooks, Word files, slides and other zips of the view as (label, text), by their member
-    names and every part a person could read, wherever they sit, one inside another too, so a name or a
-    case folder in a new workbook is read as it is in a new text file (idg-a8uu). A zip is a `WORDS_ZIPS`
-    kind, or any file of a readable suffix that starts as a zip does. `joined` adds the text with its
-    markup taken out to nothing, for a name Word splits across runs. A zip with a part that could not be
-    read is noted in `view.zip_problems`, which the scans turn into a hit."""
+    names and every part a person could read, wherever they sit, one inside another too. Read the
+    snapshot and any different staged zip, as view_texts does for text. A zip is a WORDS_ZIPS kind
+    or a file that starts as a zip does, whatever its suffix. joined adds the markup-free text,
+    and zip_problems records anything the scan could not read whole."""
+    on_disk: dict[str, bytes] = {}
     for rel in paths:
-        suffix = Path(rel).suffix.lower()
-        if rel in exempt or link_outside(view, rel) or suffix in CONFLICT_SKIP_SUFFIXES - WORDS_ZIPS:
+        if rel in exempt or link_outside(view, rel):
             continue
         path = view.root / rel
-        if path.is_file() and (suffix in WORDS_ZIPS or is_zip_file(path)):
+        if path.is_file() and (Path(rel).suffix.lower() in WORDS_ZIPS or is_zip_file(path)):
+            if view.staged.get(rel):
+                try:
+                    with path.open("rb") as source:
+                        on_disk[rel] = hashlib.file_digest(source, "sha256").digest()
+                except OSError:
+                    pass  # scan both versions
             text, problems, flat = zip_read(path)
             view.zip_problems[rel] = problems
             if joined and flat:
                 text = text + "\n" + flat
             if text:
                 yield rel, text
+
+    wanted = {rel: sha for rel, sha in view.staged.items() if sha and rel not in exempt}
+    contents = cat_blobs(sorted(set(wanted.values())))
+    for rel, sha in sorted(wanted.items()):
+        data = contents.get(sha)
+        label = f"{rel} (staged)"
+        if data is None:
+            view.zip_problems[label] = ["staged content unavailable"]
+            continue
+        if Path(rel).suffix.lower() not in WORDS_ZIPS and data[:4] not in ZIP_MAGIC:
+            continue
+        if rel in on_disk and hashlib.sha256(data).digest() == on_disk[rel]:
+            continue
+        text, problems, flat = zip_read(io.BytesIO(data))
+        view.zip_problems[label] = problems
+        if joined and flat:
+            text = text + "\n" + flat
+        if text:
+            yield label, text
 
 
 def zip_unread(view: View) -> list[str]:
@@ -2411,11 +2434,12 @@ def commit_locked(messages: list[str], paths: list[str], work: Path) -> int:
         return commit_verdict(False, reason="nothing-to-commit")
     print(f"[commit] {len(changed)} path(s): {', '.join(changed)}")
 
-    # The fast checks, on the tree as it will stand: every path the scans read, from the index.
+    # The fast checks, on the tree as it will stand, from the index. Even a file with a binary
+    # suffix can be a zip, so all entries must be available for the content check.
     entries = index_entries(env)
     tree_dir = work / "tree"
     tree_dir.mkdir()
-    wanted = [p for p in entries if scan_reads(p)]
+    wanted = list(entries)
     code, _, err = git_run("checkout-index", "-z", "--stdin", f"--prefix={tree_dir}/", env=env,
                            stdin="\0".join(wanted).encode("utf-8", "surrogateescape"))
     if code != 0:

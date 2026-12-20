@@ -2205,11 +2205,13 @@ nothing written, when the volume holds less than twice the new size free (`free_
 through `locks.write_over`'s `before_write`, before the first byte changes, it keeps the old bytes in
 `<case>/Working/idiograph-recovery/<stem>.previous-<sha256>.bak` (`protect`, written by `board_history.keep_bytes`,
 the boards' own helper: a temporary file, fsynced, with `F_FULLFSYNC` on macOS for a workbook's copy alone, put over
-its name, in a mode 700 folder on Unix or a protected ACL inherited by the copy on Windows), only when they are a whole
-workbook (`is_whole`: a zip whose `testzip()` finds no bad CRC), never a torn file, and a torn file with a copy beside
-it already refuses the save; once the new bytes are flushed and closed every copy of that workbook is taken away
+its name, in a mode 700 folder on Unix or a protected ACL inherited by the copy on Windows), when they are a whole
+workbook (`is_whole`) or a participant workbook with damage confined to parts Idiograph does not read (`reads_whole`).
+Recovery prefers a whole copy and identifies a readable fallback as damaged. The hash in each filename must match.
+A readable fallback permits a retry only if it is the sole copy and matches the current workbook byte for byte.
+Otherwise a damaged file with a copy beside it refuses the save. Once the new bytes are flushed and closed every copy of that workbook is taken away
 (`clear_recovery`), and so is the copy when the write failed but the file reads as the old bytes again. The write stays
-in place, never a rename. A workbook that is not a whole zip with a copy beside it is refused on read, in
+in place, never a rename. Except for the exact match above, a damaged workbook with a copy beside it is refused on read, in
 `workbook.whole`, `guard_lock` (before every write in place, not the calls that replace the workbook whole, below) and the readers that open by path (`workbook.checked`), in one line
 naming the copy (`server.workbook_recovery`); with no copy the read fails as it did. `_atomic_save` goes through it; the
 put-backs of a failed Transfer link and of Clear formatting go through it as `put_back=True` (review, 16 December): no room check,
@@ -2242,8 +2244,9 @@ failure of the zip's test for not whole (a damaged flag bit makes `testzip` rais
 A workbook that is a whole zip and still will not open is not named, and a file with no sidecar of a case's own is not a
 participant. A project's Send that would pack either kind is refused with that line before anything is written, its dry
 run too (`idiograph_routes.refuse_torn_send`, idg-jmb1); Working together's push is not a send and is not covered. Trajectories asks `idiograph_routes.traj_whole` before a change or an Undo writes and never in the reply after it (`traj_reply(whole=False)`), so a refusal never follows a write; a change made only of operations on one participant's LPETs (`LPET_OPS` naming them) asks only for the participants named (`traj_named`), the board's own changes and any naming none ask for all (tornnits, idg-y1tv). A
-search of one case whose workbook read held nothing asks `workbook.refuse_unreadable`, the busy line while another writer
-holds the case's lock. Area 499 holds all of it.
+single-case search waits up to `locks.WAIT` for an interrupted read during a save. Wider searches keep available
+hits, including themes, and report unreadable workbooks in `warnings` for the selected projects, cases and kinds.
+The card and command line display the warning even with no hits. Area 499 covers these paths.
 
 **A case's own workbook** (wbguard, 13 November 2026). After that rename the app took the newest of
 the two copies for the case (`gets_books`), wrote into it under a progress file of its own and found no
@@ -7991,9 +7994,9 @@ Word files by their text parts, pictures and fonts passed over.
 The gate's list of files is every path of the snapshot, so a file a patch adds (`./land` applies it
 to the working tree alone, so it is untracked while the gate runs) is read like any other; the
 pseudonym, case-folder, conflict-marker and words scans all read it, and the first, the second and the
-words scan open every zip wherever it sits, a `WORDS_ZIPS` kind or any readable file that starts as a zip does (an `.xlsm`, an `.odt`), a `.idiograph` among them, whose workbooks are zips inside
-it, down to `WORDS_ZIP_DEPTH`. They read its member names and every member a person could read, as outside a zip, each part under a try of its own: a zip with a part that will not read (bad data, a password, a method Python lacks, more than `WORDS_ZIP_TOTAL_MAX` in all, too deep) or that is no zip is RED with `reason=zip-unread`, naming the file. In the markup parts tags come out before entities are read, so text between `&lt;` and `&gt;` is kept, and the part is read whole as well, its attribute values unescaped and unquoted, so a link's target or a comment's author is read too. The gate meets SIGHUP only where there is one, so it runs on Windows. The scans read every readable suffix, scripts, styles, drawings and suffixless files among them, a UTF-16 file by its BOM, never a link out of the tree, and a zip's text twice, markup out to a space and to nothing, so a name Word split across runs is found. `./commit` lays out every path of the tree it checks
-that a scan reads (`scan_reads`), not the text files and tests/ alone. Area 501 (gatescan, 18 December). A hit names the file and how many runs,
+words scan open every zip wherever it sits, a `WORDS_ZIPS` kind or any file with a ZIP signature regardless of suffix, a `.idiograph` among them, whose workbooks are zips inside
+it, down to `WORDS_ZIP_DEPTH`. They read its member names and every member a person could read, as outside a zip, each part under a try of its own: a zip with a part that will not read (bad data, a password, a method Python lacks, more than `WORDS_ZIP_TOTAL_MAX` in all, too deep) or that is no zip is RED with `reason=zip-unread`, naming the file. In the markup parts tags come out before entities are read, so text between `&lt;` and `&gt;` is kept, and the part is read whole as well, its attribute values unescaped and unquoted, so a link's target or a comment's author is read too. The gate meets SIGHUP only where there is one, so it runs on Windows. The scans read every readable suffix, scripts, styles, drawings and suffixless files among them, a UTF-16 file by its BOM, never a link out of the tree, and a zip's text twice, markup out to a space and to nothing, so a name Word split across runs is found. `./commit` lays out the entire candidate tree for content checks.
+The gate scans staged archives independently when their bytes differ from the working copy or that copy is absent. Area 501 (gatescan, 18 December). A hit names the file and how many runs,
 never the words or the case. The runs are kept as 64-bit hashes in `.verify/participant-words.bin`,
 keyed on the sources' sizes and times, and each file's count by its content in
 `.verify/participant-words-files.json`, so neither holds a word and a run with nothing changed reads no

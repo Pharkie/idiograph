@@ -166,6 +166,6 @@ def search_sift(q: str, screening: Path | None, screening_id: str = "", review: 
 
 
 engine.register("sift", SIFT_KINDS,
-                lambda words, p: sift_found(words, p.get("screening"), p.get("screening_id", ""), p.get("review"),
+                lambda words, p, warnings: sift_found(words, p.get("screening"), p.get("screening_id", ""), p.get("review"),
                                             p.get("review_id", "")),
                 NAMES, ("records", ("record", "dnote", "field", "form", "excerpt")), ("plan", ("term", "reason")))

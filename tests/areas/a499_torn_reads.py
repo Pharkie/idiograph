@@ -393,6 +393,7 @@ def torn_follow(scratch: Path):
     """The two readers train 426 left (tornfollow, 18 December 2026): sending a project (idg-jmb1) and a case search of a
     workbook damaged outside Idiograph, with no copy of its old bytes beside it (idg-1smm)."""
     import threading
+    import time
     import zipfile
 
     import app_search
@@ -539,8 +540,35 @@ def torn_follow(scratch: Path):
               wb_mod.damaged_line(stray) is None and not any(r["path"].endswith("Stray.xlsx") and r.get("recovery") for r in routes.list_cases(root)),
               "")
         stray.unlink()
-        check("499: the project's search still answers from the participants that read (idg-vaaa left as it is)",
-              isinstance(server_mod.api_search({"scope": "project", "path": rel, "q": "dog"}).get("counts", {}).get("passage"), int), "")
+        project_search = {"scope": "project", "path": rel, "q": "dog"}
+        partial = server_mod.api_search(project_search)
+        warnings = partial.get("warnings", [])
+        check("499: a project search retains other participants' hits and marks the unreadable workbook",
+              partial.get("counts", {}).get("passage", 0) > 0
+              and len(warnings) == 1 and warnings[0]["case"] == "Rowan"
+              and warnings[0]["code"] == "workbook_unreadable" and "Search incomplete" in warnings[0]["message"], str(warnings))
+        filtered = server_mod.api_search(dict(project_search, kinds=["pet"]))
+        check("499: a search narrowed to PETs does not warn about workbook hits", not filtered.get("warnings"), "")
+        nothing = server_mod.api_search(dict(project_search, q="unmatched-search-fixture-499"))
+        check("499: no matching hits does not conceal an unreadable workbook",
+              nothing["total"] == 0 and len(nothing.get("warnings", [])) == 1, str(nothing.get("warnings")))
+        affected = routes.search_distil(root)
+        other = dict(affected, id="other-fixture", name="Other fixture", cases=[], gets_file=None, project={})
+        key = f"distil:{affected['id']}"
+        everything = app_search.search_all("dog", distil=[affected, other])
+        check("499: Everything names the affected project in its warning",
+              everything["total"] > 0 and [w.get("project_key") for w in everything.get("warnings", [])] == [key],
+              str(everything.get("warnings")))
+        only_other = app_search.search_all("dog", projects=["distil:other-fixture"], distil=[affected, other])
+        check("499: Everything filtered to another project has no warning from the unreadable workbook",
+              not only_other.get("warnings"), str(only_other.get("warnings")))
+        code, partial, err = run("search", "dog")
+        check("499: the CLI exposes the incomplete result while succeeding",
+              code == 0 and partial.get("warnings", [{}])[0].get("case") == "Rowan", str(partial.get("warnings")))
+        got = mcp.call(mcp.by_name["search"], {"words": "dog"})
+        check("499: MCP retains the structured incomplete-search warning",
+              not got.get("isError") and (got.get("structuredContent") or {}).get("warnings", [{}])[0].get("case") == "Rowan",
+              str(got.get("structuredContent", {}).get("warnings")))
         check("499: a search wrote or repaired nothing", snapshot(root) == before, "")
 
         # a save in flight is no damage: the same bytes while another writer holds the case's lock are refused as busy
@@ -556,14 +584,17 @@ def torn_follow(scratch: Path):
         thread.start()
         try:
             up.wait(10)
-            try:
-                wb_mod.refuse_unreadable(book)
-                busy = ""
-            except WorkbookError as exc:
-                busy = f"{getattr(exc, 'code', '')}: {exc}"
             # and through the page's search and the reader every screen opens with, the wait cut short for the check
             wait_was, locks.WAIT = locks.WAIT, 0.3
             try:
+                tick = time.monotonic()
+                try:
+                    wb_mod.refuse_unreadable(book)
+                    busy = ""
+                except WorkbookError as exc:
+                    busy = f"{getattr(exc, 'code', '')}: {exc}"
+                check("499: an unreadable workbook waits for an in-flight save before refusing",
+                      time.monotonic() - tick >= locks.WAIT, busy)
                 routed = []
                 for fn in (lambda: server_mod.api_search({"scope": "case", "path": rel, "q": "dog"}),
                            lambda: wb_mod.checked(book)):
@@ -663,6 +694,62 @@ def intact_elsewhere(scratch: Path):
         except Exception as exc:  # noqa: BLE001
             said = f"{type(exc).__name__}: {exc}"
         check("499 (elsewhere): a dry run of Send is not refused", not said, said)
+
+        # idg-b8s4: preserve the exact readable-only bytes before a destructive save.
+        from unittest.mock import patch
+
+        readable = book.read_bytes()
+        seen = []
+
+        def cut(path, data, wait=2.0, guard=None, *, before_write=None, full=False):
+            before_write(Path(path).read_bytes())
+            seen.extend(wb_mod.recovery_files(path))
+            Path(path).write_bytes(data[:len(data) // 3])
+            raise KeyboardInterrupt()
+
+        with patch.object(wb_mod.locks, "write_over", cut), wb_mod.case_held(book):
+            try:
+                wb_mod.write_protected(book, old)
+            except KeyboardInterrupt:
+                pass
+        copy = wb_mod.recovery_copy(book)
+        check("499 (fallback): exact readable-only old bytes are preserved before the write",
+              copy is not None and seen == [copy] and copy.read_bytes() == readable
+              and hashlib.sha256(readable).hexdigest() in copy.name, str(copy))
+        line = str(wb_mod.recovery_error(book))
+        check("499 (fallback): interrupted save offers the readable-only copy with its limitation",
+              copy is not None and copy.name in line and "has damage" in line and wb_mod.damaged_line(book) == line, line)
+        code, out, err = run("statements", "Rowan")
+        check("499 (fallback): the torn workbook still refuses readers", code != 0 and (out.get("error", "") or err) == line, line)
+
+        book.write_bytes(readable)
+        check("499 (fallback): the identically restored workbook is readable without removing the copy",
+              wb_mod.damaged_line(book) is None and wb_mod.whole(book).getvalue() == readable, "")
+        wb_mod.refuse_unreadable(book)
+        code, out, err = run("statements", "Rowan")
+        check("499 (fallback): the normal reader opens the restored workbook", code == 0, err)
+
+        whole_copy = copy.with_name(f"{book.stem}.previous-{hashlib.sha256(old).hexdigest()}.bak")
+        whole_copy.write_bytes(old)
+        check("499 (fallback): a whole copy takes priority and prevents the readable-only exception",
+              wb_mod.recovery_copy(book) == whole_copy and wb_mod.damaged_line(book) is not None, "")
+        whole_copy.unlink()
+
+        # Change a byte elsewhere without damaging the contents normally read.
+        # Extend the ZIP's trailing bytes, which are outside the members readers open.
+        different = readable + b"other"
+        book.write_bytes(different)
+        check("499 (fallback): a mismatching readable-only workbook is still refused",
+              wb_mod.reads_whole(different) and wb_mod.damaged_line(book) is not None, "")
+        copy.write_bytes(different)
+        book.write_bytes(readable)
+        check("499 (fallback): an altered fallback is neither offered nor accepted",
+              wb_mod.recovery_copy(book) is None and wb_mod.damaged_line(book) is not None, "")
+        copy.write_bytes(readable)
+        with wb_mod.case_held(book):
+            wb_mod.write_protected(book, old)
+        check("499 (fallback): retry of the exact previous bytes finishes and removes the copy",
+              book.read_bytes() == old and not wb_mod.recovery_files(book), "")
 
         # the same damage in a sheet member still refuses, in the line
         book.write_bytes(old)

@@ -19,7 +19,7 @@ import app_search as engine
 import gets as gets_mod
 import i18n
 import themes as th
-from workbook import (checked, detect_columns, field_to_lines, quote_entries, refuse_unreadable, split_entries, timecode,
+from workbook import (WorkbookError, checked, detect_columns, field_to_lines, quote_entries, refuse_unreadable, split_entries, timecode,
                       timecodes_for, ts_seconds)
 
 # Every kind a search of Distil finds, in the order the card lists them and the results stand: the
@@ -215,7 +215,7 @@ def gets_items(path: Path) -> list[dict]:
 # ------------------------------------------------------------------ the search
 
 def distil_found(words: list[str], scope: str, cases: list[dict], project: dict | None = None,
-                 gets_file: Path | None = None, labels: str = th.LETTERS) -> list[dict]:
+                 gets_file: Path | None = None, labels: str = th.LETTERS, warnings=None) -> list[dict]:
     """What a Distil case or project holds that every word typed is in: each case's workbook and themes
     file, a thematic analysis project's workbooks alone, and with `scope` of project the GETs file, the cases'
     names and the research question."""
@@ -223,24 +223,34 @@ def distil_found(words: list[str], scope: str, cases: list[dict], project: dict 
     # a thematic analysis project has no PETs board, its themes being on the project's board, so a case's themes
     # file is no place a result of its could open (tagaps, 1 November 2026)
     pets = (project or {}).get("method") != "ta"
-    if scope == "case":
-        # one case is searched whole or not at all: `engine.held` takes a workbook that will not read for one that
-        # holds nothing, so a torn workbook with a copy beside it is refused here with the recovery line, never
-        # answered with the hits of its boards alone (idg-ciic, idg-1smm). A project's search gives no line: the workbook's
-        # hits of a participant it cannot read drop out and their boards' stay (idg-vaaa).
-        for case in cases:
-            book = Path(case["workbook"])
-            checked(book)
-            # and one that is not whole with no copy beside it (damaged outside Idiograph, or its copy cleared) is
-            # refused in the workbook's own line when its read held nothing, as the engine's memory of it cannot say
-            # a workbook with no passage from one that would not read (idg-1smm)
-            if not engine.held(book, "workbook", workbook_items, timecodes_for(book)):
-                refuse_unreadable(book)
     for rank, case in enumerate(cases):
         who = gets_mod.who(case["case"])
         book = Path(case["workbook"])
-        # kept with the project's timecodes, so a change in Settings writes the places again
-        for it in engine.held(book, "workbook", workbook_items, timecodes_for(book)):
+        # Failed reads must not be cached as empty workbooks. A case search is all or nothing;
+        # wider searches retain the other cases and this case's independent themes.
+        try:
+            if scope == "case":
+                checked(book)  # enforce recovery checks even on a cache hit
+            items = engine.held(book, "workbook", workbook_items, timecodes_for(book), strict=True)
+        except Exception as exc:
+            if scope == "case":
+                if isinstance(exc, WorkbookError):
+                    raise
+                refuse_unreadable(book)
+                try:
+                    items = engine.held(book, "workbook", workbook_items, timecodes_for(book), strict=True)
+                except Exception as retry:
+                    if isinstance(retry, WorkbookError):
+                        raise
+                    raise WorkbookError(i18n.t("server.could_read_nothing_written", name=book.name)) from retry
+            else:
+                items = []
+                if warnings is not None:
+                    name = (project or {}).get("name") or ""
+                    warnings.append({"code": "workbook_unreadable", "case": who, "project": name,
+                                     "kinds": list(SHEET_KINDS),
+                                     "message": i18n.t("errors.search_incomplete_workbook", case=who, project=name)})
+        for it in items:
             if engine.hit(it, words):
                 found.append(dict(it, case=who, rank=rank, path=case.get("path", "")))
         if not pets:
@@ -286,15 +296,16 @@ def search(q: str, scope: str, cases: list[dict], project: dict | None = None, g
     started = time.perf_counter()
     scope = scope if scope in ("case", "project") else "project"
     q, words, phrase = engine.query(q, whole, match_case)
-    found = engine.phrased(distil_found(words, scope, cases, project, gets_file, labels) if words else [], phrase)
+    warnings = []
+    found = engine.phrased(distil_found(words, scope, cases, project, gets_file, labels, warnings) if words else [], phrase)
     return engine.answer(q, scope, words, found, started, kinds=kinds, only_cases=only_cases, sheets=sheets,
-                  case_names=[gets_mod.who(c["case"]) for c in cases], limit=limit)
+                  case_names=[gets_mod.who(c["case"]) for c in cases], limit=limit, warnings=warnings)
 
 
-def found(words: list[str], p: dict) -> list[dict]:
+def found(words: list[str], p: dict, warnings=None) -> list[dict]:
     """A Distil project under Everything, `{"id", "name", "cases", "project", "gets_file", "labels"}`, searched
     as This project searches it (the engine's `search_all`)."""
-    return distil_found(words, "project", p["cases"], p.get("project"), p.get("gets_file"), p.get("labels") or th.LETTERS)
+    return distil_found(words, "project", p["cases"], p.get("project"), p.get("gets_file"), p.get("labels") or th.LETTERS, warnings)
 
 
 # the kinds whose names a project's method says otherwise, each by its key in the catalogue (taword, 1 November

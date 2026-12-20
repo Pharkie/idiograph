@@ -209,9 +209,9 @@ def whole(path: Path) -> io.BytesIO:
         # the test `refuse_torn` will make: every member with a copy of the old bytes beside the file (a save under
         # way makes the copy first), else the members the readers open, so a bad byte in one of the rest is no reason
         # to wait (tornfollow review 5, idg-xs6e)
-        test = EVERY if recovery_files(path) else READ
+        copies = recovery_files(path)
         if not another_writer(lock):
-            if (waited or held_before) and not whole_bytes(data, test) and time.monotonic() < limit:
+            if (waited or held_before) and not whole_for_path(path, data, copies) and time.monotonic() < limit:
                 # the writer that held the lock when these bytes were read has let go since: one more read of the
                 # finished file (filesafe, idg-gmxt)
                 waited = False
@@ -219,7 +219,7 @@ def whole(path: Path) -> io.BytesIO:
             refuse_torn(path, data)
             return named(data)
         waited = True
-        if whole_bytes(data, test):
+        if whole_for_path(path, data, copies):
             return named(data)
         if time.monotonic() >= limit:
             # the writer may let go between the read and this look: the file is read once more, and refused as busy
@@ -1153,26 +1153,44 @@ def recovery_files(path: Path) -> list[Path]:
         return []
 
 
-def recovery_copy(path: Path) -> Path | None:
-    """The newest copy that is a whole workbook and the bytes its name's hash says."""
+def named_recovery_bytes(candidate: Path) -> bytes | None:
+    """Read a recovery file only when its bytes agree with its name's hash."""
+    try:
+        raw = candidate.read_bytes()
+    except OSError:
+        return None
+    return raw if candidate.name.rsplit("previous-", 1)[1][:-len(".bak")] == hashlib.sha256(raw).hexdigest() else None
+
+
+def recovery_candidate(path: Path) -> tuple[Path | None, bool]:
+    """Prefer the newest whole workbook, else the newest copy readable by Idiograph."""
+    fallback = None
     for candidate in recovery_files(path):
-        try:
-            raw = candidate.read_bytes()
-        except OSError:
+        raw = named_recovery_bytes(candidate)
+        if raw is None:
             continue
-        if candidate.name.rsplit("previous-", 1)[1][:-len(".bak")] == hashlib.sha256(raw).hexdigest() and is_whole(raw):
-            return candidate
-    return None
+        if is_whole(raw):
+            return candidate, True
+        if fallback is None and reads_whole(raw):
+            fallback = candidate
+    return fallback, False
+
+
+def recovery_copy(path: Path) -> Path | None:
+    """The best available recovery copy, whose bytes agree with its name's hash."""
+    return recovery_candidate(path)[0]
 
 
 def recovery_error(path: Path) -> WorkbookError:
     """The one line a workbook that will not open is refused with when a copy of its old bytes stands beside it."""
     path = Path(path)
-    copy = recovery_copy(path)
+    copy, whole_copy = recovery_candidate(path)
     if copy is None:
         return WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
-    return WorkbookError(i18n.t("server.workbook_recovery", name=path.name,
-                                copy=copy.relative_to(case_folder(path)).as_posix()))
+    relative = copy.relative_to(case_folder(path)).as_posix()
+    if whole_copy:
+        return WorkbookError(i18n.t("server.workbook_recovery", name=path.name, copy=relative))
+    return WorkbookError(i18n.t("server.workbook_recovery_readable", name=path.name, copy=relative))
 
 
 def another_writer(lock: Path) -> bool:
@@ -1191,16 +1209,19 @@ def refuse_torn(path: Path, data: bytes | None = None, wait: bool = True) -> Non
     `locks.WAIT`, and then refused as busy, never as damaged (review, 16 December 2026): a reader told to copy the old
     file over one still being saved would throw that save away. `wait` False takes `data` as already waited for."""
     path = Path(path)
-    if not recovery_files(path):
+    copies = recovery_files(path)
+    if not copies:
         # with no copy, only a case's own workbook is looked at, by its bytes' CRCs, remembered while the file and
         # the bytes stay the same (`seen_whole`), so a reader pays one look in the folder and one stat (idg-1smm)
         if not own_workbook(path):
             return
         if data is None and seen_whole(path) is not False:
             return
-        test = READ
-    else:
-        test = EVERY
+    check_readable_bytes(path, data, copies, wait)
+
+
+def check_readable_bytes(path: Path, data: bytes | None, copies: list[Path], wait: bool) -> None:
+    """Give a concurrent save the same bounded wait for every reader, including search."""
     lock = case_lock(path)
     limit = time.monotonic() + locks.WAIT
     while True:
@@ -1209,7 +1230,7 @@ def refuse_torn(path: Path, data: bytes | None = None, wait: bool = True) -> Non
                 data = path.read_bytes()
             except OSError:
                 return
-        if whole_bytes(data, test):
+        if whole_for_path(path, data, copies):
             return
         if not another_writer(lock):
             raise recovery_error(path)
@@ -1217,6 +1238,7 @@ def refuse_torn(path: Path, data: bytes | None = None, wait: bool = True) -> Non
             raise WorkbookError(i18n.t("errors.another_write_these_files_under"), code="busy")
         time.sleep(locks.READ_PAUSE)
         data = None
+        copies = recovery_files(path)
 
 
 def torn_line(path: Path) -> str | None:
@@ -1224,13 +1246,14 @@ def torn_line(path: Path) -> str | None:
     command line's participant list, which show the participant with it; None for any other workbook, and None while
     another writer holds the case's lock, whose save may still be under way and is no torn file yet."""
     path = Path(path)
-    if not recovery_files(path) or another_writer(case_lock(path)):
+    copies = recovery_files(path)
+    if not copies or another_writer(case_lock(path)):
         return None
     try:
         data = path.read_bytes()
     except OSError:
         return None
-    return None if is_whole(data) else str(recovery_error(path))
+    return None if whole_for_path(path, data, copies) else str(recovery_error(path))
 
 
 def own_workbook(path: Path) -> bool:
@@ -1267,6 +1290,19 @@ def whole_bytes(data: bytes, test: str = EVERY) -> bool:
             BYTES_SEEN.clear()
         BYTES_SEEN[key] = verdict
     return verdict
+
+
+def matches_readable_copy(path: Path, data: bytes, copies: list[Path]) -> bool:
+    """A readable-only workbook is safe to retry only when its sole copy is byte-for-byte the same."""
+    return (len(copies) == 1 and own_workbook(path) and
+            named_recovery_bytes(copies[0]) == data and reads_whole(data))
+
+
+def whole_for_path(path: Path, data: bytes, copies: list[Path]) -> bool:
+    """Require every member with a copy beside the file, except an exact readable-only recovery."""
+    if not copies:
+        return whole_bytes(data, READ)
+    return whole_bytes(data, EVERY) or matches_readable_copy(path, data, copies)
 
 
 def seen_whole(path: Path) -> bool | None:
@@ -1323,15 +1359,7 @@ def refuse_unreadable(path: Path) -> None:
     Nothing when the file is whole or not there. While another writer holds the case's lock the bytes may be a save
     half done, and the refusal is the busy line, never damage (`refuse_torn`)."""
     path = Path(path)
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return
-    if whole_bytes(data, EVERY if recovery_files(path) else READ):
-        return
-    if another_writer(case_lock(path)):
-        raise WorkbookError(i18n.t("errors.another_write_these_files_under"), code="busy")
-    raise recovery_error(path)
+    check_readable_bytes(path, None, recovery_files(path), True)
 
 
 def free_room(path: Path, size: int) -> None:
@@ -1346,13 +1374,15 @@ def free_room(path: Path, size: int) -> None:
 
 
 def protect(path: Path, old: bytes) -> Path | None:
-    """Leave a whole, flushed copy of the workbook's old bytes before the first byte of it changes. A file that is
-    not a whole workbook is never copied: with a copy beside it already the save is refused naming it, and with none
-    there is nothing whole to keep."""
+    """Leave a flushed copy of the workbook's old bytes before the first byte of it changes. Preserve a case's own
+    readable-only workbook too, unless its earlier copy differs or there are several copies."""
     if not is_whole(old):
-        if recovery_files(path):
-            raise recovery_error(path)
-        return None
+        copies = recovery_files(path)
+        if copies:
+            if not matches_readable_copy(path, old, copies):
+                raise recovery_error(path)
+        elif not own_workbook(path) or not reads_whole(old):
+            return None
     made = not recovery_dir(path).exists()
     folder = board_history.private_dir(recovery_dir(path))
     if made:

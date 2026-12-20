@@ -240,7 +240,14 @@ function searchBoardSync() {
 function searchListAnswers() {
   const a = SEARCH.asked;
   const o = searchOptions();
-  return !!SEARCH.data && !!a && a.q === SEARCH.q && !!a.whole_word === o.whole_word && !!a.match_case === o.match_case;
+  const same = (group) => {
+    const asked = a[group] || [];
+    return asked.length === SEARCH[group].size && asked.every((v) => SEARCH[group].has(v));
+  };
+  return !!SEARCH.data && !!a && a.q === SEARCH.q && !!a.whole_word === o.whole_word && !!a.match_case === o.match_case
+    && a.scope === SEARCH.scope && same('kinds')
+    && (a.scope !== 'project' || (same('cases') && same('sheets')))
+    && (a.scope !== 'all' || same('projects'));
 }
 
 /* The results list's current row moved to the first result `is` says is the card the board stands on, as Previous and Next on
@@ -332,7 +339,7 @@ function searchRun(now = false) {
     if (ask !== SEARCH.ask || !searchOpen()) return;
     SEARCH.data = data;
     // what was asked, to compare with the field, since the server echoes the words as it read them (trimmed, quotation marks off)
-    SEARCH.asked = { q: body.q, whole_word: body.whole_word, match_case: body.match_case };
+    SEARCH.asked = body;
     SEARCH.at = data.results.length && SEARCH.q.trim() ? 0 : -1;
     SEARCH.walked = false;
     SEARCH.synced = null;
@@ -497,9 +504,11 @@ function searchDraw(said = '') {
   let line = said;
   if (!line && data && typed && !data.total) line = SEARCH_NONE;
   else if (!line && data && typed && data.total > list.length) line = `${list.length} of ${tNum(data.total)}`;
+  const warnings = data && typed ? (data.warnings || []) : [];
+  line = [line, ...warnings.map((w) => w.message)].filter(Boolean).join(' ');
   $('search-said').textContent = line;
   $('search-said').hidden = !line;
-  $('search-said').classList.toggle('warn', !!said);
+  $('search-said').classList.toggle('warn', !!said || !!warnings.length);
   $('search-text').setAttribute('aria-activedescendant', SEARCH.at >= 0 && list[SEARCH.at] ? `search-hit-${SEARCH.at}` : '');
   // Find and replace from a This case search on the statements screen, with the words typed
   $('search-foot').hidden = !(SEARCH.here && SEARCH.here.screen === 'statements' && SEARCH.scope === 'case');

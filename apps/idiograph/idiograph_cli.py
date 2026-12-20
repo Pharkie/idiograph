@@ -10491,9 +10491,10 @@ def cmd_search(projects: list, closed: list[str], args) -> tuple:
     else:
         scope = "project"
         for p in projects:
+            warnings = []
             found = idiograph_find.distil_found(words, "project", routes.search_cases(p.root), p.info,
-                                            gets_mod.gets_path(p.root), p.info["pet_labels"])
-            answers.append((p.info["name"], p, "project", cli.search_answer(q, words, phrase, found, "project", started)))
+                                            gets_mod.gets_path(p.root), p.info["pet_labels"], warnings)
+            answers.append((p.info["name"], p, "project", cli.search_answer(q, words, phrase, found, "project", started, warnings)))
     # the kinds named in the words of the projects' method, a thematic analysis project's Codes and Extracts, when
     # every project answering has the one method (taword, 1 November 2026)
     methods = {i18n.method_of(p.info.get("method")) for _name, p, *_ in answers}

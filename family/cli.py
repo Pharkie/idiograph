@@ -402,12 +402,12 @@ def search_hit(r: dict, project: str, many: bool, cases: dict, p, board: str | N
     return hit
 
 
-def search_answer(q: str, words: list[str], phrase: str, found: list[dict], scope: str, started: float) -> dict:
+def search_answer(q: str, words: list[str], phrase: str, found: list[dict], scope: str, started: float, warnings=()) -> dict:
     """The app's own answer over what the app's own search found (`app_search.answer`), every hit, with
     a phrase's hits alone kept first and every snippet's words marked."""
     if phrase:
         found = [it for it in found if app_search.phrase_in(it["text"], phrase)]
-    got = app_search.answer(q, scope, words, found, started, limit=10 ** 9)
+    got = app_search.answer(q, scope, words, found, started, limit=10 ** 9, warnings=warnings)
     for r in got["results"]:
         r["marked"] = app_search.marked(r["text"], words)
     return got
@@ -481,6 +481,10 @@ def search_said(q: str, phrase: str, scope: str, answers: list, kinds: set, star
            "match_case": bool(asked.get("match_case") if match_case is None else match_case), "scope": scope, "kinds": sorted(kinds), "total": len(rows),
            "counts": {k: n for k, n in counts.items() if n}, "cases": [{"case": c, "count": n} for c, n in by_case.items()],
            "results": page, "start": start, "more": more}
+    warnings = [w for _, _, _, got in answers for w in got.get("warnings", [])
+                if not kinds or kinds.intersection(w["kinds"])]
+    if warnings:
+        out["warnings"] = warnings
     if many:
         out["projects"] = [name for name, *_ in answers]
     if closed:
@@ -488,6 +492,7 @@ def search_said(q: str, phrase: str, scope: str, answers: list, kinds: set, star
     said = f'"{q}"' if phrase else q
     lines = [f"{i18n.t('family_cli.n.hit', n=len(rows))} for {said}" + (i18n.t("family_cli.search_said.from_to", v_=start + 1, after=after) if page and (start or more) else "")
              + (":" if page else ".")]
+    lines.extend(w["message"] for w in warnings)
     if out["counts"]:
         lines.append(i18n.t("family_cli.search_said.by_kind_every_kind") + ", ".join(
             f"{app_search.kind_name(k, n != 1)} {n}" for k, n in out["counts"].items()) + ".")

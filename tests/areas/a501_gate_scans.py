@@ -146,6 +146,9 @@ def test_gate_scans(scratch: Path):
             ({"pack/tool.zip": ("members", {"tool.py": f"# {NAME}\n".encode()})}, "pseudonym"),
         "a new zip holding a suffixless file with the forbidden name":
             ({"pack/readme.zip": ("members", {"README": f"{NAME}\n".encode()})}, "pseudonym"),
+        "a new zip with a picture suffix and the forbidden name":
+            ({"pack/disguised.png": ("members", {"word/document.xml": f"<w:t>{NAME}</w:t>".encode()})},
+             "pseudonym"),
         "a new .xlsm with the forbidden name":
             ({"pack/macro.xlsm": ("members", {"xl/sharedStrings.xml": f"<si><t>{NAME}</t></si>".encode()})},
              "pseudonym"),
@@ -211,6 +214,34 @@ def test_gate_scans(scratch: Path):
               committed == f"COMMIT: RED reason={reason}", committed)
         clear(paths)
 
+    # The frozen index can hold a different zip from the file on disk, or the only copy.
+    for rel, remove_disk in (("pack/staged.xlsx", False), ("pack/staged.png", False),
+                             ("pack/staged.zip", True)):
+        paths = lay({rel: ("zip", f"About {NAME}".encode())})
+        git("add", "--", rel)
+        if remove_disk:
+            (repo / rel).unlink()
+        else:
+            lay({rel: ("zip", b"nothing")})
+        out = run("--fast")
+        gated = last(out, "VERIFY:")
+        check("501: the staged zip is scanned even when its disk content differs or is absent",
+              "VERIFY: RED" in gated and "reason=pseudonym" in gated and f"{rel} (staged)" in out,
+              gated)
+        git("reset", "-q", "HEAD", "--", rel)
+        clear(paths)
+
+    rel = "pack/staged-broken.zip"
+    paths = lay({rel: ("corrupt", b"")})
+    git("add", "--", rel)
+    lay({rel: ("zip", b"nothing")})
+    out = run("--fast")
+    gated = last(out, "VERIFY:")
+    check("501: an unreadable staged zip remains a problem when the disk copy is good",
+          "reason=zip-unread" in gated and f"{rel} (staged)" in out, gated)
+    git("reset", "-q", "HEAD", "--", rel)
+    clear(paths)
+
     # round 4: the gate runs where there is no SIGHUP, as on Windows, where this area runs in CI too
     nohup = base / "nohup"
     nohup.mkdir(exist_ok=True)
@@ -262,7 +293,7 @@ def test_gate_scans(scratch: Path):
     check("501: a file that is no zip reads as a problem, never as clean",
           read(io.BytesIO(b"not a zip"))[1] and read(base / "inner.xlsx.missing")[1])
     reads = getattr(gate, "scan_reads", lambda rel: False)
-    check("501: ./commit lays out a zip kind outside tests/ and a script, and leaves a picture out",
+    check("501: the snapshot reads known zip and text kinds without inspecting their first bytes",
           all(reads(p) for p in ("pack/a.zip", "demo/b.xlsx", "x/c.docx", "d.pptx", "e/f.idiograph",
                                           "docs/g.md", "static/h.js", "tests/i.bin"))
           and not any(reads(p) for p in ("static/a.png", "static/b.woff2", "docs/c.pdf")))

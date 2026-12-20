@@ -89,5 +89,5 @@ def search_trace(q: str, folder: Path, folder_id: str = "", kinds=(), limit: int
     return engine.answer(q, "trace", words, found, started, kinds=kinds, limit=limit)
 
 
-engine.register("trace", TRACE_KINDS, lambda words, p: trace_found(words, p["folder"], p.get("folder_id", "")),
+engine.register("trace", TRACE_KINDS, lambda words, p, warnings: trace_found(words, p["folder"], p.get("folder_id", "")),
                 NAMES, ("claims", TRACE_KINDS))

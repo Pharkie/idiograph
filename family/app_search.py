@@ -421,25 +421,30 @@ def file_mark(path: Path) -> tuple | None:
         st = Path(path).stat()
     except OSError:
         return None
-    return st.st_mtime_ns, st.st_size
+    return st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size
 
 
-def held(path: Path, kind: str, read, extra=None, also=()):
+def held(path: Path, kind: str, read, extra=None, also=(), strict=False):
     """What `read` makes of a file, read once and kept until its time or size changes, or the time or size
     of any file of `also` it reads beside it, one of those not there marked as none. A file not there holds
-    nothing, and one that cannot be read holds nothing until it changes."""
+    nothing, and one that cannot be read holds nothing until it changes. Strict readers propagate failures
+    without caching them so the caller can report incomplete results."""
     mark = file_mark(path)
     if mark is None:
+        if strict:
+            raise FileNotFoundError(path)
         return []
     if also:
         mark = (mark,) + tuple(file_mark(p) for p in also)
-    key = (str(path), kind, extra)
+    key = (str(path), kind, extra, strict)
     got = HELD.get(key)
     if got and got[0] == mark:
         return got[1]
     try:
         items = read(path)
     except Exception:
+        if strict:
+            raise
         items = []
     HELD[key] = (mark, items)
     return items
@@ -466,16 +471,18 @@ def search_all(q: str, kinds=(), projects=(), limit: int = LIMIT, whole: bool = 
     projects ticked, by `key`, the part and the id. `whole` and `match_case` are Whole word and Match case."""
     started = time.perf_counter()
     q, words, phrase = query(q, whole, match_case)
-    found, rows = [], []
+    found, rows, warnings = [], [], []
     for part, _kinds in PARTS:
         for p in more.get(part) or []:
             key = f"{part}:{p['id']}"
             rows.append({"key": key, "name": p["name"], "part": part})
             if not words:
                 continue
-            got = FOUND[part](words, p)
+            problems = []
+            got = FOUND[part](words, p, problems)
+            warnings.extend(dict(w, project_key=key) for w in problems)
             found += [dict(it, pkey=key, project=p["name"], prank=len(rows) - 1) for it in phrased(got, phrase)]
-    return answer(q, "all", words, found, started, kinds=kinds, projects=projects, project_rows=rows, limit=limit)
+    return answer(q, "all", words, found, started, kinds=kinds, projects=projects, project_rows=rows, limit=limit, warnings=warnings)
 
 
 PART_OF: dict = {}
@@ -522,7 +529,7 @@ def register(part: str, kinds: tuple, found, names: dict, *groups: tuple, scopes
 
 
 def answer(q: str, scope: str, words: list[str], found: list[dict], started: float, kinds=(), only_cases=(),
-           sheets=(), projects=(), case_names=(), project_rows=(), limit: int = LIMIT) -> dict:
+           sheets=(), projects=(), case_names=(), project_rows=(), limit: int = LIMIT, warnings=()) -> dict:
     """A search's answer from what it found. `kinds`, `only_cases`, `sheets` and `projects` narrow what is
     shown, each ticked filter one of a group that may be any, and every group's counts are counted with the
     other groups' ticks alone, so a tick never hides its own neighbours. Case and Sheet are This project's
@@ -577,6 +584,12 @@ def answer(q: str, scope: str, words: list[str], found: list[dict], started: flo
     if scope == "all":
         out["parts"] = [[part, list(k)] for part, k in PARTS]
         out["projects"] = [dict(p, count=by_project.get(p["key"], 0)) for p in project_rows]
+    incomplete = [w for w in warnings
+                  if (not kinds or kinds.intersection(w["kinds"]))
+                  and (not only_cases or w["case"] in only_cases)
+                  and (not projects or w.get("project_key") in projects)]
+    if incomplete:
+        out["warnings"] = incomplete
     out["ms"] = round((time.perf_counter() - started) * 1000, 1)
     return out
 

@@ -112,7 +112,7 @@ try {
   // field, and that answer can land after the typing), with as many rows drawn as it holds (idg-y4eo)
   await type(pick.stem);
   await until('stepping ready', () => !document.getElementById('search-next').disabled && document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
-  await until('the results list drawn for the typed word', (st) => !!SEARCH.data && SEARCH.data.q === st && SEARCH.data.whole_word === false
+  await until('the results list drawn for the typed word', (st) => !!SEARCH.data && SEARCH.asked?.q === st && SEARCH.data.whole_word === false
     && SEARCH.data.results.length > 0 && document.querySelectorAll('#search-list .search-hit').length === SEARCH.data.results.length, pick.stem);
   const total = (await card()).canvas;
   const at = () => p.evaluate(() => ({ at: TH.find.at, view: [Math.round(TH.view.x), Math.round(TH.view.y)], now: document.querySelectorAll('#th-world .find-now').length, said: document.getElementById('search-board-n').textContent }));
@@ -180,7 +180,7 @@ try {
     const sel = face === 'canvas' ? '#th-world .th-card.find-hit' : '#th-table .find-hit';
     await p.evaluate((f) => thFace(f), face);
     await type(pick.stem);
-    await until(`${face}: the list answers the stem`, (st) => !!SEARCH.data && SEARCH.data.q === st && SEARCH.data.results.length > 0
+    await until(`${face}: the list answers the stem`, (st) => !!SEARCH.data && SEARCH.asked?.q === st && SEARCH.data.results.length > 0
       && document.querySelectorAll('#search-list .search-hit').length === SEARCH.data.results.length, pick.stem);
     await until(`${face}: the cards washed`, (q) => document.querySelectorAll(q).length > 0 && !document.getElementById('search-next').disabled, sel);
     await p.evaluate(() => {
@@ -212,7 +212,7 @@ try {
       // put back whatever happens, so a failed wait leaves nothing gated
       await p.evaluate(() => { if (window.__apiReal) window.api = window.__apiReal; if (window.__gateOpen) window.__gateOpen(); });
     }
-    await until(`${face}: the answer to the capitals landed`, (u) => !!SEARCH.data && SEARCH.data.q === u && SEARCH.data.results.length > 0
+    await until(`${face}: the answer to the capitals landed`, (u) => !!SEARCH.data && SEARCH.asked?.q === u && SEARCH.data.results.length > 0
       && document.querySelectorAll('#search-list .search-hit').length === SEARCH.data.results.length, up);
     flight[face] = {
       before, steps, final: await rowNow(),
@@ -239,6 +239,44 @@ try {
     }
   }
   out.flight = { ...flight, typed };
+  // Changing only the scope or a filter also invalidates the answer until the request for it lands.
+  out.filtersFlight = await p.evaluate(() => {
+    const oldScope = SEARCH.scope, oldAsked = SEARCH.asked, oldData = SEARCH.data, oldAt = SEARCH.at;
+    const oldSets = Object.fromEntries(['kinds', 'cases', 'sheets', 'projects'].map((k) => [k, SEARCH[k]]));
+    const result = {};
+    try {
+      result.matches = searchListAnswers();
+      SEARCH.scope = oldScope === 'project' ? 'case' : 'project';
+      result.scope = !searchListAnswers();
+      for (const [scope, groups] of [['case', ['kinds']], ['project', ['cases', 'sheets']], ['all', ['projects']]]) {
+        SEARCH.scope = scope;
+        SEARCH.asked = { ...oldAsked, scope, ...Object.fromEntries(Object.keys(oldSets).map((k) => [k, [...SEARCH[k]]])) };
+        for (const group of groups) {
+          const original = SEARCH[group];
+          SEARCH[group] = new Set([...original, 'filter-flight-fixture']);
+          result[group] = !searchListAnswers();
+          SEARCH[group] = original;
+        }
+      }
+      SEARCH.scope = oldScope;
+      SEARCH.asked = oldAsked;
+      SEARCH.data = { ...oldData, total: 0, results: [], warnings: [{ message: 'Search incomplete: fixture workbook' }] };
+      SEARCH.at = -1;
+      searchDraw();
+      const said = document.getElementById('search-said');
+      result.warning = !said.hidden && said.classList.contains('warn') && said.textContent.includes('Search incomplete: fixture workbook')
+        && document.getElementById('search-list').hidden;
+      return result;
+    } finally {
+      SEARCH.scope = oldScope;
+      SEARCH.asked = oldAsked;
+      SEARCH.data = oldData;
+      SEARCH.at = oldAt;
+      Object.assign(SEARCH, oldSets);
+      searchDraw();
+    }
+  });
+
   await p.evaluate(() => thFace('canvas'));
   await until('canvas washed again after the flight', () => document.querySelectorAll('#th-world .th-card.find-hit').length > 0);
 

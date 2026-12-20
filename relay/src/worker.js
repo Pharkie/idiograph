@@ -102,7 +102,7 @@ export const LIMITS = {
   requestsPerIp: 5,              // requests to start projects from one address (an IPv6 /56) in a UTC day
   requestsPerIpv6Block: 5,       // requests across an IPv6 /48 in a UTC day
   requestsWaiting: 200,          // requests waiting for the operator, the most
-  requestKeepDays: 90,           // days a request is kept after it is declined, revoked, or its computer has no project left
+  requestKeepDays: 90,           // days for request expiry and for decided requests' purpose text
   emailKeepDays: 30,             // days the reply email is kept after a request is decided, so the operator can write back
   restartKeepDays: 90,           // days to restart after a recoverable deletion
   nameMost: 120, institutionMost: 160, purposeMost: 1000, emailMost: 200, // characters in each field of a request
@@ -1345,13 +1345,15 @@ export class Counter extends DurableObject {
     this.sql.exec('DELETE FROM days WHERE day < ?', day - 2);
     this.sql.exec('DELETE FROM made_from WHERE day < ?', day);
     this.sql.exec('DELETE FROM asked_from WHERE day < ?', day);
-    /* Retention of what a request holds (name, institution, purpose): a request waiting is let go after 90 days, a
+    /* Retention of requests: a request waiting is let go after 90 days, a
        declined one 90 days after it was declined, and an approved or a revoked one 90 days after its computer last had
        a project here (`idle`; a revoked one with no `idle` counts from the revoke, and none goes while its computer
        still has a project, so the operator's list of starters never shows a project with no name). The reply email
-       is kept 30 days after a request is decided, so the operator can write back, and then blanked. */
+       is kept 30 days after a request is decided, so the operator can write back, and then blanked.
+       Purpose is blanked 90 days after the decision even while the starter and project records stay. */
     const cut = now() - this.keepDays * DAY;
     this.sql.exec("DELETE FROM requests WHERE (state = 'waiting' AND at < ?) OR (state = 'declined' AND COALESCE(decided, at) < ?) OR (state = 'revoked' AND COALESCE(idle, decided, at) < ? AND device NOT IN (SELECT device FROM starts)) OR (state = 'approved' AND idle IS NOT NULL AND idle < ?)", cut, cut, cut, cut);
+    this.sql.exec("UPDATE requests SET purpose = '' WHERE state IN ('approved', 'revoked') AND purpose != '' AND COALESCE(decided, at) < ?", cut);
     this.sql.exec("UPDATE requests SET email = '' WHERE state != 'waiting' AND email != '' AND COALESCE(decided, at) < ?", now() - this.emailKeepDays * DAY);
     // a new project's nonce is kept as long as its signed time can stand
     this.sql.exec('DELETE FROM made_nonces WHERE at < ?', now() - 2 * LIMITS.clockSkew);

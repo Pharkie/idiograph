@@ -255,22 +255,34 @@ def keeping(url: str) -> None:
     def ids():
         return {r["id"] for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]}
 
-    a, b, c = device(), device(), device()
-    ra, rb, rc = asking(a, "Ada"), asking(b, "Bo"), asking(c, "Cy")
+    a, b, c, d = device(), device(), device(), device()
+    ra, rb, rc, rd = asking(a, "Ada"), asking(b, "Bo"), asking(c, "Cy"), asking(d, "Dee")
     operator_post(url, f"/operator/requests/{ra}/approve")
     operator_post(url, f"/operator/requests/{rb}/decline")
     operator_post(url, f"/operator/requests/{rc}/approve")
     project = a.make_project()
     project_c = c.make_project()
     operator_post(url, f"/operator/starters/{c.device}/revoke")
-    check("459: decided requests are all kept for their time", {ra, rb, rc} <= ids(), ids())
+    early = {r["id"]: r for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]}
+    check("459: waiting and decided requests keep their purpose before the deadline",
+          all(early.get(r, {}).get("purpose") == "A study" for r in (ra, rb, rc, rd)), early)
     time.sleep(7)
     now = ids()
     check("459: a declined request goes after its time from the decision, an approved and a revoked one stay while "
           "their computer has a project", rb not in now and rc in now and ra in now, now)
+    check("459: a waiting request still expires at its original deadline", rd not in now, now)
+    rows = {r["id"]: r for r in operator_call(url, "GET", "/operator/requests")[1]["requests"]}
+    check("459: the purpose expires for approved and revoked requests even while their projects stay",
+          all(rows.get(r, {}).get("purpose") == "" for r in (ra, rc)), rows)
+    check("459: expiring purpose preserves identity, original decision, and approval state",
+          all(all(rows.get(r, {}).get(field) == early[r][field]
+                  for field in ("name", "institution", "device", "state", "decided"))
+              for r in (ra, rc))
+          and a.approval_state(ra) == "approved" and c.approval_state(rc) == "declined", rows)
     listed = {x["request"]: x for x in operator_call(url, "GET", "/operator/starters")[1]["starters"]}
-    check("459: a revoked starter whose project is still there keeps its name in the starters' list",
-          listed.get(rc, {}).get("name") == "Cy" and [p["project"] for p in listed[rc]["projects"]] == [project_c], listed.get(rc))
+    check("459: approved and revoked starters keep their identities and project links",
+          listed.get(ra, {}).get("name") == "Ada" and [p["project"] for p in listed[ra]["projects"]] == [project]
+          and listed.get(rc, {}).get("name") == "Cy" and [p["project"] for p in listed[rc]["projects"]] == [project_c], listed)
     operator_call(url, "DELETE", f"/operator/p/{project}")
     operator_call(url, "DELETE", f"/operator/p/{project_c}")
     check("459: the record of who started a project goes with the project",

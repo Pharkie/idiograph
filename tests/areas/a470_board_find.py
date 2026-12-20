@@ -140,6 +140,10 @@ def test_board_find(scratch: Path):
           "server echoes the words as it read them (idg-02l8)",
           set(ty) == {"space", "quoted"} and all(len(v) == 2 and all(f["listed"] == 1 and f["rows"] == 1 and f["row"] == f["card"] for f in v)
                                                  for v in ty.values()), ty)
+    ff = s.get("filtersFlight") or {}
+    check("470: scope and each applicable filter invalidate an in-flight answer, and zero results still show an incomplete warning",
+          set(ff) == {"matches", "scope", "kinds", "cases", "sheets", "projects", "warning"}
+          and all(ff.values()), ff)
     check("470: a card absent from the list clears its selection and active descendant", s.get("absent") is True)
     gm, rd = s.get("getsMatch") or {}, s.get("redraw") or {}
     check("470: on a GETs board a result is the statement card's passage by its participant's name and its place, which the "
