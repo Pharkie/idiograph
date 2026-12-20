@@ -5,6 +5,15 @@ Newest first. Each version's notes are what the updater shows, eight lines at mo
 
 What goes here: only major new features and real changes to how something works, among them what your AI agents can do, and any change to safety, privacy or your data. One plain line each, saying what you can now do, not how the screen shows it. Never: changed wording, labels or layout, small fixes, or a feature's parts (its buttons, tabs, counts). Several changes to one feature are one line. A version with nothing major has one line, or none.
 
+## 0.9.41, 20 December 2026
+
+Add or replace an interview's recording from the statements screen, and undo a change to its recording or playback offset.
+Statement numbers stay with their statements through edits, moves, Undo and shared copies. Retired numbers are kept out of use.
+Idiograph protects the previous workbook during a save, and warns you when a damaged workbook needs attention or a search could not read everything.
+Your AI agent can read and change sticky notes, a GET or LGET table's row notes and key quotes, and set groups of cards aside or bring them back.
+When an AI agent replaces an exported file, the old file goes to the Bin so you can retrieve it.
+Working together keeps incoming changes together and protects unsent work when ownership changes.
+
 ## 0.9.40, 16 December 2026
 
 Update prompts are visible again. In Settings, open Updates to check for a new version or choose automatic downloads.
