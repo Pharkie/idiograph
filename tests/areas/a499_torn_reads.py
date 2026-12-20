@@ -929,6 +929,78 @@ def torn_nits(scratch: Path):
         book.write_bytes(old)
         wb_mod.clear_recovery(book)
 
+        # ── idg-9el4: a workbook part named in [Content_Types].xml can stand outside xl/
+        alternate = "books/main.xml"
+        alternate_rels = "books/_rels/main.xml.rels"
+        small = openpyxl.Workbook()
+        small.active["A1"] = "Noncanonical workbook"
+        canonical = io.BytesIO()
+        small.save(canonical)
+        small.close()
+        with zipfile.ZipFile(canonical) as src:
+            entries = {name: src.read(name) for name in src.namelist()}
+        entries[alternate] = entries.pop("xl/workbook.xml")
+        entries[alternate_rels] = (entries.pop("xl/_rels/workbook.xml.rels")
+                                  .replace(b'Target="styles.xml"', b'Target="/xl/styles.xml"')
+                                  .replace(b'Target="theme/', b'Target="/xl/theme/'))
+        entries["_rels/.rels"] = entries["_rels/.rels"].replace(b"xl/workbook.xml", alternate.encode())
+        manifest = "[Content_Types].xml"
+        entries[manifest] = entries[manifest].replace(b"/xl/workbook.xml", ("/" + alternate).encode())
+
+        def pack(entries):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+                for name, data in entries.items():
+                    z.writestr(name, data)
+            return out.getvalue()
+
+        moved = pack(entries)
+        with io.BytesIO(moved) as stream:
+            loaded = openpyxl.load_workbook(stream)
+            check("499 (parts): openpyxl reads a workbook from the declared noncanonical location",
+                  loaded.active["A1"].value == "Noncanonical workbook", "")
+            loaded.close()
+        check("499 (parts): the declared workbook part reads whole and is whole",
+              wb_mod.reads_whole(moved) and wb_mod.is_whole(moved), "")
+        alternate_book = base / "noncanonical.xlsx"
+        for member in (alternate, alternate_rels, manifest):
+            alternate_book.write_bytes(moved)
+            tear_member(alternate_book, member)
+            bad = alternate_book.read_bytes()
+            check(f"499 (parts): a bad CRC in {member} fails both checks",
+                  not wb_mod.reads_whole(bad) and not wb_mod.is_whole(bad), "")
+        limit = wb_mod.MANIFEST_LIMIT
+        try:
+            wb_mod.MANIFEST_LIMIT = len(entries[manifest])
+            check("499 (parts): a manifest of exactly the limit is accepted by both checks",
+                  wb_mod.reads_whole(moved) and wb_mod.is_whole(moved), "")
+            wb_mod.MANIFEST_LIMIT -= 1
+            check("499 (parts): an oversized alternate manifest fails both checks",
+                  not wb_mod.reads_whole(moved) and not wb_mod.is_whole(moved), "")
+            check("499 (parts): the manifest limit leaves the canonical path unchanged",
+                  wb_mod.reads_whole(canonical.getvalue()) and wb_mod.is_whole(canonical.getvalue()), "")
+        finally:
+            wb_mod.MANIFEST_LIMIT = limit
+        for label, declaration in (("missing", None), ("malformed XML", b"<Types"),
+                                   ("DOCTYPE", b'<!DOCTYPE Types [<!ENTITY unused "example">]>' + entries[manifest]),
+                                   ("external DTD", b'<!DOCTYPE Types SYSTEM "external.dtd">' + entries[manifest]),
+                                   ("unknown encoding", b'<?xml version="1.0" encoding="unknown"?>' + entries[manifest]),
+                                   ("unsupported encoding", b'<?xml version="1.0" encoding="UTF-32"?>' + entries[manifest]),
+                                   ("missing part name", entries[manifest].replace(
+                                       b' PartName="/books/main.xml"', b'')),
+                                   ("absent member", entries[manifest].replace(
+                                       b"/books/main.xml", b"/absent.xml")),
+                                   ("wrong type", entries[manifest].replace(
+                                       b"spreadsheetml.sheet.main+xml", b"spreadsheetml.sheet.invalid+xml"))):
+            broken = dict(entries)
+            if declaration is None:
+                del broken[manifest]
+            else:
+                broken[manifest] = declaration
+            bad = pack(broken)
+            check(f"499 (parts): {label} workbook declaration fails both checks",
+                  not wb_mod.reads_whole(bad) and not wb_mod.is_whole(bad), "")
+
         # ── idg-rvqn nit 2: a save that begins between the look at the lock and the read is no damage for Home's row
         tear_late(book)
         check("499 (nits): a workbook damaged with no copy gives Home's row the line (the baseline)",

@@ -35,14 +35,17 @@ import zipfile
 import zlib
 from collections import Counter
 from pathlib import Path
+from xml.etree import ElementTree
 
 import openpyxl
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
+from openpyxl.packaging.relationship import get_rels_path
 from openpyxl.styles import Alignment, Font
 from openpyxl.styles.cell_style import StyleArray
 from openpyxl.styles.colors import Color
 from openpyxl.utils import get_column_letter
+from openpyxl.xml.constants import ARC_CONTENT_TYPES, CONTYPES_NS, XLSM, XLSX, XLTM, XLTX
 
 import board_history  # the private recovery folder and its copy are shared with the boards (idg-ect)
 import shared_strings  # keeps a line feed a line feed on Windows, before any save, and makes every save
@@ -1047,7 +1050,7 @@ def is_whole(data: bytes) -> bool:
     otherwise fail for the whole project (tornfollow review 2)."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            return BOOK_MEMBER in z.namelist() and z.testzip() is None
+            return book_member(z) is not None and z.testzip() is None
     except ZIP_FAILS:
         return False
 
@@ -1061,27 +1064,73 @@ ZIP_FAILS = (zipfile.BadZipFile, OSError, EOFError, ValueError, zlib.error, Runt
 # a thumbnail or the printer settings, leaves every word readable, and the next save writes the zip whole again
 # (tornfollow review 3). Under `xl/` the readers open no calculation chain (`xl/calcChain.xml`, which Excel writes for
 # a workbook with formulas) and no picture (`xl/media/`: openpyxl skips images with no Pillow, which is not shipped),
-# and a zip with no `xl/workbook.xml` is no workbook at all, which openpyxl meets with a raw KeyError (idg-rvqn, idg-xs6e)
+# and a zip with no workbook part is no workbook at all, which openpyxl meets with a raw KeyError (idg-rvqn, idg-xs6e)
 READ_MEMBERS = ("[Content_Types].xml", "_rels/", "xl/", "docProps/core.xml", "docProps/custom.xml")
 NOT_READ = ("xl/printerSettings/", "xl/calcChain.xml", "xl/media/")
 BOOK_MEMBER = "xl/workbook.xml"
+# Only the noncanonical fallback parses the content-type manifest. Four MiB leaves room for tens of thousands of
+# declarations while bounding the expanded XML the fallback allocates.
+MANIFEST_LIMIT = 4 << 20
+
+
+class _ContentTypesTree(ElementTree.TreeBuilder):
+    def doctype(self, name, pubid, system):
+        # An OOXML content-type manifest needs no DTD or entity declarations.
+        raise ElementTree.ParseError("DOCTYPE in content types")
+
+
+def book_member(z: zipfile.ZipFile) -> str | None:
+    """The workbook part: try the usual Excel name first, otherwise its content type as openpyxl does (idg-9el4)."""
+    if BOOK_MEMBER in z.namelist():
+        return BOOK_MEMBER
+    try:
+        info = z.getinfo(ARC_CONTENT_TYPES)
+        # OOXML uses stored or deflated ZIP members. Other methods can decompress without a bound on older Python.
+        if info.file_size > MANIFEST_LIMIT or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            return None
+        with z.open(info) as member:
+            raw = member.read(MANIFEST_LIMIT + 1)
+        if len(raw) > MANIFEST_LIMIT:
+            return None
+        parser = ElementTree.XMLParser(target=_ContentTypesTree())
+        root = ElementTree.fromstring(raw, parser=parser)
+    except (ElementTree.ParseError, LookupError, ValueError):
+        return None
+    if root.tag != f"{{{CONTYPES_NS}}}Types":
+        return None
+    overrides = root.findall(f"{{{CONTYPES_NS}}}Override")
+    for content_type in (XLTM, XLTX, XLSM, XLSX):
+        for part in overrides:
+            if part.get("ContentType") != content_type:
+                continue
+            name = part.get("PartName", "")
+            if not name.startswith("/"):
+                return None
+            name = name[1:]
+            if not name or z.getinfo(name).is_dir():
+                return None
+            return name
+    return None
 
 
 def reads_whole(data: bytes) -> bool:
     """Whether `data` is a zip whose members the readers open all pass their CRC (`READ_MEMBERS`), the test for a
     case's own workbook with no copy of its old bytes beside it: damage only in a member no reader opens refuses
-    nothing. A zip that holds no `xl/workbook.xml` is not whole. Never raises."""
+    nothing. A zip that holds no workbook part is not whole. Never raises."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
-            found = False
+            book = book_member(z)
+            if book is None:
+                return False
+            rels = get_rels_path(book)
             for info in z.infolist():
                 name = info.filename
-                if name.startswith(READ_MEMBERS) and not name.startswith(NOT_READ) and not info.is_dir():
-                    found = found or name == BOOK_MEMBER
+                if not info.is_dir() and (name in (book, rels) or
+                                          (name.startswith(READ_MEMBERS) and not name.startswith(NOT_READ))):
                     with z.open(info) as member:
                         while member.read(1 << 20):
                             pass
-        return found
+        return True
     except ZIP_FAILS:
         return False
 
