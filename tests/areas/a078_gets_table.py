@@ -24,6 +24,13 @@ def test_gets_table(scratch):
 
     page = support.page_text()
     js = support.text("apps/idiograph/static/themes.js")
+    css = support.text("apps/idiograph/static/themes.css")
+    trail_body = re.search(r'<div[^>]*id="gt-trail-body"[^>]*>', page)
+    check("78: the audit trail scroll area is a named region in the Tab order, with a visible focus ring",
+          trail_body is not None and all(attr in trail_body.group(0) for attr in
+              ('tabindex="0"', 'role="region"', 'aria-labelledby="gt-trail-title"'))
+          and 'id="gt-trail-title"' in page
+          and ".gt-trail-body:focus-visible { outline: 0; box-shadow: var(--focus-small); }" in css)
     print_src = support.source("apps/idiograph/gets_print.py").read_text(encoding="utf-8")
     fn = lambda text, name: text.split(f"function {name}(", 1)[1].split("\n}", 1)[0] if f"function {name}(" in text else ""
 

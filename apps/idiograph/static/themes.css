@@ -1868,6 +1868,7 @@ button.btn-out::before {
 .gt-trail-head .ghost.small { margin-left: auto; }
 .gt-trail-note { margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: var(--ink-soft); white-space: pre-line; }
 .gt-trail-body { margin-top: 14px; overflow-x: auto; }
+.gt-trail-body:focus-visible { outline: 0; box-shadow: var(--focus-small); }
 .gt-trail-body .tr-get { min-width: 760px; }
 
 /* The trail itself, the rules the print view carries in the app's own paper and ink: five columns
