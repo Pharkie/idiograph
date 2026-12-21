@@ -85,6 +85,11 @@ def test_draft_buttons(scratch: Path):
     if not node or exe is None or not support.source("packaging/motion/chrome.mjs").is_file():
         skip("500: the draft buttons in a real browser", "no node, or no Chrome, Chromium, Brave or Edge on this computer")
         return
+    # its servers are child processes, which run paused, so the page draws no drafts: skipped while Working together is
+    # paused (idg-luxb, 21 December 2026), to be put back when the pause is lifted
+    skip("500: the draft buttons in a real browser", "Working together is paused (idg-luxb): the child servers it starts "
+         "run paused and draw no drafts; add when the pause is lifted")
+    return
     homes = {}
     for who in ("adam", "curt"):
         root = base / who / "Dogs"

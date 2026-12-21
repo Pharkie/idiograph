@@ -2219,7 +2219,8 @@ def hand_over_first(root: Path) -> None:
 def sync(root: Path, now: bool = False, dry_run: bool = False, pull_too: bool = True) -> dict:
     """One look: what came taken in, then what waits sent. One run at a time for the project. `pull_too` False
     sends what waits and asks the route for nothing (the looks while the relay's live socket is up)."""
-    if team_on(root) is None:
+    if team_on(root) is None or team_mod.paused():
+        # off, or paused (idg-luxb): nothing sent, nothing asked, nothing written
         return {"applied": [], "sent": [], "waiting": 0, "offline": False}
     if dry_run:
         return dict(push(root, now=now, dry_run=True), applied=[])
@@ -2247,6 +2248,9 @@ def status(root: Path) -> dict | None:
     data = team_on(root)
     if data is None:
         return None
+    if team_mod.paused():
+        # a project kept in a team says so, in the one line, and reads nothing else (idg-luxb)
+        return {"paused": True, "message": i18n.t("team.paused")}
     roster = data["roster"]
     me = str(data.get("member") or "")
     state = load_state(root, strict=False)
@@ -2533,7 +2537,8 @@ def looks(roots: Callable[[], list]) -> None:
 
 def start(roots: Callable[[], list]) -> None:
     """The looks started once, in the server alone, and what waits sent at once on quit."""
-    if _THREAD.get("thread"):
+    if _THREAD.get("thread") or team_mod.paused():
+        # paused (idg-luxb): no thread, so no look, no socket and no send on quit
         return
     thread = threading.Thread(target=looks, args=(roots,), daemon=True, name="team-sync")
     _THREAD["thread"] = thread
@@ -2546,6 +2551,8 @@ def on_quit(roots: Callable[[], list]) -> None:
     """What waits sent at once, the recordings left for the next look, so quitting never sits uploading them (the
     review's A10)."""
     _THREAD["stop"] = True
+    if team_mod.paused():
+        return
     for root in list(roots() or []):
         try:
             if Path(root).is_dir() and team_on(Path(root)) is not None:

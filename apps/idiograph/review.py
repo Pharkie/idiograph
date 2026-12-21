@@ -1591,6 +1591,11 @@ def api(body: dict) -> dict:
     from workbook import WorkbookError
     body = body if isinstance(body, dict) else {}
     op = str(body.get("op") or "state")
+    if team_mod.paused():
+        # Working together is paused (idg-luxb): the screens read it as off, every other op says the line
+        if op == "state":
+            return {"on": False, "paused": True}
+        raise WorkbookError(i18n.t("team.paused"), code="paused")
     root = routes.asked_root(body, write=op != "state")
     if root is None or not Path(root).is_dir():
         if op == "state":

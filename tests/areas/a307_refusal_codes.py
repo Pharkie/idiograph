@@ -73,6 +73,7 @@ ZZ = {
                     "themes.step.stacked": {"one": "Zz one stacked", "other": "Zz {n} stacked"}},
     "review.json": {"review.draft.unreadable": "Zz: {name} would not read just now, Undo again soon."},
     "team.json": {"team.refused.replace_team": "Zz: this would leave its team, join anyway?",
+                  "team.paused": "Zz: Working together sleeps, ask me why.",
                   "team.refused.relay_needs_approval": "Zz: the relay starts projects only for people it has approved."},
     "shell.json": {"shell.keys.cmd": "Zcmd", "shell.keys.ctrl": "Zctl"},
     "themes_ai.json": {"themes_ai.change.retitled": "zz renamed <{label}> to <{title}>",
@@ -294,6 +295,8 @@ def test_refusal_codes(scratch: Path):
         # team.py raises it with, in the made-up language, answered as the server answers a refusal
         answers["replace_team"] = [409, errors.refusal(WorkbookError(i18n.t("team.refused.replace_team"),
                                                                       code="replace_team"))]
+        # Working together paused (idg-luxb): every op refused with the pause's line, which Settings says in its place
+        answers["paused"] = [409, errors.refusal(WorkbookError(i18n.t("team.paused"), code="paused"))]
         # the foot's Undo of a removed draft, refused for a file that will not read now or a lock another write holds,
         # each offered again on its code (draftundo3): review.py's own line and the lock's, answered as the server
         # answers a refusal
@@ -346,6 +349,7 @@ def test_refusal_codes(scratch: Path):
         "qdpx": [409, {"error": zz["server.project_s_file_longer_held"], "code": "file_not_held"}],
         "outside": [409, {"error": zz["server.board_changed_conversation_canvas_saved"], "code": "board_changed_outside"}],
         "replace_team": [409, {"error": zz["team.refused.replace_team"], "code": "replace_team"}],
+        "paused": [409, {"error": zz["team.paused"], "code": "paused"}],
         "progress_unreadable": [409, {"error": zz["server.progress_unreadable"].format(name=rounds_progress_name),
                                       "code": "progress_unreadable"}],
         "relay_needs_approval": [409, {"error": zz["team.refused.relay_needs_approval"], "code": "relay_needs_approval"}],

@@ -75,6 +75,7 @@ import statement_prompts as prompts
 import ta_ai
 import team_board
 import team_sync
+import transport as transport_mod
 import themes as themes_mod
 import themes_ai
 import themes_print
@@ -591,6 +592,9 @@ def api_team(body: dict) -> dict:
     stands, `none`, `waiting`, `approved` or `declined`. Neither writes to a project, and a dry run checks the fields
     and sends nothing."""
     import team as team_mod
+    if team_mod.paused():
+        # Working together is paused (idg-luxb, 21 December 2026): every op says so and changes nothing
+        raise WorkbookError(i18n.t("team.paused"), code="paused")
     op = str(body.get("op") or "show")
     if op not in TEAM_WRITES + TEAM_READS + TEAM_ASKS:
         raise WorkbookError(i18n.t("team.refused.no_op"))
@@ -974,6 +978,8 @@ def api_team_board(body: dict) -> dict:
     `take` answer `{"on": false}` and write nothing. The demo's project takes none."""
     import team as team_mod
     import team_board as board_mod
+    if team_mod.paused():
+        raise WorkbookError(i18n.t("team.paused"), code="paused")
     op = str(body.get("op") or "show")
     if op not in TEAM_BOARD_WRITES + TEAM_BOARD_READS:
         raise WorkbookError(i18n.t("team.refused.no_op"))
@@ -3174,7 +3180,9 @@ def api_cases(request: dict) -> dict:
             "demo_updates": updates,
             "root": srv.rel_path(roots[0]) if roots else "", "project": read_project(roots[0] if roots else None),
             "feedback": bool(srv.feedback_url(cfg)), "choose": srv.PLATFORM == "darwin", "one": bool(srv.ROOT_OVERRIDE),
-            "version": srv.VERSION, "build": srv.BUILD, "gets": first["gets"] if first else None}
+            "version": srv.VERSION, "build": srv.BUILD, "gets": first["gets"] if first else None,
+            # Working together is paused (idg-luxb): the page puts the line where its buttons were
+            "team_paused": bool(transport_mod.PAUSED)}
 
 
 def api_project(body: dict) -> dict:

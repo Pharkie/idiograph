@@ -2265,7 +2265,7 @@ function pageHead(name, question, demo, copy = false, kind = '') {
   $('hp-question').textContent = question;
   $('hp-question').hidden = !question;
   // Invite others, beside Project settings, for a project of one's own (teamsmall)
-  $('hp-invite').hidden = !!demo || !!copy;
+  $('hp-invite').hidden = !!demo || !!copy || (typeof wtPaused === 'function' && wtPaused());
   if (typeof wtPageDraw === 'function') wtPageDraw(null);
   if (typeof openElseDraw === 'function') openElseDraw([]);
   $('hp-gets').innerHTML = '';
@@ -16445,6 +16445,8 @@ FAMILY_APPS.idiograph = {
     // a run of one project, named by --root, opens on its page, until he goes back to the home screen
     const first = sectionsOf(data)[0];
     if (S.home === null && S.oneRun && first) homeKeep(first.id);
+    // Working together paused (idg-luxb): the line where Join a shared project was
+    if (typeof wtPausedDraw === 'function') wtPausedDraw(!!data.team_paused);
     if (typeof esWarmSoon === 'function') esWarmSoon();
   },
   homeDraw: (...a) => distilHomeDraw(...a),

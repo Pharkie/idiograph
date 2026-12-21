@@ -1,4 +1,6 @@
 {
+  "team.paused": "Working together is paused. Please contact me for details.",
+  "team.paused_contact": "Use the Feedback button to reach me.",
   "team.page.heading": "Working together",
   "team.page.start": "Invite others to work on this project",
   "team.page.start_line": "You lead the project. Each of you works in your own copy of Idiograph, one person on each participant, and the others see that work as it changes.",

@@ -96,6 +96,16 @@ class TeamError(ValueError):
         self.code = code
 
 
+def paused() -> bool:
+    """Whether Working together is paused (`transport.PAUSED`, idg-luxb), the one switch."""
+    return bool(transport_mod.PAUSED)
+
+
+def paused_error() -> TeamError:
+    """The pause's refusal, in the one line every surface says: `team.paused`, with the code `paused`."""
+    return TeamError(i18n.t("team.paused"), "paused")
+
+
 # ------------------------------------------------------------------ the library
 
 def lib():

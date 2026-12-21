@@ -20,6 +20,24 @@ const WT_POLL_MS = 10000;
 // open invites in People and on the project's page ask about their answers every 30 seconds, a call for each invite
 const WT_ROWS_MS = 30000;
 
+/* Working together is paused (idg-luxb, 21 December 2026, Adam): the one line, then where to reach him. The server
+   makes no relay connection and refuses every op (transport.PAUSED), and says so in Home's answer (`team_paused`), so
+   the page puts the line where its buttons were and asks nothing of /api/team. */
+const wtPaused = () => !!(typeof S !== 'undefined' && S.lib && S.lib.team_paused);
+const wtPausedLine = () => `${t('team.paused')} ${t('team.paused_contact')}`;
+
+/* Home's Join a shared project and the project page's Invite others, taken away while paused, the line in the first's
+   place */
+function wtPausedDraw(on) {
+  const line = $('hj-paused');
+  if (line) {
+    line.textContent = on ? wtPausedLine() : '';
+    line.hidden = !on;
+  }
+  if ($('hj-open')) $('hj-open').hidden = !!on;
+  if ($('hp-invite') && on) $('hp-invite').hidden = true;
+}
+
 function wtSaid(text, failed = false) {
   saidIn('wt-said', text || '', failed);
   $('wt-said').hidden = !text;
@@ -44,11 +62,14 @@ async function wtOpen(p) {
   $('wt-start').hidden = true;
   $('wt-fields').hidden = true;
   $('wt-name-row').hidden = true;
+  // paused: the heading and the line, nothing else, and nothing asked of the server (idg-luxb)
+  if (wtPaused()) { wtSaid(wtPausedLine()); return; }
   let got;
   try {
     got = await api('/api/team', wtBody({ op: 'show' }));
   } catch (err) {
-    block.hidden = true;
+    if (refusedAs(err, 'paused')) wtSaid(wtPausedLine());
+    else block.hidden = true;
     return;
   }
   if (WT.p !== p) return;
@@ -1089,6 +1110,16 @@ const WT_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
    changes wait to send when the last try found no connection. `team` null, Working together off or a demo, draws
    nothing and takes away what was drawn. */
 function wtPageDraw(team) {
+  // paused (idg-luxb): a project kept in a team says the line under its question and nothing is looked at
+  if (team && team.paused) {
+    clearInterval(WT.pageTimer); WT.pageTimer = null; WT.pageAnswered = {}; WT.pageTeam = null;
+    const said = $('wt-team');
+    if (!said) return;
+    $('hp-list').querySelectorAll('.tag.wt-own, .tag.wt-rev').forEach((e) => e.remove());
+    said.textContent = wtPausedLine();
+    said.hidden = false;
+    return;
+  }
   if (WT.ask?.waiting && (!wtAskWatching(WT.ask) || WT.askPoll == null)) wtAskWake();
   const lines = $('wt-team');
   if (!lines) return;
@@ -1217,6 +1248,7 @@ function hjDraw() {
 }
 
 async function hjOpen() {
+  if (wtPaused()) return;
   hjStop();
   Object.assign(HJ, { offer: null, read: '', joining: null, root: '', project: '', intoTyped: false });
   for (const id of ['hj-words', 'hj-folder', 'hj-name', 'hj-into']) { $(id).value = ''; $(id).disabled = false; }
@@ -1440,7 +1472,7 @@ function wtPageReopen(inv, got) {
    when Settings holds none, and opens the invite's card. A project that cannot start that way here (a join begun
    and not finished, a computer the list does not name) opens Project settings, where the section says why. */
 async function wtPageInvite(p) {
-  if (!p || p.demo || !p.id || wtAskResume(p)) return;
+  if (wtPaused() || !p || p.demo || !p.id || wtAskResume(p)) return;
   WT.p = p;
   let got;
   try {

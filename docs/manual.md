@@ -129,7 +129,7 @@ The AI features are off on a new install. When you turn them on and press AI sug
 passage, or that one PET or GET, to the provider you chose (see [AI and agents](#ai-and-agents)). An AI agent
 you use yourself sends whatever it reads to its own provider, which can be a whole participant.
 
-Working together encrypts project changes and any recordings you choose to share before sending them to
+Working together is paused. When it is on, it encrypts project changes and any recordings you choose to share before sending them to
 your teammates through a relay or shared folder. The relay sees each computer's internet address and the times,
 sizes and number of messages. Someone with access to the shared folder sees encrypted files, sizes and times.
 
@@ -671,6 +671,8 @@ replaces one of yours. A statement you reworded since you sent the copy shows yo
 
 ### Working together
 
+**Working together is paused. Please contact me for details.** You can write to hello@idiograph.app, or use Send feedback in the app. Until it is back, no one can start, join or sync a shared project, and each computer keeps its own files as they are. The rest of this section says how Working together works when it is on.
+
 Working together, in Project settings, lets a small team work on one project from their own
 computers. Each participant has one owner, and only the owner's computer changes that participant. The GETs
 board has an owner too. Your copy of a teammate's participant updates by itself about a minute after their
@@ -762,6 +764,8 @@ already have stays on their computer. The team sends its updates through the rel
 already shares, such as OneDrive or Dropbox. Either way, everything is sealed on your computer first.
 
 ### The relay
+
+**Working together is paused. Please contact me for details.** The relay takes no new projects and no requests now. The rest of this section says how it works when it is on.
 
 The relay at idiograph.app may ask the lead for approval to start a project. Joining by invitation needs no application.
 Turning Working together on puts nothing on the relay. The lead's first invite starts the project there, and

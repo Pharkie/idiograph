@@ -45,6 +45,14 @@ ENV = "IDIOGRAPH_TEAM_LOOPBACK"
 FACTORIES: dict = {}
 # a factory every route gives way to, the suite's
 OVERRIDE: Callable | None = None
+# Working together is paused (idg-luxb, 21 December 2026, Adam: "press pause on the whole idea for now"). The one
+# switch: while it is True no route is made, so nothing connects to a relay or a shared folder, nothing syncs and
+# nothing polls, and the page, the command line and the MCP server answer with `team.paused`. Nothing else is
+# changed or deleted, not the code, the tests, a computer's own team.json or its _Archive copies. Set it False
+# to bring Working together back; the suite sets it False for the areas that exercise the rest
+# (tests/test_idiograph.py) and True again for area 502, which checks the pause.
+# Lifting it also takes area 500's skip out (a500_draft_buttons.py) and area 502's source check of `PAUSED = True`.
+PAUSED = True
 
 
 def register(route: str, factory: Callable) -> None:
@@ -53,7 +61,11 @@ def register(route: str, factory: Callable) -> None:
 
 def for_team(route: str, device: dict, team: dict):
     """The transport this project sends through: the suite's or a smoke run's loopback when one is set, else its
-    route's own, refused with a plain line when that route is not built into this copy yet."""
+    route's own, refused with a plain line when that route is not built into this copy yet. Refused first with the
+    pause's line while `PAUSED`."""
+    if PAUSED:
+        import team as team_mod
+        raise team_mod.paused_error()
     if OVERRIDE is not None:
         return OVERRIDE(device, team)
     shared = os.environ.get(ENV, "").strip()

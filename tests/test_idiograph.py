@@ -525,6 +525,7 @@ AREAS = {
     "a499_torn_reads": "idiograph",
     "a500_draft_buttons": "idiograph",
     "a501_gate_scans": "shared",
+    "a502_team_paused": "idiograph",
 }
 
 
@@ -634,6 +635,11 @@ def run_all(scratch: Path, only=None):
         return trash_mod.where()
 
     trash_mod.TRASH = suite_trash
+    # and Working together's pause (idg-luxb, 21 December 2026) lifted in this process for the areas that exercise its
+    # code, which stays whole beneath the pause so it can come back at one switch; area 502 puts it on to check it
+    import transport as transport_mod
+    kept_pause = transport_mod.PAUSED
+    transport_mod.PAUSED = False
     areas = AREAS if only is None else only
     progress = os.environ.get("IDIOGRAPH_PROGRESS") == "1"
     last_report = 0
@@ -652,6 +658,7 @@ def run_all(scratch: Path, only=None):
             server_mod.CONFIG_PATH = Path(server_mod.CONFIG_PATH)
         TIMINGS.append((name, time.monotonic() - began, len(PASSED) + len(FAILED) + len(SKIPPED) - counted))
     trash_mod.TRASH = real_trash
+    transport_mod.PAUSED = kept_pause
     os.environ.pop(trash_mod.SUITE_FLAG, None)
     check("the suite never moved anything to the real Trash: every move went to the scratch Trash or was refused and counted",
           not trash_mod.BLOCKED, str(trash_mod.BLOCKED[:5]))

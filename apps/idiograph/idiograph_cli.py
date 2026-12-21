@@ -63,6 +63,7 @@ import print_pdf
 import project_history as hist_mod
 import project_pack as pack_mod
 import review as review_mod
+import team as team_mod
 import rounds as rounds_mod
 import server as srv
 import spaces as spaces_mod
@@ -2204,6 +2205,9 @@ def cmd_team_join_into(args) -> tuple:
     with the six digits to read on a call. It needs no project of theirs. The folder must be new or empty. The app's
     alone for an agent, as every join is; a dry run checks the words and the folder and writes nothing, not even the
     folder."""
+    if team_mod.paused():
+        # before the app-only line: this branch skips the command table (idg-luxb)
+        raise cli.Refused(i18n.t("team.paused"), code="paused")
     refusal = changes_mod.app_only(args)
     if refusal and not args.dry_run and not changes_mod.ALL_OPS:
         raise cli.Refused(refusal, code="app_only")
@@ -10596,6 +10600,20 @@ COMMANDS = {("cases", None): cmd_cases, ("statements", None): cmd_statements,
             ("agents", "seen"): cmd_agents_seen,
             # Working together's comments and review (wtreview, 8 November 2026, see review.py)
             **review_mod.COMMANDS}
+
+
+def unless_paused(run):
+    """A `team` command that says the pause's line and does nothing while Working together is paused (idg-luxb, 21
+    December 2026), before it reads its arguments or the project, the MCP server's team tools through it alike."""
+    def paused_run(p, args) -> tuple:
+        if team_mod.paused():
+            raise cli.Refused(i18n.t("team.paused"))
+        return run(p, args)
+    paused_run.__name__, paused_run.__doc__ = run.__name__, run.__doc__
+    return paused_run
+
+
+COMMANDS = {key: unless_paused(run) if key[0] == "team" else run for key, run in COMMANDS.items()}
 
 
 def case_hit(hit: dict, r: dict, go: dict, named: str, cases: dict, p, board: str | None) -> None:
