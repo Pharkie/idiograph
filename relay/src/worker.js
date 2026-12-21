@@ -135,6 +135,13 @@ function starterLimit(value, fallback) {
 const enabled = (value) => ['on', '1', 'true'].includes(String(value || '').trim().toLowerCase());
 export const approvalOn = (env) => enabled(env?.APPROVAL);
 
+/* Working together is paused (Adam, 21 December 2026, idg-luxb): with the var PAUSED set to "on", "1" or "true", every
+   route but the operator's answers 503 `paused` with the line below, new projects, existing ones, requests, invites
+   and sockets alike. Nothing a Durable Object holds is touched, and unset it behaves as before: to undo, remove the
+   var from wrangler.jsonc and deploy. */
+export const pausedOn = (env) => enabled(env?.PAUSED);
+const PAUSED_LINE = 'Working together is paused. Please contact me for details.';
+
 const PREFIX = '/relay/v1';
 // live sockets one device keeps open on a project: two or three Idiographs on one computer share its key
 const SOCKETS_A_DEVICE = 3;
@@ -491,6 +498,8 @@ export default {
     const url = new URL(request.url);
     if (!url.pathname.startsWith(PREFIX + '/')) return refuse(404, 'not here');
     const parts = url.pathname.slice(PREFIX.length + 1).split('/');
+    // paused: everything but the operator's own routes is refused here, before any Durable Object or R2 is touched
+    if (pausedOn(env) && parts[0] !== 'operator') return refuse(503, 'paused', { message: PAUSED_LINE });
     try {
       if (parts.length === 1 && parts[0] === 'projects') {
         return request.method === 'POST' ? await makeProject(request, env) : refuse(405, 'method');

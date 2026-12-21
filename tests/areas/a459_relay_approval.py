@@ -131,11 +131,12 @@ def test_relay_approval(scratch: Path):
     short = start(scratch, node, folder, "--approval", "on", requestKeepDays=0.00005)
     # the reply email is kept 30 days after a decision, then blanked: here about three seconds
     mail = start(scratch, node, folder, "--approval", "on", emailKeepDays=0.00004)
+    paused = start(scratch, node, folder, "--approval", "on", "--paused", "on")
     guarded = start(scratch, node, folder, "--approval", "on", "--require-request-key", "on",
                     "--starts-per-device", "2", "--projects-per-device", "1", "--request-state-limit", "3",
                     requestsWaiting=2, requestsPerIpv6Block=1)
     try:
-        for child, said, ready, _url in (on, off, short, mail, guarded):
+        for child, said, ready, _url in (on, off, short, mail, guarded, paused):
             if not ready.wait(60):
                 return check("459: the relay starts on this computer", False, " | ".join(said[-10:]))
         relay_side(on[3])
@@ -146,12 +147,82 @@ def test_relay_approval(scratch: Path):
         request_and_start_guards(guarded[3])
         revoke_and_delete(on[3])
         revoke_delete_stub(node)
+        paused_side(paused[3], off[3])
     finally:
+        stop(paused[0])
         stop(on[0])
         stop(off[0])
         stop(short[0])
         stop(mail[0])
         stop(guarded[0])
+
+
+PAUSED_LINE = "Working together is paused. Please contact me for details."
+
+
+def paused_side(url: str, open_url: str) -> None:
+    """The relay with the var PAUSED on (idg-luxb): a route of each kind is refused 503 with the word `paused` and the
+    line, a socket upgrade too, the operator's routes still answer, and a relay with the var unset answers as before."""
+    import http.client
+    import socket
+    from urllib.parse import urlsplit
+    from .a342_relay import KEY
+    parts = urlsplit(url)
+    some = "a" * 32
+
+    def call(base: str, method: str, route: str, body: bytes = b"{}", **headers):
+        at = urlsplit(base)
+        conn = http.client.HTTPConnection(at.hostname, at.port, timeout=30)
+        try:
+            conn.request(method, at.path + route, body=body if method != "GET" else None, headers=headers)
+            answer = conn.getresponse()
+            raw = answer.read()
+            try:
+                return answer.status, json.loads(raw or b"{}")
+            except ValueError:
+                return answer.status, {"raw": raw[:200].decode("utf-8", "replace")}
+        finally:
+            conn.close()
+
+    routes = [("POST", "/projects"), ("GET", "/projects"), ("POST", "/requests"), ("GET", f"/requests/{some}"),
+              ("POST", f"/invites/{some}"), ("GET", f"/invites/{some}"), ("PUT", f"/p/{some}/devices"),
+              ("POST", f"/p/{some}/messages"), ("GET", f"/p/{some}/messages"), ("POST", f"/p/{some}/seen"),
+              ("PUT", f"/p/{some}/blobs/{'b' * 20}"), ("GET", f"/p/{some}/blobs/{'b' * 20}")]
+    wrong = []
+    for method, route in routes:
+        got = call(url, method, route)
+        if got[0] != 503 or got[1].get("error") != "paused" or got[1].get("message") != PAUSED_LINE:
+            wrong.append((method, route, got))
+    check("459: paused, a route of each kind (new project, request, its state, invite, devices, messages, seen, blobs) "
+          "answers 503 `paused` with the line", not wrong, wrong)
+    # a socket upgrade is refused with the same 503, not upgraded
+    sock = socket.create_connection((parts.hostname, parts.port), timeout=30)
+    try:
+        sock.sendall((f"GET {parts.path}/p/{some}/live HTTP/1.1\r\nHost: {parts.hostname}:{parts.port}\r\n"
+                      "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                      "Sec-WebSocket-Version: 13\r\n\r\n").encode("ascii"))
+        reply = b""
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            reply += chunk
+    finally:
+        sock.close()
+    text = reply.decode("utf-8", "replace")
+    check("459: paused, a socket upgrade is refused 503 `paused` and never switched to a socket",
+          text.startswith("HTTP/1.1 503") and "101" not in text.split("\r\n", 1)[0] and '"paused"' in text
+          and PAUSED_LINE in text, text[:300])
+    # the operator's own routes keep answering, with the key and without it
+    seen = call(url, "GET", "/operator/usage", Authorization=f"Bearer {KEY}")
+    requests = call(url, "GET", "/operator/requests?state=waiting", Authorization=f"Bearer {KEY}")
+    nokey = call(url, "GET", "/operator/usage")
+    check("459: paused, the operator's routes still answer (usage, requests) and still refuse a call with no key",
+          seen[0] == 200 and "projects" in seen[1] and requests[0] == 200 and nokey[0] == 403
+          and nokey[1].get("error") == "operator", [seen, requests, nokey])
+    # and the same routes with the var unset are not paused
+    free = call(open_url, "GET", f"/requests/{some}")
+    check("459: with PAUSED unset the same route is not paused", free[1].get("error") != "paused", free)
 
 
 def relay_side(url: str) -> None:

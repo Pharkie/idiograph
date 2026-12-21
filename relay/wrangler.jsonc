@@ -17,7 +17,10 @@
   // with `--var JURISDICTION:` (empty)
   // the relay is open: anyone with the app starts a project, within the limits in src/worker.js (relayopen,
   // 18 November 2026)
-  "vars": { "JURISDICTION": "eu" },
+  // PAUSED "on": Working together is paused (idg-luxb, Adam, 21 December 2026). Every route but the operator's answers
+  // 503 `paused` with "Working together is paused. Please contact me for details."; no data is touched. To undo,
+  // remove PAUSED and deploy
+  "vars": { "JURISDICTION": "eu", "PAUSED": "on" },
   // one SQLite-backed Durable Object per project and per invite, and one counter for the whole relay (new projects
   // and invites a day, the ceilings), each made in JURISDICTION by the code (`namespace.jurisdiction("eu")`).
   // OPERATORS is the old relay's count for each operator code, kept bound for the first deploy step's worker and a
