@@ -45,4 +45,4 @@ The stages cannot run on a Mac, so only their dry-run path and the argument chec
 - The publisher: the certificate says SignPath Foundation, and `publisher` in `tauri.conf.json` says Adam Knowles, so no company-name restriction is set.
 - Origin verification asks for builds with no reused cache. The job caches pip, and downloads Rust and Tauri's CLI at run time.
 
-The action is pinned to `signpath/github-action-submit-signing-request@v3.2`. Move the pin by hand.
+The action is pinned to `signpath/github-action-submit-signing-request@v3.3`. Move the pin by hand.

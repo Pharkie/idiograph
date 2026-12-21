@@ -2,7 +2,9 @@
 # fingerprint (commit:file:rule:line). Each is an invented key in a test under tests/areas/, found by the red-team of
 # 17 December 2026 (redteam-public, "Classes tried that found nothing") and read again on 18 December: the RFC 6455
 # sample key, 0123456789abcdef, els-key-, oa-key-, wos-key-, pond-key-, zk-invented- and k-anthropic-347 strings and one
-# stub "rsign encrypted secret key". A finding not listed here fails the run. To add a fixture, add its fingerprint,
+# stub "rsign encrypted secret key", and the invented wrong operator key wrong-key-0123456789abcdef of area 459's
+# Relay approval tests (since 21 December the config's allowlist lets that exact value through in tests/areas/*.py,
+# so the next line that uses it needs no fingerprint). A finding not listed here fails the run. To add a fixture, add its fingerprint,
 # which the failing run prints, and say in a comment what it is.
 32682042d1e656566f60276a25b057cb0337fa7f:tests/areas/a399_names_add.py:generic-api-key:369
 7c57a3802a880af2af25b4d4ae9f14aec749f40d:tests/areas/a459_relay_approval.py:generic-api-key:145
@@ -16,3 +18,6 @@
 8fde20f00ffc17122d1df6d2249255f46fb492d6:tests/areas/a347_ai_provider_page.py:generic-api-key:273
 9520678b7ede20c44cace98af3134a6899daa638:tests/areas/a459_relay_approval.py:generic-api-key:362
 fbeee43d423df469b9d5bf515b82a96e3f143331:tests/areas/a342_relay.py:generic-api-key:580
+# area 459 (idg-6r18, 21 December 2026): the invented wrong operator key wrong-key-0123456789abcdef, in a test of a refused call, twice
+9fbe26fc78252897825be47b59b026501e382a31:tests/areas/a459_relay_approval.py:generic-api-key:408
+9fbe26fc78252897825be47b59b026501e382a31:tests/areas/a459_relay_approval.py:generic-api-key:452

@@ -231,6 +231,15 @@ def test_outside_check():
     hit = [o for o in run.out if o.status == "FAIL"]
     check("498: a host beyond the known ones (relay.idiograph.app resolving) fails", len(hit) == 1 and "relay.idiograph.app" in hit[0].line(),
           [o.line() for o in hit])
+    fake = dns_fake({("relay.idiograph.app", "AAAA"): [("AAAA", "2001:db8::9")]})
+    run = run_of(oc, fake)
+    oc.check_dns(run)
+    hit = [o for o in run.out if o.status == "FAIL"]
+    check("498: a guessed host with an IPv6 address alone (an AAAA record, no A) fails", len(hit) == 1 and "relay.idiograph.app" in hit[0].line(),
+          [o.line() for o in hit])
+    asked_types = {(u.split("name=")[1].split("&")[0], u.split("type=")[1]) for _, u, *_ in fake.log if "dns-query" in u}
+    check("498: each of the 28 guesses is asked for A and for AAAA",
+          all((f"{g}.idiograph.app", t) in asked_types for g in oc.DNS_GUESSES for t in ("A", "AAAA")), sorted(asked_types)[:5])
     run = run_of(oc, dns_fake({("www.idiograph.app", "CNAME"): [("CNAME", "old-app.herokuapp.com.")]}))
     oc.check_dns(run)
     hit = [o for o in run.out if o.status == "FAIL"]
@@ -416,9 +425,9 @@ def test_outside_check():
     old = "c" * 40   # Dependabot pushed the branch again: the run's commit is no longer its tip nor in refs/pull/2/head
     rebased = dict(open_run, head_sha=old)
     o_branch = urllib.parse.quote(open_run["head_branch"], safe="")
-    open_pr = dict(closed_prs[0], number=2, state="open", head=dict(closed_prs[0]["head"], ref=open_run["head_branch"]))
-    fake = pr_fake([rebased], {f"main...{old}": "diverged", f"{o_branch}...{old}": "diverged",
-                               f"refs%2Fpull%2F2%2Fhead...{old}": "diverged"}, [open_pr])
+    open_pr = dict(closed_prs[0], number=2, state="open", created_at="2026-12-17T22:27:50Z", closed_at=None,
+                   head=dict(closed_prs[0]["head"], ref=open_run["head_branch"]))
+    fake = pr_fake([rebased], {f"main...{old}": "diverged", f"{o_branch}...{old}": "diverged"}, [open_pr])
     run = run_of(oc, fake)
     oc.check_runs(run)
     check("498: a commit a pull request's branch was pushed past (a Dependabot rebase) is let through",
@@ -434,6 +443,32 @@ def test_outside_check():
     run = run_of(oc, pr_fake([gone], {f"main...{orphan}": "diverged", f"adams-gone...{orphan}": None}, [other]))
     oc.check_runs(run)
     check("498: a pull request from another branch does not let it through", run.out[0].status == "FAIL", [o.line() for o in run.out])
+    # a branch name used again: only a pull request alive when the run was made lets it through (idg-0tzh)
+    def window(created_at, closed_at, run_at, state="closed"):
+        pr = dict(closed_prs[0], state=state, created_at=created_at, closed_at=closed_at,
+                  head=dict(closed_prs[0]["head"], ref="adams-gone"))
+        r = dict(gone, created_at=run_at)
+        run_ = run_of(oc, pr_fake([r], {f"main...{orphan}": "diverged", f"adams-gone...{orphan}": None}, [pr]))
+        oc.check_runs(run_)
+        return run_.out[0]
+
+    check("498: a run made while its pull request was open is let through",
+          window("2026-12-17T08:00:00Z", "2026-12-17T20:00:00Z", "2026-12-17T12:00:00Z").status == "ok")
+    check("498: a run made in the seconds before its pull request (the branch pushed first) is let through",
+          window("2026-12-17T08:00:00Z", "2026-12-17T20:00:00Z", "2026-12-17T07:59:30Z").status == "ok")
+    check("498: a run made in the minutes after its pull request closed is let through",
+          window("2026-12-17T08:00:00Z", "2026-12-17T20:00:00Z", "2026-12-17T20:05:00Z").status == "ok")
+    check("498: a run on a pull request still open is let through whatever its age",
+          window("2026-11-01T08:00:00Z", None, "2026-12-17T12:00:00Z", state="open").status == "ok")
+    late = window("2026-12-10T08:00:00Z", "2026-12-10T20:00:00Z", "2026-12-17T12:00:00Z")
+    check("498: a branch name used again a week after its pull request closed is not let through, and says so",
+          late.status == "FAIL" and "no pull request" in late.detail, late.line())
+    early = window("2026-12-18T08:00:00Z", None, "2026-12-17T12:00:00Z", state="open")
+    check("498: a run made before the pull request of the same branch name was opened fails", early.status == "FAIL", early.line())
+    check("498: a pull request with no readable date is UNCHECKED, not let through",
+          window("not a date", "2026-12-17T20:00:00Z", "2026-12-17T12:00:00Z").status == "UNCHECKED")
+    check("498: a run with no readable time is UNCHECKED",
+          window("2026-12-17T08:00:00Z", "2026-12-17T20:00:00Z", None).status == "UNCHECKED")
     run = run_of(oc, pr_fake([gone], {f"main...{orphan}": "diverged", f"adams-gone...{orphan}": None}, 500))
     oc.check_runs(run)
     check("498: a pull request lookup that cannot be answered is UNCHECKED, not a failure", run.out[0].status == "UNCHECKED",
@@ -685,10 +720,112 @@ def test_outside_check():
             ran = subprocess.run([real, "dir", str(logs), "--no-banner", "--config", str(oc.GITLEAKS_CONFIG), "--exit-code", "7",
                                   "--log-level", "error"], capture_output=True, text=True, encoding="utf-8")
             check("498: a made-up key in an Actions log still fails with the allowlist on", ran.returncode == 7, ran.stdout + ran.stderr)
+            # the invented wrong operator key of area 459, in a test of the suite: passed by the config alone, with an
+            # empty fixture list; the same value elsewhere, a longer one, and a real-looking key in a test still fail (idg-6r18)
+            invented_key = "wrong-key-" + "0123456789abcdef"
+
+            def scan_of(files):
+                repo = work / f"scan{len(list(work.glob('scan*')))}"
+                subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
+                for name, text in files.items():
+                    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                    (repo / name).write_text(text, encoding="utf-8")
+                subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True, env=env)
+                subprocess.run(["git", "-C", str(repo), "commit", "-qm", "s"], check=True, capture_output=True, env=env)
+                empty = work / "empty-ignore"
+                empty.write_text("", encoding="utf-8")
+                saved_ignore = oc.GITLEAKS_IGNORE
+                oc.GITLEAKS_IGNORE = empty
+                try:
+                    scanned = run_of(oc, FakeFetcher(oc, {}))
+                    oc.check_secrets(scanned, real, logs=False, source=str(repo))
+                finally:
+                    oc.GITLEAKS_IGNORE = saved_ignore
+                return scanned.out[0]
+
+            line = f'x = operator_post(url, route, key="{invented_key}")\n'
+            outcome = scan_of({"tests/areas/a900_new.py": line})
+            check("498: the invented wrong operator key in a test of the suite passes with no fingerprint listed",
+                  outcome.status == "ok", outcome.detail)
+            outcome = scan_of({"tests/areas/a900_new.py": line, "other/app.py": line})
+            check("498: the same value outside tests/areas fails", outcome.status == "FAIL" and "other/app.py" in outcome.detail, outcome.detail)
+            outcome = scan_of({"tests/areas/a900_new.py": f'x = call(key="{invented_key}ff")\n'})
+            check("498: a longer value that only starts like it fails, in a test file", outcome.status == "FAIL", outcome.detail)
+            outcome = scan_of({"tests/areas/a900_new.py": f'key = "{made_up}"\n' + line})
+            check("498: a real-looking key in a test file still fails, though the invented value beside it passes",
+                  outcome.status == "FAIL" and "1 finding" in outcome.detail and ":1 " in outcome.detail, outcome.detail)
+            outcome = scan_of({"tests/areas/sub/a900_new.py": line, "tests/other/b.py": line})
+            check("498: the allowlist's path is the suite's areas folder only, not a deeper one or a sibling",
+                  outcome.status == "FAIL" and "2 finding" in outcome.detail, outcome.detail)
         else:
             support.skip("498: the real gitleaks on a made-up key", "gitleaks is not installed here")
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+    # ── a deadline of its own, and an UNCHECKED that is heard of (idg-0tzh) ──
+    ticks = [100.0]
+    clocked = oc.Fetcher(pace=0, relay_pace=0, clock=lambda: ticks[0], sleep=lambda s_: None, deadline=60)
+    check("498: a fetcher has time left until its deadline, and an infinite amount with none",
+          clocked.remaining() == 60 and oc.Fetcher().remaining() == float("inf"))
+    ticks[0] = 161.0
+    late_answer = clocked.request("GET", "https://idiograph.app/.env", "web-paths")
+    check("498: past its deadline a fetcher makes no request: it says the time is up, and counts none",
+          late_answer.error == oc.TIME_UP and clocked.count == 0 and clocked.log == [], (late_answer.error, clocked.count))
+
+    class Hangs(FakeFetcher):
+        """A resolver and a host that never answer: each request costs 20 seconds of a clock that the deadline reads."""
+
+        def __init__(self, deadline):
+            super().__init__(oc, {})
+            self.t, self.deadline = 0.0, deadline
+
+        def remaining(self):
+            return self.deadline - self.t
+
+        def request(self, method, url, check_id, send=None, follow=False, token=""):
+            if self.remaining() <= 0:
+                return oc.Response(error=oc.TIME_UP, url=url)
+            self.count += 1
+            self.t += 20.0
+            return oc.Response(error="TimeoutError: timed out", url=url)
+
+    hung = Hangs(deadline=300)
+    run = run_of(oc, hung)
+    oc.check_dns(run)
+    oc.check_mail(run)
+    oc.run_asks(run, oc.asks("https://feedback.invalid"), {"web-paths", "dns"})
+    oc.check_runs(run)
+    check("498: a resolver that hangs ends the run at its deadline: 15 requests, the rest asked of nothing",
+          hung.count == 15 and hung.t == 300.0, (hung.count, hung.t))
+    web_hit = [o for o in run.out if o.cls == "web-paths"]
+    check("498: the web checks the deadline cut off are UNCHECKED with the reason, none a failure",
+          web_hit and all(o.status == "UNCHECKED" and oc.TIME_UP in o.detail for o in web_hit), [o.line() for o in web_hit[:2]])
+    check("498: with a hung resolver and the time up, every DNS, mail and repository check is UNCHECKED, none FAIL",
+          not any(o.status in ("FAIL", "BLOCKED") for o in run.out if o.cls in ("dns", "mail", "repo-runs")) and any(o.cls == "dns" for o in run.out),
+          [o.line() for o in run.out if o.status in ("FAIL", "BLOCKED")][:3])
+    check("498: a run cut off by its deadline exits 0 on a daily run, not a timed-out job", oc.report(run, io.StringIO()) == 0)
+    out = io.StringIO()
+    code = oc.report(run, out, unchecked_fails=True)
+    check("498: the Monday run counts an UNCHECKED as a failure: exit 1 and the last line says so",
+          code == 1 and "FAILED" in out.getvalue().splitlines()[-1] and "unchecked counts as failed" in out.getvalue().splitlines()[-1],
+          out.getvalue().splitlines()[-1])
+    clean = run_of(oc, FakeFetcher(oc, {}))
+    clean.add("dns", "c", "ok")
+    out = io.StringIO()
+    check("498: the Monday run with nothing UNCHECKED is clean, exit 0", oc.report(clean, out, unchecked_fails=True) == 0
+          and "CLEAN" in out.getvalue().splitlines()[-1], out.getvalue().splitlines()[-1])
+    with contextlib.redirect_stdout(io.StringIO()):
+        args_ok = oc.main(["--list", "--unchecked-fails", "--deadline", "30"])
+    check("498: --unchecked-fails and --deadline are options of the script", args_ok == 0)
+    check("498: the deadlines sit under their jobs' timeouts (daily 15 minutes, weekly 45)",
+          oc.DEADLINE_DAILY + oc.TIMEOUT < 15 * 60 and oc.DEADLINE_WEEKLY + oc.TIMEOUT < 45 * 60)
+    flow_text = (support.TOOL / ".github/workflows/outside-check.yml").read_text(encoding="utf-8")
+    weekly_job = flow_text[flow_text.index("  weekly:"):]
+    daily_job = flow_text[flow_text.index("  daily:"):flow_text.index("  weekly:")]
+    check("498: the weekly job runs every check with an UNCHECKED counted, the daily job does not",
+          "--weekly-scan --unchecked-fails" in weekly_job and "--unchecked-fails" not in daily_job)
+    check("498: the workflow's job timeouts are the ones the deadlines were set under",
+          "timeout-minutes: 15" in daily_job and "timeout-minutes: 45" in weekly_job)
 
     # ── the files of the outside check themselves ──
     flow = (support.TOOL / ".github/workflows/outside-check.yml").read_text(encoding="utf-8")
@@ -707,7 +844,7 @@ def test_outside_check():
     check("498: the gitleaks the workflow installs is the pinned version, its SHA-256 checked before it runs",
           version and version[1] == oc.GITLEAKS_VERSION and re.search(r'SHA256: "[0-9a-f]{64}"', flow)
           and flow.index("sha256sum -c") < flow.index("tar -xzf"))
-    check("498: the workflow runs the script and its secret scan", "packaging/outside_check.py --verbose" in flow and "--secrets-only" in flow)
+    check("498: the workflow runs the script and its secret scan", "packaging/outside_check.py --verbose" in flow and "--weekly-scan" in flow)
     try:
         conf = tomllib.loads(oc.GITLEAKS_CONFIG.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
@@ -715,9 +852,18 @@ def test_outside_check():
     check("498: the gitleaks config extends the default rules and allowlists three shapes",
           conf.get("extend", {}).get("useDefault") is True and len(conf.get("allowlists", [{}])[0].get("regexes", [])) == 3,
           conf)
+    narrow = [a for a in conf.get("allowlists", []) if a.get("paths")]
+    check("498: the one allowlist for an invented test value needs its path and its value together, and each is exact",
+          len(narrow) == 1 and narrow[0].get("condition") == "AND" and narrow[0].get("regexTarget") == "secret"
+          and len(narrow[0]["paths"]) == 1 and len(narrow[0]["regexes"]) == 1
+          and narrow[0]["paths"][0].startswith("^tests/areas/") and narrow[0]["paths"][0].endswith("$")
+          and narrow[0]["regexes"][0] == "^wrong-key-0123456789abcdef$", narrow)
     fixtures = [l for l in oc.GITLEAKS_IGNORE.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     check("498: the fixture list is fingerprints of tests only, a commit, a file under tests/areas, a rule and a line",
           fixtures and all(re.fullmatch(r"[0-9a-f]{40}:tests/areas/a\d+_\w+\.py:[\w-]+:\d+", l) for l in fixtures), fixtures)
+    check("498: the two wrong-key fixtures of 21 December (a459 lines 408 and 452 of 9fbe26fc) are listed",
+          all(f"9fbe26fc78252897825be47b59b026501e382a31:tests/areas/a459_relay_approval.py:generic-api-key:{n}" in fixtures
+              for n in (408, 452)), fixtures[-3:])
     doc = (support.TOOL / "docs/internals.md").read_text(encoding="utf-8")
     check("498: docs/internals.md has the section, 'The outside check'", "### The outside check" in doc
           and "packaging/outside_check.py" in doc and "outside-check.yml" in doc)

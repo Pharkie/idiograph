@@ -14,3 +14,15 @@ regexes = [
   '''pond-key-SECRET791''',
   '''zotero-write-token': '[0-9a-f]{32}''',
 ]
+
+# An invented value in a test, by exact value and place, so that the next test line that uses it does not fail the scan
+# a week after it lands (idg-6r18, idg-rn8m). Both must hold (condition = "AND"): the file is a test of the suite, and
+# the whole secret is the invented value and nothing longer or different. A real key in a test file does not match, nor
+# does the invented value anywhere else. A new invented value is built from parts in the test, or added here with a
+# comment, or its fingerprint to outside_check.gitleaksignore.
+[[allowlists]]
+description = "The invented wrong operator key of the Relay approval tests (area 459), in a test of the suite and nowhere else"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^tests/areas/[^/]+\.py$''']
+regexes = ['''^wrong-key-0123456789abcdef$''']

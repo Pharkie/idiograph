@@ -57,6 +57,9 @@ GITLEAKS_VERSION = "8.30.1"
 GITLEAKS_IGNORE = ROOT / "packaging" / "outside_check.gitleaksignore"
 GITLEAKS_CONFIG = ROOT / "packaging" / "outside_check.gitleaks.toml"
 RUN_WINDOW_HOURS = 26   # the daily run looks at the Actions runs made since the last one, with two hours to spare
+PR_SLACK_MINUTES = 10   # a run and its pull request are made seconds apart, in either order, and closed the same way
+DEADLINE_DAILY = 720    # seconds: the daily job's timeout-minutes is 15, and one request can still take TIMEOUT after this
+DEADLINE_WEEKLY = 2400  # seconds: the weekly job's timeout-minutes is 45
 
 # what the red-team found nothing in, as classes. Each is one thing a stranger tries.
 CLASSES = {
@@ -243,6 +246,9 @@ class Response:
         return ""
 
 
+TIME_UP = "the run's time is up"
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -263,11 +269,17 @@ class _FollowWithoutCredential(urllib.request.HTTPRedirectHandler):
 class Fetcher:
     """The only place a request leaves. Paced, one at a time, counted, and named in its User-Agent."""
 
-    def __init__(self, pace: float = PACE, relay_pace: float = PACE_RELAY, clock=time.monotonic, sleep=time.sleep):
+    def __init__(self, pace: float = PACE, relay_pace: float = PACE_RELAY, clock=time.monotonic, sleep=time.sleep,
+                 deadline: float = 0.0):
         self.pace, self.relay_pace, self.clock, self.sleep = pace, relay_pace, clock, sleep
         self.count = 0
         self.last = None
         self.log = []
+        self.deadline = clock() + deadline if deadline else 0.0   # the run's own end, in `clock`'s time; 0 is none
+
+    def remaining(self) -> float:
+        """Seconds left to the run's deadline (infinite when it has none)."""
+        return self.deadline - self.clock() if self.deadline else float("inf")
 
     def _wait(self, url: str) -> None:
         gap = self.relay_pace if "/relay/" in url else self.pace
@@ -277,6 +289,8 @@ class Fetcher:
                 self.sleep(late)
 
     def request(self, method: str, url: str, check_id: str, send=None, follow=False, token: str = "") -> Response:
+        if self.remaining() <= 0:
+            return Response(error=TIME_UP, url=url)   # nothing is asked after the deadline; each check says UNCHECKED
         self._wait(url)
         headers = {"User-Agent": f"idiograph-outside-check/{check_id} (+https://github.com/{REPO}; scheduled monitor)",
                    **(send or {})}
@@ -320,6 +334,13 @@ class Run:
     def add(self, cls, what, status, detail="", url=""):
         self.out.append(Outcome(cls, what, status, detail, url))
 
+    def remaining(self) -> float:
+        return getattr(self.f, "remaining", lambda: float("inf"))()
+
+    def late(self) -> bool:
+        """True once the run's deadline has passed: the checks left are UNCHECKED, never a job that timed out."""
+        return self.remaining() <= 0
+
     def asked(self, cls: str) -> bool:
         """False when the class has been stopped (a block), and a line says it was not asked."""
         return cls not in self.stopped
@@ -361,6 +382,9 @@ def run_asks(run: Run, table: list, classes: set) -> None:
             continue
         if not run.asked(ask.cls):
             run.add(ask.cls, ask.asks, "UNCHECKED", "not asked: the class was stopped by a block", ask.url)
+            continue
+        if run.late():
+            run.add(ask.cls, ask.asks, "UNCHECKED", f"not asked: {TIME_UP}", ask.url)
             continue
         response = run.f.request(ask.method, ask.url, ask.cls, send=ask.send)
         why = response.blocked()
@@ -453,15 +477,15 @@ def check_dns(run: Run) -> None:
     for guess in DNS_GUESSES:
         name = f"{guess}.idiograph.app"
         found = []
-        for rtype in ("A",):
+        for rtype in ("A", "AAAA"):   # a host with an IPv6 address alone is a host too
             got = ask(name, rtype)
             if got is not None:
                 found += [(t, d) for t, d in got[1] if t in ("A", "AAAA", "CNAME")]
         if found:
             run.add(cls, f"{name} does not exist", "FAIL", f"{name} answers {found[:3]}: a host beyond the known ones",
-                    f"dns:{name}/A")
-        elif name + " A" not in unanswered:
-            run.add(cls, f"{name} does not exist", "ok", "", f"dns:{name}/A")
+                    f"dns:{name}")
+        elif not any(u.startswith(name + " ") for u in unanswered):
+            run.add(cls, f"{name} does not exist", "ok", "", f"dns:{name}")
     response = run.f.request("GET", f"{CT}?domain=idiograph.app&include_subdomains=true&expand=dns_names", "dns")
     if response.status == 200:
         try:
@@ -677,19 +701,45 @@ def reachable(run: Run, sha: str, refs: list):
     return None if unsure else False
 
 
-def has_pull_request(run: Run, branch: str):
-    """True when a pull request of the repository, open, merged or closed, was made from `branch` (its commits were
-    offered in public), False when none was, None when the API could not say. GitHub empties a run's `pull_requests`
-    once its pull request is closed, and the repository deletes a branch on merge, so the run alone cannot say."""
+def pulls_from(run: Run, branch: str):
+    """The pull requests of the repository made from `branch`, in any state (a list of GitHub's own objects), or None
+    where the API could not say. GitHub empties a run's `pull_requests` once its pull request is closed, and the
+    repository deletes a branch on merge, so the run alone cannot say."""
     owner = REPO.split("/")[0]
-    got, problem = github(run, f"/repos/{REPO}/pulls?state=all&per_page=1&head={urllib.parse.quote(f'{owner}:{branch}', safe='')}",
+    got, problem = github(run, f"/repos/{REPO}/pulls?state=all&per_page=100&head={urllib.parse.quote(f'{owner}:{branch}', safe='')}",
                           "repo-runs")
     if problem:
         return None
     try:
-        return any((p.get("head") or {}).get("ref") == branch for p in got.json())
+        return [p for p in got.json() if (p.get("head") or {}).get("ref") == branch]
     except (ValueError, AttributeError, TypeError):
         return None
+
+
+def when(text) -> datetime.datetime | None:
+    try:
+        return datetime.datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def pull_covers(pulls, created_at) -> bool | None:
+    """True when one of `pulls` was alive when a run was made at `created_at` (from its creation to its closing or
+    merge, ten minutes either side), so its commits were offered in public. False when none was: a branch name reused
+    after its pull request ended is a new branch. None when the run's time, or a pull request's, cannot be read."""
+    at = when(created_at)
+    if pulls is None or at is None:
+        return None
+    slack = datetime.timedelta(minutes=PR_SLACK_MINUTES)
+    unreadable = False
+    for pr in pulls:
+        born = when(pr.get("created_at"))
+        ended = None if pr.get("closed_at") is None else when(pr.get("closed_at"))
+        if born is None or (pr.get("closed_at") is not None and ended is None):
+            unreadable = True
+        elif born - slack <= at and (ended is None or at <= ended + slack):
+            return True
+    return None if unreadable else False
 
 
 def check_runs(run: Run, hours: int = RUN_WINDOW_HOURS) -> None:
@@ -713,7 +763,7 @@ def check_runs(run: Run, hours: int = RUN_WINDOW_HOURS) -> None:
             shas.setdefault(sha, r)
     bad = []
     unsure = 0
-    prs = {}   # branch -> has_pull_request, asked once a branch
+    prs = {}   # branch -> its pull requests, asked once a branch
     for sha, r in shas.items():
         if sha.startswith(KNOWN_ORPHANS):
             continue
@@ -727,16 +777,17 @@ def check_runs(run: Run, hours: int = RUN_WINDOW_HOURS) -> None:
         if not held and branch and branch != default:
             # a pull request's branch, merged, closed or pushed again (a Dependabot rebase): offered in public
             if branch not in prs:
-                prs[branch] = has_pull_request(run, branch)
-            if prs[branch]:
+                prs[branch] = pulls_from(run, branch)
+            covered = pull_covers(prs[branch], r.get("created_at"))
+            if covered:
                 continue
-            if prs[branch] is None:
+            if covered is None:
                 held = None
         if held is None:
             unsure += 1
         elif not held:
             bad.append(f"run {r.get('id')} on {sha[:10]} (branch {r.get('head_branch')!r}, {r.get('created_at')}) "
-                       "is held by no public ref and no pull request was made from its branch")
+                       "is held by no public ref and no pull request, open when it ran, was made from its branch")
     total = data.get("total_count", len(runs)) if isinstance(data, dict) else len(runs)
     if bad:
         run.add(cls, "no run on a commit no ref holds", "FAIL", "; ".join(bad[:5]) + ("" if len(bad) <= 5 else f"; and {len(bad) - 5} more"),
@@ -769,10 +820,14 @@ def check_secrets(run: Run, gitleaks: str = "gitleaks", logs: bool = True, sourc
         mirror = work / "mirror.git"
         if not source:
             run.f.count += 3   # a clone is a few requests to github.com
+        if run.late():
+            run.add(cls, "the scan", "UNCHECKED", f"not run: {TIME_UP}", REPO)
+            return
         cloned = subprocess.run(
             ["git", "-c", f"http.userAgent=idiograph-outside-check/secrets (+https://github.com/{REPO}; scheduled monitor)",
              "clone", "--mirror", "-q", source or f"https://github.com/{REPO}.git", str(mirror)],
-            capture_output=True, text=True, encoding="utf-8", env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=600)
+            capture_output=True, text=True, encoding="utf-8", env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            timeout=max(1, min(600, run.remaining())))
         if cloned.returncode:
             run.add(cls, "the mirror", "UNCHECKED", f"the anonymous clone failed: {cloned.stderr.strip()[:200]}", REPO)
             return
@@ -786,11 +841,14 @@ def check_secrets(run: Run, gitleaks: str = "gitleaks", logs: bool = True, sourc
             if any(folder.iterdir()):
                 scans.append(("the week's Actions logs", ["dir", str(folder)]))
         for what, args in scans:
+            if run.late():
+                run.add(cls, what, "UNCHECKED", f"not scanned: {TIME_UP}", "gitleaks")
+                continue
             report = work / "report.json"
             ran = subprocess.run([gitleaks, args[0], *args[1:], "--no-banner", "--redact", "--config", str(GITLEAKS_CONFIG),
                                   "--gitleaks-ignore-path", str(GITLEAKS_IGNORE), "--report-format", "json",
                                   "--report-path", str(report), "--exit-code", "7", "--log-level", "error"],
-                                 capture_output=True, text=True, encoding="utf-8", timeout=900)
+                                 capture_output=True, text=True, encoding="utf-8", timeout=max(1, min(900, run.remaining())))
             if ran.returncode == 0:
                 run.add(cls, what, "ok", "no finding beyond the known fixtures", "gitleaks")
             elif ran.returncode == 7:
@@ -805,7 +863,9 @@ def check_secrets(run: Run, gitleaks: str = "gitleaks", logs: bool = True, sourc
             else:
                 run.add(cls, what, "FAIL", f"gitleaks failed to run, exit {ran.returncode}: {ran.stderr.strip()[:200]}", "gitleaks")
     except subprocess.TimeoutExpired as err:
-        run.add(cls, "the scan", "FAIL", f"timed out after {err.timeout:.0f} s: {Path(str(err.cmd[0])).name}", "gitleaks")
+        # a scan that outran the run's own deadline is a scan not done, not a leak; one that outran its own limit is a failure
+        run.add(cls, "the scan", "UNCHECKED" if run.late() else "FAIL",
+                f"timed out after {err.timeout:.0f} s: {Path(str(err.cmd[0])).name}", "gitleaks")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -871,7 +931,10 @@ def run_checks(run: Run, classes: set, feedback: str, fix_runs: int = RUN_WINDOW
         check_secrets(run)
 
 
-def report(run: Run, out=sys.stdout, verbose: bool = False) -> int:
+def report(run: Run, out=sys.stdout, verbose: bool = False, unchecked_fails: bool = False) -> int:
+    """Prints the run and returns its exit code. An UNCHECKED never fails a run on its own (a third party's outage is not
+    a change in the estate), so a class that stays UNCHECKED would never be heard of: the weekly run passes
+    `unchecked_fails`, and one UNCHECKED on a Monday fails it, so the email comes once a week at most."""
     failed = [o for o in run.out if o.status in ("FAIL", "BLOCKED")]
     unchecked = [o for o in run.out if o.status == "UNCHECKED"]
     for o in (run.out if verbose else failed + unchecked):
@@ -880,10 +943,12 @@ def report(run: Run, out=sys.stdout, verbose: bool = False) -> int:
     for o in run.out:
         counts[o.cls] = counts.get(o.cls, 0) + 1
     print("by class: " + ", ".join(f"{c} {n}" for c, n in sorted(counts.items())), file=out)
-    verdict = "FAILED" if failed else "CLEAN"
+    fails = bool(failed) or (unchecked_fails and bool(unchecked))
+    verdict = "FAILED" if fails else "CLEAN"
+    counted = " (unchecked counts as failed on this run)" if unchecked_fails else ""
     print(f"OUTSIDE CHECK: {verdict} checks={len(run.out)} failed={len(failed)} unchecked={len(unchecked)} "
-          f"requests={run.f.count}", file=out)
-    return 1 if failed else 0
+          f"requests={run.f.count}{counted}", file=out)
+    return 1 if fails else 0
 
 
 def main(argv=None) -> int:
@@ -893,6 +958,11 @@ def main(argv=None) -> int:
     ap.add_argument("--weekly-scan", action="store_true", help="also run the weekly secret scan (gitleaks)")
     ap.add_argument("--secrets-only", action="store_true", help="the weekly scan alone")
     ap.add_argument("-v", "--verbose", action="store_true", help="print every check, not only the ones that did not pass")
+    ap.add_argument("--unchecked-fails", action="store_true",
+                    help="count a check that stayed UNCHECKED as a failure (the weekly run, so that a class unseen for a week is heard of)")
+    ap.add_argument("--deadline", type=float, default=0.0,
+                    help="seconds the whole run may take, after which what is left is UNCHECKED "
+                         f"(default {DEADLINE_DAILY}, or {DEADLINE_WEEKLY} with the weekly scan)")
     ap.add_argument("--hours", type=int, default=RUN_WINDOW_HOURS, help="the window of Actions runs to look at")
     ap.add_argument("--prove-failure", action="store_true",
                     help="fail on purpose, to see that GitHub's failure email arrives (a workflow_dispatch input)")
@@ -906,13 +976,14 @@ def main(argv=None) -> int:
             print(f"[{a.cls}] {a.asks}: {a.url} expects {a.expects()} (from {a.source})")
         return 0
     classes = {"secrets"} if args.secrets_only else classes_for(args.only, args.weekly_scan)
-    run = Run(Fetcher(), token=os.environ.get("GITHUB_TOKEN", ""))
+    weekly = args.secrets_only or args.weekly_scan
+    run = Run(Fetcher(deadline=args.deadline or (DEADLINE_WEEKLY if weekly else DEADLINE_DAILY)), token=os.environ.get("GITHUB_TOKEN", ""))
     if "web-auth" in classes and not feedback:
         run.add("web-auth", "the feedback host", "FAIL", "family/server.py no longer names the feedback collector", "family/server.py")
     run_checks(run, classes, feedback, args.hours)
     if args.prove_failure:
         run.add("prove-failure", "a failure on purpose", "FAIL", "this run was started with prove_failure to see GitHub's email", "workflow_dispatch")
-    return report(run, verbose=args.verbose)
+    return report(run, verbose=args.verbose, unchecked_fails=args.unchecked_fails)
 
 
 if __name__ == "__main__":
