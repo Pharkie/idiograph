@@ -5350,7 +5350,7 @@ included, and `--root` makes `projects` that one folder for one run without writ
 | `sift_email` | The email Unpaywall asks of Sift's Find open-access PDFs, empty by default, given once under Sift in Settings and saved by `/api/sift`'s `email`, `save_sift_email`, every other setting as it was. |
 | `zotero` | The Zotero library Sift's sync goes to, `{"library": "user", "group_id": ""}` by default, `library` `user` for his own, the key's owner's, which the sync reads from the key's own record, or `group` for a group's by `group_id`, digits alone, a `user_id` an older config holds passed over, written by Settings' Save through `sift_zotero.clean_settings`. Never the key, which is in the keychain under `ZOTERO_API_KEY`. |
 | `quit_when_closed` | Quit Idiograph a few minutes after its last tab closes, the tick at the end of General, on for a new install, so a file without it reads on (16 October). `idle_quit` reads it at every look, so a Save holds at once, and off the server runs until Quit. |
-| `feedback_url` | Written by hand alone: an http or https address that takes the place of `FEEDBACK_URL` for Send feedback on this machine. |
+| `feedback_url` | Written by hand alone: an http or https address that takes the place of `FEEDBACK_URL` for Send feedback on this machine. It is then the only address asked: the one fallback to `OLD_FEEDBACK_URL` belongs to `FEEDBACK_URL`. |
 
 **The recent list.** `state.json` beside the app, `{"recent": [...]}`, newest first and eight at
 most, each entry the workbook's `path` from the repo root, or from the app's folder in a downloaded copy, its `name`, the `case` by its pseudonym,

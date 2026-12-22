@@ -168,7 +168,7 @@ def test_feedback(scratch):
     server_mod.FEEDBACK_URL = ""
     try:
         check("136, updated 15 October (146): the app carries a version, and the collector's address is the deployed Worker's",
-              bool(re.fullmatch(r"\d+\.\d+\.\d+", server_mod.VERSION)) and kept[5] == "https://idiograph-feedback.adam-e56.workers.dev/v1/feedback"
+              bool(re.fullmatch(r"\d+\.\d+\.\d+", server_mod.VERSION)) and kept[5] == "https://idiograph.app/v1/feedback"
               and server_mod.FEEDBACK_TIMEOUT == 15
               and server_mod.FEEDBACK_MAX == 8192 and "\nFEEDBACK_SEND = ai_mod.http_call\n" in inspect.getsource(server_mod)
               and server_mod.ROUTES.get("/api/feedback") is server_mod.api_feedback and "/api/feedback" in server_mod.POST_ONLY)
@@ -233,10 +233,13 @@ def test_feedback(scratch):
               outcomes[0] == {"error": "The note could not be sent just now (HTTP 503). Try again later.", "status": 502}
               and outcomes[1] == {"error": "The note could not be sent just now (HTTP 404). Try again later.", "status": 502},
               str(outcomes[:2]))
-        check("136: one out of reach, or a transport that throws, is one line too, and a 2xx with no id still counts as sent",
-              outcomes[2] == outcomes[3] == {"error": "The note could not be sent. Check the connection and try again.",
-                                             "status": 502}
-              and outcomes[4] == {"sent": True, "id": None}, str(outcomes[2:]))
+        unsent = {"error": "The note could not be sent. Check the connection and try again.", "status": 502}
+        check("136: one out of reach, a transport that throws, or a 2xx that is not the collector's is one line too",
+              outcomes[2] == outcomes[3] == outcomes[4] == unsent, str(outcomes[2:]))
+        answers[:] = [(200, '{"ok": true}'), (200, "<!doctype html><p>Blocked</p>"), (200, '{"ok": false}')]
+        outcomes = [server_mod.api_feedback({"text": "A note"}) for _ in range(3)]
+        check("136: a feedback_url written by hand says sent only on the collector's own ok, with or without an id",
+              outcomes == [{"sent": True, "id": None}, unsent, unsent], str(outcomes))
         before = len(calls)
         long = server_mod.api_feedback({"text": "word " * 2000})
         check("136: a note over the collector's 8 KB is stopped before it goes, in one line",
@@ -248,6 +251,59 @@ def test_feedback(scratch):
         check("136: Save in Settings keeps a feedback_url written by hand and never adds one",
               kept_url and "feedback_url" not in json.loads(off_cfg.read_text(encoding="utf-8")))
         server_mod.CONFIG_PATH = on_cfg
+
+        # the new address on idiograph.app, and the first one tried once when it is not yet the collector
+        server_mod.CONFIG_PATH = off_cfg
+        server_mod.FEEDBACK_URL = kept[5]
+        old = getattr(server_mod, "OLD_FEEDBACK_URL", "")
+        stored = (200, '{"ok": true, "id": 9}')
+
+        def tried(*steps):
+            answers[:] = list(steps)
+            del calls[:]
+            got = server_mod.api_feedback({"text": "A note"})
+            return got, [c["url"] for c in calls], calls
+
+        fell = [tried(step, stored) for step in ((404, ""), (405, ""), (200, "<!doctype html><p>A page</p>"),
+                                                 (200, '{"ok": false}'), (200, "[1]"))]
+        check("136: an address on idiograph.app that answers as the site does, a 404, a 405 or a page, sends the same "
+              "note once to the first workers.dev address",
+              old == "https://idiograph-feedback.adam-e56.workers.dev/v1/feedback"
+              and all(got == {"sent": True, "id": 9} and urls == [kept[5], old] and made[0]["payload"] == made[1]["payload"]
+                      for got, urls, made in fell), str([(g, u) for g, u, _ in fell]))
+        only = [tried(step, stored)[:2] for step in (stored, (429, ""), (413, ""), (400, ""), (403, ""), (500, ""),
+                                                     (503, ""), (0, ""), OSError("down"))]
+        check("136: a stored note, a refusal, 429 among them, and a send with no answer go to the new address alone, "
+              "never twice", old != "" and all(urls == [kept[5]] for _, urls in only) and only[0][0] == {"sent": True, "id": 9},
+              str(only))
+        both = tried((404, ""), (404, ""), stored)[:2]
+        check("136: the first address is tried once and no more", both[1] == [kept[5], old]
+              and both[0].get("status") == 502 and "HTTP 404" in both[0].get("error", ""), str(both))
+        full = tried((429, ""))[0]
+        send_js = app.split("function sendFeedback(", 1)[1].split("\n}", 1)[0]
+        check("136: over the limit the line says so plainly with no status number, and the page empties the box only "
+              "after a note has gone",
+              full == {"error": "This note did not go: too many have been sent for now. It is still in the box, so "
+                                "try again later.", "status": 429}
+              and send_js.count("$('feedback-text').value = '';") == 1
+              and send_js.index("await api(") < send_js.index("$('feedback-text').value = '';") < send_js.index("} catch"),
+              str(full))
+        page = (200, "<!doctype html><p>Blocked</p>")
+        walled = [tried(first, page)[:2] for first in (page, (404, ""), (405, ""))]
+        check("136: where the last address answers with a page too, the note is not said to be sent",
+              all(got == unsent and urls == [kept[5], old] for got, urls in walled), str(walled))
+        server_mod.FEEDBACK_URL = "https://fork.example/v1/feedback"
+        fork = [tried(step, stored)[:2] for step in ((404, ""), (405, ""), page)]
+        check("136: a copy built with its own address never sends a note to ours",
+              all(urls == ["https://fork.example/v1/feedback"] and got.get("status") == 502 for got, urls in fork),
+              str(fork))
+        server_mod.FEEDBACK_URL = kept[5]
+        server_mod.CONFIG_PATH = on_cfg
+        own = tried((404, ""), stored)[1]
+        check("136: a feedback_url written by hand is the one address asked, whatever it answers",
+              own == [url] and kept[5] != url and old != "", str(own))
+        server_mod.FEEDBACK_URL = ""
+        answers[:] = []
 
         # over HTTP: a POST sends, a GET never does
         httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server_mod.Handler)
@@ -320,6 +376,19 @@ def test_feedback(scratch):
           and "id       INTEGER PRIMARY KEY" in schema
           and "CREATE INDEX IF NOT EXISTS notes_by_sender ON notes (ip_hash, at);" in schema
           and "CREATE INDEX IF NOT EXISTS notes_by_date ON notes (at);" in schema, str(cols))
+    conf = (folder / "wrangler.toml").read_text(encoding="utf-8")
+    live = "\n".join(line for line in conf.splitlines() if not line.lstrip().startswith("#"))
+    check("136: the Worker answers the one path on idiograph.app, keeps workers.dev on, and routes no admin path there",
+          re.findall(r'pattern = "([^"]*)"', live) == ["idiograph.app/v1/feedback"]
+          and "workers_dev = true" in live and live.index("routes") < live.index("[[d1_databases]]"), live)
+    setup = steps.split("## Setting it up, once", 1)[1].split("## Trying it", 1)[0]
+    first_deploy = setup.split("\n7. ", 1)[1].split("\n8. ", 1)[0]
+    check("136: the step that first deploys someone's own copy says to remove or change the routes lines first",
+          "before your first deploy" in first_deploy.lower() and "`routes`" in first_deploy
+          and "wrangler.toml" in first_deploy, first_deploy)
+    before = steps.split("## Deploying the route", 1)[-1].split("### Checking it", 1)[0]
+    check("136: before the deploy, the zone's Remove visitor IP headers transform is checked off, and why",
+          "Remove visitor IP headers" in before and "CF-Connecting-IP" in before, before[:300])
     check("136: the Worker allows no CORS, sets no cookie and counts nothing but the notes",
           "access-control" not in worker.lower() and "cookie" not in worker.split("*/", 1)[1].lower()
           and "analytics" not in worker.split("*/", 1)[1].lower()

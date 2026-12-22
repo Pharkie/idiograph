@@ -191,8 +191,11 @@ try {
   })), ids);
   const during = await drag({ x: A.x + A.w / 2, y: A.y + 12 }, { x: T.x + T.w * 0.12, y: T.y + T.h * 0.5 + 12 },
     async () => {
+      // finished and drawn: a slide is over by the clock before the frame that draws its end, which a slow machine
+      // takes late, so no frame is left to come either (idg-823c)
       await until('the row’s slides finished before release', () => TH.drag?.nudgeOffset && TH.drag.shownOffset?.done
-        && [...TH.drag.slides.values()].every((s) => thWayAt(s, performance.now()).done));
+        && [...TH.drag.slides.values()].every((s) => thWayAt(s, performance.now()).done)
+        && !TH.drag.next && !TH.drag.step && !TH.drag.raf);
       return { displayed: await displayed(), parent: await p.evaluate((k) => thParents(TH.v)[k], other) };
     });
   const after = await state(SUB);

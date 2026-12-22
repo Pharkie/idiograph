@@ -5,9 +5,14 @@
 What is checked, on the demo made a project: with a board on the canvas, an agent's `board duplicate`, `board fresh`
 and `board new` leave it there and leave the Current board as it was, and with `--show` the new board is the one on the
 canvas; the same for `gets duplicate` and `gets fresh`; MCP's `show` does what `--show` does; the page's own New board
-and Duplicate, PETs and GETs, still open the new board; and a dry run still writes nothing."""
+and Duplicate, PETs and GETs, still open the new board; and a dry run still writes nothing. Each import an agent can
+make, `qdpx --pets` and MCP's `import_qdpx` (PETs, GETs, LPETs, LGETs and a thematic analysis's Themes, from a .qdpx
+the check exports from a demo), `board import` and `gets import`, leaves every open board on the canvas and puts the
+imported one there with `--show` (MCP `show`)."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import shutil
@@ -15,6 +20,158 @@ from pathlib import Path
 
 from .support import check
 from . import support
+
+
+AGENTS = {"allowed": True, "at": "2026-12-22T09:00:00+00:00"}
+
+
+def boards_on_disk(root: Path) -> dict:
+    """Every file of boards under a project, by its path from the root: the board on its canvas, its Current board
+    and each board's id."""
+    found = {}
+    for path in sorted(root.rglob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("boards"), list):
+            found[path.relative_to(root).as_posix()] = (str(data.get("current")), data.get("chosen"),
+                                                       [str(b.get("id")) for b in data["boards"]])
+    return found
+
+
+def kind_of(name: str) -> str:
+    """What the boards in a file are."""
+    if name == "idiograph-gets.json":
+        return "GETs"
+    if name == "idiograph-lgets.json":
+        return "LGETs"
+    return "LPETs" if name.endswith(".lpets.json") else "PETs"
+
+
+def canvases_check(label: str, before: dict, after: dict, kinds: set, show: bool, err: str = ""):
+    """Every kind named gained a board, and with `show` it is the board on the canvas of each file that gained one;
+    without it every file keeps the board that was on its canvas and its Current board (a new file opens on its own
+    empty Board 1, never the imported board)."""
+    grew, wrong = set(), []
+    for name, (current, chosen, ids) in after.items():
+        was_current, was_chosen, was_ids = before.get(name, ("", None, []))
+        new = [i for i in ids if i not in was_ids]
+        if name not in before and len(new) > 1:
+            new = new[1:]  # Board 1, the empty one an open offers, seeded beside the imported board
+        if not new:
+            if current != was_current and name in before:
+                wrong.append(f"{name} moved to {current} with no board added")
+            continue
+        grew.add(kind_of(name))
+        if show:
+            if current != new[-1]:
+                wrong.append(f"{name} has {current} on the canvas, not the imported {new[-1]}")
+        elif current in new or (name in before and (current != was_current or chosen != was_chosen)):
+            wrong.append(f"{name} was on {was_current} and is on {current}, Current {was_chosen} now {chosen}")
+    check(label, grew >= kinds and not wrong and not [n for n in before if n not in after],
+          f"{err} grew {sorted(grew)} {wrong}"[:600])
+
+
+def imports_leave_canvas(base: Path, config_file: Path):
+    """Each import an agent can make, on a project whose researcher has boards open."""
+    import cli
+    import make_demo
+    import mcp_server
+
+    def project(name: str, demo: Path) -> Path:
+        root = base / name
+        shutil.rmtree(root, ignore_errors=True)
+        (root / "Imports").mkdir(parents=True)
+        held = json.loads((demo / "idiograph-project.json").read_text(encoding="utf-8"))
+        held["agents"] = AGENTS
+        (root / "idiograph-project.json").write_text(json.dumps(held), encoding="utf-8")
+        make_demo.fill(demo / "pristine", root)
+        return root
+
+    def run(root: Path, *args):
+        code, out, err = cli.run(["--config", str(config_file), "--root", str(root), "--json", *args,
+                                  "--tool", "Claude Code"])
+        return code, (support.plain(json.loads(out)) if out.strip() else {}), err + (out if code else "")
+
+    # ── a .qdpx of each demo. Brought in once into a new project, the researcher has boards open (a demo's own folders
+    # are not numbered, so an import cannot join them). IPA makes PETs and GETs, brought in again as a second
+    # interview of the same participants, who have PETs open. The longitudinal demo makes PETs, LPETs and LGETs and
+    # thematic analysis Themes, brought in again as other participants, the project's LGETs or Themes board open
+    # (a joining interview makes no LPETs, LGETs or Themes draft, idg-x9vr).
+    demo = support.source("demo")
+    for label, source, kinds in (("IPA", demo, {"PETs", "GETs"}), ("longitudinal", demo / "lipa", {"PETs", "LPETs", "LGETs"}),
+                                 ("thematic analysis", demo / "ta", {"GETs"})):
+        package = base / f"{label}.qdpx"
+        code, _, err = run(project(f"{label} out", source), "project", "export-qdpx", "--to", str(package))
+        check(f"454: the {label} demo goes out as a .qdpx", code == 0 and package.is_file(), err)
+        held = json.loads((source / "idiograph-project.json").read_text(encoding="utf-8"))
+        opened = base / f"{label} open"
+        shutil.rmtree(opened, ignore_errors=True)
+        (opened / "Imports").mkdir(parents=True)
+        (opened / "idiograph-project.json").write_text(json.dumps(
+            {k: held[k] for k in ("name", "method", "timepoints") if k in held} | {"agents": AGENTS}), encoding="utf-8")
+        shutil.copy2(package, opened / "Imports" / "trip.qdpx")
+        code, dry, err = run(opened, "qdpx", "Imports/trip.qdpx", "--dry-run")
+
+        def rows(again: bool) -> list[dict]:
+            out, others = [], {}
+            for s in dry.get("sources") or []:
+                who, _, sheet = s["name"].partition(" - ")
+                row = {"source": s["source"], "pseudonym": who, "interview": "Again" if again else "First"}
+                if label == "longitudinal":
+                    tp = sheet if sheet[:1] == "T" and sheet[1:].isdigit() else "T1"
+                    row.update(timepoint=tp, interview=f"{row['interview']} {tp[1:]}")
+                if again and label != "IPA":
+                    others.setdefault(who, ("Wren", "Hazel", "Sorrel", "Ash")[len(others)])
+                    row["pseudonym"] = others[who]
+                out.append(row)
+            return out
+
+        def spec(again: bool) -> str:
+            return ",".join(f"{r['source']}={r['pseudonym']}::{r.get('timepoint', '')}:{r['interview']}" for r in rows(again))
+
+        code, _, err = run(opened, "qdpx", "Imports/trip.qdpx", "--sources", spec(False), "--pets", "--show", "--note", "First")
+        check(f"454: the {label} demo comes into a new project, whose boards are then open",
+              code == 0 and boards_on_disk(opened), err)
+        for way, show in (("qdpx", False), ("qdpx --show", True), ("MCP import_qdpx", False),
+                          ("MCP import_qdpx with show", True)):
+            root = base / f"{label} in"
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.copytree(opened, root)
+            before = boards_on_disk(root)
+            if way.startswith("MCP"):
+                mcp = mcp_server.Server(root=str(root), config=str(config_file))
+                res = mcp.call(mcp.by_name["import_qdpx"], {"file": "Imports/trip.qdpx", "sources": rows(True),
+                                                            "pets": True, "request": "Bring it in",
+                                                            **({"show": True} if show else {})})
+                code, err = int(bool(res.get("isError"))), json.dumps(res)[:300]
+            else:
+                code, _, err = run(root, "qdpx", "Imports/trip.qdpx", "--sources", spec(True), "--pets", "--note",
+                                   "Bring it in", *(["--show"] if show else []))
+            what = "Themes" if label == "thematic analysis" else ", ".join(sorted(kinds))
+            canvases_check(f"454: {way} of the {label} demo ({what}) "
+                           + ("puts each imported board on the canvas" if show else "leaves each open board on the canvas"),
+                           before, boards_on_disk(root), kinds, show, err if code else "")
+
+    # ── the researcher's own tables: board import (PETs) and gets import (LPETs)
+    import themes
+
+    first = themes.read_cards(next((demo / "pristine").glob("Rowan*.xlsx")))["cards"][0]["text"]
+    table = io.StringIO()
+    csv.writer(table).writerows([["PET", "Sub-theme", "Experiential statements", "Location", "Quote"],
+                                 ["Walking together", "", first, "", ""]])
+    table = table.getvalue()
+    lpets = "LPET,T1,T2,T3\n\"Growing into it\nA plot becomes theirs\",alone,neighbours,at home\n"
+    for way, demo_root, text, command, kinds in (
+            ("board import", demo, table, ["board", "import", "Rowan"], {"PETs"}),
+            ("gets import", demo / "lipa", lpets, ["gets", "import", "--lpets", "Arlo"], {"LPETs"})):
+        for show in (False, True):
+            root = project("table in", demo_root)
+            (root / "Imports" / "table.csv").write_text(text, encoding="utf-8")
+            before = boards_on_disk(root)
+            file = ["--from", "Imports/table.csv"]
+            code, _, err = run(root, *command, *file, "--note", "From my table", *(["--show"] if show else []))
+            canvases_check(f"454: {way}" + (" --show puts the imported board on the canvas" if show else
+                                             " leaves the board that was on the canvas there and makes its own"),
+                           before, boards_on_disk(root), kinds, show, err if code else "")
 
 
 def test_agent_board_show(scratch: Path):
@@ -151,7 +308,8 @@ def test_agent_board_show(scratch: Path):
         # ── 4. MCP's show
         mcp = mcp_server.Server(root=str(root), config=str(config_file))
         said = lambda res: support.plain(res.get("structuredContent") or {}) if not res.get("isError") else {}
-        tools = ("board_duplicate", "board_fresh", "board_new", "board_import", "gets_fresh", "gets_duplicate", "gets_import")
+        tools = ("board_duplicate", "board_fresh", "board_new", "board_import", "gets_fresh", "gets_duplicate", "gets_import",
+                 "import_qdpx")
         missing = [t for t in tools if "show" not in (mcp.by_name[t]["inputSchema"].get("properties") or {})]
         check("454: every MCP tool that makes a board takes show", not missing, str(missing))
         said(mcp.call(mcp.by_name["board_duplicate"], {"case": "Rowan", "board": first, "name": "MCP copy",
@@ -179,6 +337,9 @@ def test_agent_board_show(scratch: Path):
         routes.api_gets_ops({"workbook": path, "op": "new"})
         check("454: the GETs screen's own Duplicate and New board open the new board",
               gafter != gbefore and canvas_of(gets()) != gafter, "")
+
+        # ── 6. imports
+        imports_leave_canvas(base / "imports", config_file)
     finally:
         server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH = was
         agent_changes.ALL_OPS = kept[0]

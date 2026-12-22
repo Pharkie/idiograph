@@ -82,13 +82,16 @@ try {
     // A loaded browser can still be processing the final pointer sample or
     // sliding a neighbour back after 400 ms. Observe the resting preview
     // before release. A neighbour left displaced still fails the comparison.
+    // At rest is no move waiting and no frame asked for: the page may keep
+    // d.seen, the board as last shown, after a slide has ended, so that is
+    // not waited for (idg-823c, the hosted Mac's "Drag preview did not settle").
     await p.evaluate(async () => {
       const until = performance.now() + 5000;
       for (;;) {
         await new Promise(requestAnimationFrame);
         const d = TH.drag;
         if (!d) throw new Error('Drag ended before the position check');
-        if (!d.next && !d.step && !d.raf && !d.seen) return;
+        if (!d.next && !d.step && !d.raf) return;
         if (performance.now() >= until) throw new Error('Drag preview did not settle');
       }
     });

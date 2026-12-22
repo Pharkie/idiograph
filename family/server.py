@@ -1595,12 +1595,20 @@ def api_key_status(body: dict) -> dict:
 # --------------------------------------------------------------- feedback
 
 # Send feedback: a tester's note, a bug or an idea, posted to Adam's own collector, a Cloudflare
-# Worker writing one row to a D1 table (see `feedback-worker/`). FEEDBACK_URL is its address, deployed
-# on 3 October 2026, and `feedback_url` in config.json stands in for it on one machine.
+# Worker writing one row to a D1 table (see `feedback-worker/`). FEEDBACK_URL is its address on
+# idiograph.app (22 December 2026), and `feedback_url` in config.json stands in for it on one machine.
+# OLD_FEEDBACK_URL is the same Worker's first address, of 3 October 2026, which stays on for released
+# versions, and which this one tries once when the new address does not answer as the Worker.
 # With neither, the bug in the bar is hidden and the route says so. The note goes only when he
 # presses Send, with the app's version, the system in plain words, the browser's user agent, the
 # screen it came from as one word and the time. Never a case, a file, a path, a key or the settings.
-FEEDBACK_URL = "https://idiograph-feedback.adam-e56.workers.dev/v1/feedback"
+# The old address stays the first of the two here: packaging/outside_check.py takes the first
+# ..._FEEDBACK_URL it reads as the host whose admin route it checks, and only the old one has that route.
+OLD_FEEDBACK_URL = "https://idiograph-feedback.adam-e56.workers.dev/v1/feedback"
+FEEDBACK_URL = "https://idiograph.app/v1/feedback"
+# the fallback to the old address is this app's own: a copy built with another FEEDBACK_URL never has it,
+# so its people's notes are never sent to ours
+SHIPPED_ADDRESS = "https://idiograph.app/v1/feedback"
 FEEDBACK_TIMEOUT = 15
 # the collector refuses a body over 8 KB, so the server stops a longer note before it goes
 FEEDBACK_MAX = 8192
@@ -1653,6 +1661,24 @@ def feedback_payload(text: str, contact, screen, agent, now: datetime | None = N
     }
 
 
+def collector_row(status: int, answer: str) -> dict | None:
+    """The collector's own answer to a stored note, a 2xx with `{"ok": true}`, or None: nothing else,
+    a page of the site's or of a web filter's among them, says the note arrived."""
+    if not 200 <= status < 300:
+        return None
+    try:
+        row = json.loads(answer)
+    except ValueError:
+        return None
+    return row if isinstance(row, dict) and row.get("ok") is True else None
+
+
+def not_the_collector(status: int, answer: str) -> bool:
+    """Whether an address answered as something other than the collector, so it stored nothing: a 404
+    or 405, neither of which the Worker gives a POST of a note, or a 2xx that is not its own answer."""
+    return status in (404, 405) or (200 <= status < 300 and collector_row(status, answer) is None)
+
+
 def api_feedback(body: dict) -> dict:
     """Send one note to the collector and answer with the row's id, or one line saying why not."""
     url = feedback_url(config())
@@ -1667,18 +1693,24 @@ def api_feedback(body: dict) -> dict:
     headers = {"content-type": "application/json", "user-agent": f"Idiograph/{VERSION}"}
     try:
         status, answer = FEEDBACK_SEND("POST", url, headers, payload, FEEDBACK_TIMEOUT)
+        # once, and only where nothing can have been stored: a refusal, a 429 among them, and a send
+        # that got no answer are never tried again, so no note goes twice
+        if url == FEEDBACK_URL == SHIPPED_ADDRESS and not_the_collector(status, answer):
+            status, answer = FEEDBACK_SEND("POST", OLD_FEEDBACK_URL, headers, payload, FEEDBACK_TIMEOUT)
     except Exception:
         status, answer = 0, ""
     if status == 0:
         return {"error": i18n.t("errors.note_could_sent_check_connection"), "status": 502}
+    if status == 429:
+        return {"error": i18n.t("errors.note_limit_reached"), "status": 429}
     if not 200 <= status < 300:
         # in plain words with the status in brackets, never the service's own answer (17 October, later)
         return {"error": i18n.t("errors.note_could_sent_just_now", status=status), "status": 502}
-    try:
-        row = json.loads(answer or "{}").get("id")
-    except (ValueError, AttributeError):
-        row = None
-    return {"sent": True, "id": row}
+    row = collector_row(status, answer)
+    if row is None:
+        # a 2xx that is not the collector's: the note did not arrive, so the page keeps the words
+        return {"error": i18n.t("errors.note_could_sent_check_connection"), "status": 502}
+    return {"sent": True, "id": row.get("id")}
 
 
 # ------------------------------------------------------- updates by email

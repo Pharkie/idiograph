@@ -2,7 +2,16 @@
 name = "idiograph-feedback"
 main = "worker.js"
 compatibility_date = "2026-10-03"
+# The old address stays on beside the route below, for released versions of the app. It must be said:
+# with routes in this file wrangler switches workers.dev off unless told otherwise.
 workers_dev = true
+
+# Where the app posts from 22 December 2026: this one path of the site's host, exact, with no wildcard.
+# A zone route runs before the site's Worker (idiograph-holding, on custom domains), which answers
+# everything else there as before. The admin read, /v1/notes, is not routed: it stays on workers.dev.
+routes = [
+  { pattern = "idiograph.app/v1/feedback", zone_name = "idiograph.app" },
+]
 
 # The D1 database the notes go into, made by `wrangler d1 create idiograph-feedback` on 3 October
 # 2026. The id is not a secret.
