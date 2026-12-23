@@ -5,7 +5,7 @@ Newest first. Each version's notes are what the updater shows, eight lines at mo
 
 What goes here: only major new features and real changes to how something works, among them what your AI agents can do, and any change to safety, privacy or your data. One plain line each, saying what you can now do, not how the screen shows it. Never: changed wording, labels or layout, small fixes, or a feature's parts (its buttons, tabs, counts). Several changes to one feature are one line. A version with nothing major has one line, or none.
 
-## 0.9.41, 20 December 2026
+## 0.9.41, 23 December 2026
 
 Add or replace an interview's recording from the statements screen, and undo a change to its recording or playback offset.
 Statement numbers stay with their statements through edits, moves, Undo and shared copies. Retired numbers are kept out of use.
