@@ -8268,6 +8268,8 @@ def turn_write(p: Project, args) -> tuple:
         try:
             move = wb_mod.save_turn(book, args.sheet, first, None, "\n".join(changing["en"]) if "en" in changing else None,
                                     None, pairs=pairs, was=turn["version"], dry=True, **moving)["move"]
+            # and the picks the move would take off the boards, refused here as the write would refuse it
+            unpicked = routes.move_picks(book, args.sheet, first, move) if move else []
         except wb_mod.StaleTurn:
             raise cli.Refused(_w("STALE_WRITE")) from None
         except WorkbookError as exc:
@@ -8314,6 +8316,19 @@ def turn_write(p: Project, args) -> tuple:
         moves_lines = moves_quotes = None
         copies_move = False
 
+    def unpicked_lines(dry: bool) -> list[str]:
+        out = []
+        for m in (move.get("dropped", unpicked) if move else []):
+            w = {"name": m["name"], "key_": m["key"], "title": f"'{m['title']}'" if m["title"] else m["label"]}
+            # the quote moved away with its statement, or stayed and the label's last card there moved away
+            if themes.split_card_key(m["to"])[:2] != themes.split_card_key(m["key"])[:2]:
+                w["ref"] = move["ref"]
+                out.append(i18n.t("cli.turn_write.would_unpick_moved", **w) if dry
+                           else i18n.t("cli.turn_write.unpicked_moved", **w))
+            else:
+                out.append(i18n.t("cli.turn_write.would_unpick", **w) if dry else i18n.t("cli.turn_write.unpicked", **w))
+        return out
+
     def carry(now: dict, then: dict, dry: bool, changed: dict | None = None) -> tuple[list[dict], list[str]]:
         if moves_lines is None:
             return [], []
@@ -8326,6 +8341,9 @@ def turn_write(p: Project, args) -> tuple:
     def effects_of(boards: list[dict]) -> dict:
         picks = [dict(m, board=x["board"], name=x["name"]) for x in boards for m in x["picks"]]
         cards = [{k: x[k] for k in ("board", "name", "moved", "removed", "kept")} for x in boards if x["moved"] or x["removed"]]
+        # a move's own, the quote's key as it was before (see `routes.move_picks`)
+        picks += [{k: m[k] for k in ("board", "name", "label", "title", "key")} | {"to": None}
+                  for m in (move or {}).get("dropped", unpicked if move else [])]
         return {"lone_kept": kept_lone, "lone_written": written_lone, "lone_removed": gone, "picks": picks,
                 "cards": cards}
 
@@ -8374,7 +8392,8 @@ def turn_write(p: Project, args) -> tuple:
         lines = ([text] + ([moved_said(True)] if move else []) + span_lines(spans, args.sheet, True)
                  + added_lines(added, turn["notes"], True)
                  + card_lines(boards, True)
-                 + effect_lines(kept_lone, written_lone, effects["picks"], True, gone) + history_line(boards, True) + failed
+                 + effect_lines(kept_lone, written_lone, [] if move else effects["picks"], True, gone)
+                 + unpicked_lines(True) + history_line(boards, True) + failed
                  + copy_lines(copies, history, True) + followed_copy_lines(followed, True, b["case"])
                  + themes_taken_lines({"dry_run": True, "themes": recoded}, b["case"], history))
         taken = (recoded or {}).get("gets")
@@ -8460,7 +8479,9 @@ def turn_write(p: Project, args) -> tuple:
     text = (i18n.t("cli.turn_write.wrote_the_on_after_a_copy", said=said, where=where, name=backup.name))
     lines = ([text] + ([moved_said(False)] if move else []) + span_lines(spans, args.sheet, False)
              + added_lines(added, before["en"], False)
-             + card_lines(boards, False) + effect_lines(kept_lone, written_lone, effects["picks"], False, gone))
+             + card_lines(boards, False)
+             + effect_lines(kept_lone, written_lone, [] if move else effects["picks"], False, gone)
+             + unpicked_lines(False))
     if carried:
         names = [c["name"] for c in carried]
         lines.append(i18n.t("cli.turn_write.on_took_the_new_words", cards=i18n.t("cli.n.card", n=sum(len(c['keys']) for c in carried)), list=', '.join(names)))

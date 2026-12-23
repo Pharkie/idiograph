@@ -9430,12 +9430,63 @@ def commit_pairs(body: dict) -> list[dict] | None:
     return [{"es": str(p.get("es") or ""), "kq": str(p.get("kq") or "")} for p in pairs]
 
 
-def transfer_links(path, sheet, source, move, save, changed=None, history=""):
+def move_picks(path, sheet, source, move) -> list[dict]:
+    """What a statement's move from row `source` takes off the labels' picks on the PETs boards (see
+    `themes.picks_off`), read before anything is written. A move is refused here that would lose a pick or a table's
+    tick of a quote waiting to be paired, that a PETs board's History is not all here for, or that a copy out of step
+    would take. The one check for the app's move, an agent's and its dry run."""
+    mapping, qmap = move["map"], move["qmap"]
+    root, kinds = statement_copies(path)
+    tp = themes_mod.placed_sheets(path).get(sheet, 1)
+    prefix = f"{sheet}:{source}:"
+    lost = []
+    with themes_mod.scoped(tp):
+        if themes_mod.themes_path(path).exists():
+            for board in themes_mod.boards_of(themes_mod.load(path, move=False)):
+                if board_history.attached(board) is None and themes_mod.history_away(board):
+                    raise WorkbookError(i18n.t("server.history_away"))
+                lost += themes_mod.picks_off(board, mapping, qmap)
+        # a label picks quotes of the passages its cards are on, so a waiting quote's pick would go with the card
+        # that moves away
+        if any(p["key"] in set(qmap) - set(mapping) for p in lost):
+            raise WorkbookError(i18n.t("server.es_move_ticked"))
+        for kind in kinds:
+            with copy_scope(kind, path, root):
+                books = ([b for b in timepoint_sheets_of(path) if b["timepoint"] == tp]
+                         if kind == "lpets" else None)
+                data, entries = gets_mod.held_of(root, path, books)
+                for entry in entries:
+                    case = entry["case"]
+                    rec = data["cases"][case]
+                    lines = rec.get("lines") or {}
+                    # A stale destination must never silently absorb the incoming statement.
+                    if any(to in lines and to not in mapping and lines[to].get("sid") for to in mapping.values()):
+                        raise WorkbookError(i18n.t("server.es_move_refresh"))
+                    # a copy holds a passage's quotes on its statements' lines, so one waiting to be paired goes
+                    # from the copy with the passage's last statement, and a tick of it would go too
+                    if any(k.startswith(prefix) and mapping.get(k, k).startswith(prefix) for k in lines):
+                        continue
+                    going = {q["key"] for line in lines.values() for q in gets_mod.line_quotes(line)
+                             if q["key"].startswith(prefix) and qmap.get(q["key"], q["key"]).startswith(prefix)}
+                    ticked = {row.get("quote") for board in gets_mod.boards_of(data)
+                              for cases in (board.get("rows") or {}).values()
+                              for who, row in cases.items() if who == case and isinstance(row, dict)}
+                    ticked |= {k for pet in rec.get("pets") or [] for k in pet.get("picks") or []}
+                    if going & ticked:
+                        raise WorkbookError(i18n.t("server.es_move_ticked"))
+    return lost
+
+
+def transfer_links(path, sheet, source, move, save, changed=None, history="", picks=None):
     """Called with project and workbook locks held. Remap keys simultaneously,
     including revisions. Restore the original heads on a failed write. With `changed`, an agent's mark, each PETs
     board and each board of the copies that the move touches, its cards, picks or table, keeps itself first in its
     History under `history` and, once the new words are on it, is marked changed in a conversation, so an open screen
-    never saves the old keys back."""
+    never saves the old keys back.
+
+    The move's `dropped` is then the picks it took off the PETs boards (see `move_picks`), and `picks`, those the
+    move now being undone or redone took off, go back on them. A History revision keeps its picks."""
+    lost = move_picks(path, sheet, source, move)
     mapping, qmap = move["map"], move["qmap"]
     root, kinds = statement_copies(path)
     when = themes_mod.now_iso()
@@ -9453,27 +9504,23 @@ def transfer_links(path, sheet, source, move, save, changed=None, history=""):
             save()
             if themes_mod.themes_path(path) in before:
                 data = themes_mod.load(path)
+                quotes = themes_mod.quote_keys(themes_mod.read_cards(path)["quotes"]) if picks else set()
                 marked = set()
                 for board in themes_mod.boards_of(data):
                     was, now = (themes_mod.keys_renamed(board, {}, {}), themes_mod.keys_renamed(board, mapping, qmap))
-                    # a label picks quotes of the passages its cards are on, so a waiting quote's pick can go with
-                    # the card that moves away
-                    for key_waiting in set(qmap) - set(mapping):
-                        if any(key_waiting in chosen and qmap[key_waiting] not in now["picks"].get(g, [])
-                               for g, chosen in was["picks"].items()):
-                            raise WorkbookError(i18n.t("server.es_move_ticked"))
                     if changed and was != now:
                         themes_mod.kept_revision(board, name=history, at=when)
                         marked.add(str(board.get("id")))
-                    revisions = board_history.attached(board)
-                    if revisions is None and themes_mod.history_away(board):
-                        raise WorkbookError("Download the board history before moving this statement.")
-                    for revision in revisions or []:
+                    for revision in board_history.attached(board) or []:
                         if isinstance(revision.get("state"), dict):
                             held = themes_mod.rewords_replayed(revision["state"], board, board_history.number_of(revision))
-                            revision["state"] = themes_mod.state_of(themes_mod.keys_renamed(held, mapping, qmap))
+                            revision["state"] = themes_mod.state_of(
+                                themes_mod.keys_renamed(held, mapping, qmap, keep_picks=True))
                     board.pop(themes_mod.REWORDS, None)
-                    state = themes_mod.state_of(themes_mod.keys_renamed(board, mapping, qmap))
+                    state = themes_mod.keys_renamed(board, mapping, qmap)
+                    if picks:
+                        state = themes_mod.picks_back(state, str(board.get("id")), picks, quotes)
+                    state = themes_mod.state_of(state)
                     for key in themes_mod.STATE_OPTIONAL:
                         board.pop(key, None)
                     board.update(state, updated=when)
@@ -9505,10 +9552,6 @@ def transfer_links(path, sheet, source, move, save, changed=None, history=""):
                     for entry in entries:
                         case = entry["case"]
                         rec = data["cases"][case]
-                        # A stale destination must never silently absorb the incoming statement.
-                        lines = rec.get("lines") or {}
-                        if any(to in lines and to not in mapping and lines[to].get("sid") for to in mapping.values()):
-                            raise WorkbookError(i18n.t("server.es_move_refresh"))
                         quotes_of = lambda: {q["key"]: q["text"] for line in (rec.get("lines") or {}).values()
                                              for q in gets_mod.line_quotes(line)}
                         held_quotes = quotes_of()
@@ -9577,6 +9620,7 @@ def transfer_links(path, sheet, source, move, save, changed=None, history=""):
                         else:
                             locks.write_over(file, original)
             raise
+    move["dropped"] = lost
 
 
 def api_commit(body: dict) -> dict:
@@ -9603,7 +9647,8 @@ def api_commit(body: dict) -> dict:
     if not isinstance(neighbours, dict) or not was or not pairs or recoding(path):
         neighbours = None
     def transfer(move, save):
-        transfer_links(path, body["sheet"], int(body["row"]), move, save)
+        restore = body.get("restoreMove") or {}
+        transfer_links(path, body["sheet"], int(body["row"]), move, save, picks=restore.get("picks"))
     remapped = False
 
     def remap(old, new, lines, save):

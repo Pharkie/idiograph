@@ -93,6 +93,34 @@ console.log(JSON.stringify(out));
 """
 
 
+REVERSE = r"""
+const row = { key: 'a:17', sheet: 'a', row: 17, v: '1' };
+const other = { key: 'a:15', sheet: 'a', row: 15, v: '2' };
+const S = { data: { path: 'p' }, dirty: false };
+const t = (k) => k;
+const sent = [], said = [];
+const rowByKey = (k) => (k === other.key ? other : row);
+const moveVersion = () => '';
+const rowPairs = () => [{ es: 'e', kq: 'q' }];
+const stmtIds = () => ['ES1'];
+const heldStays = () => '';
+const say = (s) => said.push(s);
+const move = { from: 0, line: 0, ref: 'ES1', before: 'q', after: 'q', beforeEs: 'e', afterEs: 'e' };
+const api = async (url, body) => {
+  sent.push(body.restoreMove.picks);
+  return { pairs: rowPairs(), v: '3', progress: {}, move: { target: {}, dropped: sent.length < 3 ? [{ label: 'g2', key: 'a:15:1', to: sent.length === 1 ? 'a:15:0' : 'a:17:1' }] : [] } };
+};
+async function drive() {
+  Object.assign(globalThis, { drawTurn() {}, repaintRow() {}, drawProgress() {} });
+  const entry = { source: row.key, dest: other.key, rowVersion: '', otherVersion: '', move, dropped: [{ label: 'g1' }] };
+  await reverseTransfer(entry, true);
+  await reverseTransfer(entry, false);
+  console.log(JSON.stringify([...sent.map((p) => p.map((x) => x.label)), ...said,
+    picksDropped('ES1', [{ label: 'g', key: 'a:15:0', to: 'a:15:1' }], false),
+    picksDropped('ES1', [{ label: 'g', key: 'a:17:0', to: 'a:15:0' }], true)]));
+}
+"""
+
 COMMIT = r"""
 const sent = [{ es: '', kq: 'waiting' }, { es: 'moving', kq: 'q' }];
 let boxes = sent.map((p) => ({ ...p }));
@@ -770,6 +798,7 @@ def _check_move_review(scratch):
     the copies' boards kept, marked and their bold carried, and the page's place for the statement that moved."""
     import agent_changes
     import agent_log
+    import board_history
     import cli
     import gets as gets_mod
     import openpyxl
@@ -842,6 +871,7 @@ def _check_move_review(scratch):
         return code, (support.plain(json.loads(out)) if out.strip() else {}), err + (out if code else "")
 
     load = lambda path: json.loads(path.read_text(encoding="utf-8"))
+    chosen_of = lambda path, gid: load(path)["boards"][0]["picks"].get(gid)
     move17 = [{"statement": "statement 17", "quote": "early words", "key": f"{sheet}:17:0"}]
     try:
         agent_changes.ALL_OPS = None
@@ -972,6 +1002,174 @@ def _check_move_review(scratch):
         code, out, err = write(cfg, 17, move17)
         check("453: a move that would lose the table's tick of a waiting quote is refused whole",
               code != 0 and "waiting" in err and heads() == before, err[-200:])
+        code, out, err = write(cfg, 17, move17, "--dry-run")
+        check("453: and its dry run refuses it too", code != 0 and "waiting" in err and heads() == before,
+              str(code) + err[-200:] + json.dumps(out)[:200])
+        root, cfg, book = setup("ticklonepick", last=("statement 17", "later words\n\ncome last"))
+        pet_file = themes_mod.themes_path(book)
+        pick(pet_file, [f"{sheet}:17:0"], f"{sheet}:17:1")
+        code, out, err = write(cfg, 17, move17, "--dry-run")
+        check("453: a dry run refuses a move that would lose a label's pick of a waiting quote",
+              code != 0 and "waiting" in err, str(code) + err[-200:] + json.dumps(out)[:200])
+
+        # a label with no other card of the passage picks the quote of a statement that stays
+        def unpick_setup(name):
+            root, cfg, book = setup(name, last=("statement 17\n\nsecond", "later words\n\ncome last"))
+            pet_file = themes_mod.themes_path(book)
+            gid = pick(pet_file, [f"{sheet}:17:0"], f"{sheet}:17:1")
+            data = load(pet_file)
+            data["boards"][0]["quoted"] = {f"{sheet}:17:1": '"come last"'}
+            pet_file.write_text(json.dumps(data), encoding="utf-8")
+            return root, cfg, book, pet_file, gid
+
+        root, cfg, book, pet_file, gid = unpick_setup("unpick")
+        chosen = lambda: (load(pet_file)["boards"][0]["picks"].get(gid), load(pet_file)["boards"][0].get("quoted"))
+        was = chosen()
+        answer = change(book, 17, [dict(pairs(book, 17)[0], kq="early words"), pairs(book, 17)[1]])
+        move = answer.get("move") or {}
+        dropped = move.get("dropped") or []
+        check("453: a move that takes a label's pick of a quote that stays says which it took",
+              [(d["label"], d["key"]) for d in dropped] == [(gid, f"{sheet}:17:1")] and not chosen()[0],
+              str(answer.get("error") or move) + str(chosen()))
+        back = pairs(book, 15)
+        back[move.get("line", 1)] = {"es": move.get("beforeEs"), "kq": move.get("before")}
+        undone = change(book, 15, back, restore={"row": 17, "line": move.get("from"), "ref": move.get("ref"),
+                                                 "picks": dropped})
+        check("453: and Undo puts the pick back as it was",
+              chosen() == was and (undone.get("move") or {}).get("dropped") == [],
+              str(undone.get("error") or chosen()))
+        again = pairs(book, 17)
+        again[0]["kq"] = move.get("after")
+        redone = change(book, 17, again, restore={"row": 15, "line": move.get("line"), "ref": move.get("ref"),
+                                                  "picks": (undone.get("move") or {}).get("dropped")})
+        redrop = (redone.get("move") or {}).get("dropped") or []
+        check("453: Redo takes it again, and says so",
+              [d["key"] for d in redrop] == [f"{sheet}:17:1"] and not chosen()[0],
+              str(redone.get("error") or redrop))
+        back = pairs(book, 15)
+        back[move.get("line", 1)] = {"es": move.get("beforeEs"), "kq": move.get("before")}
+        change(book, 15, back, restore={"row": 17, "line": move.get("from"), "ref": move.get("ref"), "picks": redrop})
+        check("453: and Undo after Redo puts it back again", chosen() == was, str(chosen()))
+
+        # the agent's move says the same in the dry run and the answer, keeps the pick in History, and undo-run restores
+        root, cfg, book, pet_file, gid = unpick_setup("unpickagent")
+        had = pet_file.read_bytes()
+        code, out, err = write(cfg, 17, move17 + [{"statement": "second", "quote": "come last",
+                                                   "key": f"{sheet}:17:1"}], "--dry-run")
+        check("453: an agent's dry run names the pick the move would take off",
+              code == 0 and [p["key"] for p in out.get("picks") or []] == [f"{sheet}:17:1"]
+              and pet_file.read_bytes() == had, err[-200:] + json.dumps(out)[:300])
+        plain = cli.run(["--config", str(cfg), "turn", "write", "Juno", sheet, "17", "--from",
+                         str(cfg.parent / "spec.json"), "--dry-run"])
+        check("453: and says it in words", "would be taken off" in plain[1], plain[1][-300:] + plain[2][-200:])
+        code, out, err = write(cfg, 17, move17 + [{"statement": "second", "quote": "come last",
+                                                   "key": f"{sheet}:17:1"}])
+        board = themes_mod.load(book)["boards"][0]
+        held = [r for r in board_history.attached(board) if (r["state"].get("picks") or {}).get(gid)]
+        check("453: and its answer names it, the board kept first in History with the pick",
+              code == 0 and [p["key"] for p in out.get("picks") or []] == [f"{sheet}:17:1"]
+              and not board["picks"].get(gid) and bool(held), err[-200:] + json.dumps(out.get("picks")))
+        run_id = (agent_changes.read(root) or [{}])[-1].get("run")
+        code, out, err = cli.run(["--config", str(cfg), "agents", "undo-run", run_id or "none"])
+        check("453: and undo-run puts the pick back", code == 0 and chosen_of(pet_file, gid) == [f"{sheet}:17:1"],
+              err[-200:])
+
+        # a History revision keeps its pick through the move and its Undo
+        root, cfg, book, pet_file, gid = unpick_setup("unpickrevision")
+        data = themes_mod.load(book)
+        themes_mod.kept_revision(data["boards"][0], name="mine", at=themes_mod.now_iso())
+        themes_mod.write(book, data)
+
+        def mine():
+            board = themes_mod.load(book)["boards"][0]
+            return [r["state"]["picks"].get(gid) for r in board_history.revisions(board) if r.get("name") == "mine"]
+
+        had = mine()
+        move = change(book, 17, [dict(pairs(book, 17)[0], kq="early words"), pairs(book, 17)[1]]).get("move") or {}
+        back = pairs(book, 15)
+        back[move.get("line", 1)] = {"es": move.get("beforeEs"), "kq": move.get("before")}
+        change(book, 15, back, restore={"row": 17, "line": move.get("from"), "ref": move.get("ref"),
+                                        "picks": move.get("dropped")})
+        check("453: a History revision keeps its pick through a move and its Undo",
+              had == [[f"{sheet}:17:1"]] and mine() == had, f"{had} {mine()}")
+
+        # the pick that goes is the moving statement's own quote, the label holding the statement that stays
+        both17 = move17 + [{"statement": "second", "quote": "come last", "key": f"{sheet}:17:1"}]
+        root, cfg, book = setup("unpickmoved", last=("statement 17\n\nsecond", "later words\n\ncome last"))
+        pet_file = themes_mod.themes_path(book)
+        pick(pet_file, [f"{sheet}:17:1"], f"{sheet}:17:0")
+        said = lambda out: " ".join(line for line in out.splitlines() if "the pick" in line)
+        write(cfg, 17, both17, "--dry-run")
+        plain = cli.run(["--config", str(cfg), "turn", "write", "Juno", sheet, "17", "--from",
+                         str(cfg.parent / "spec.json"), "--dry-run"])
+        check("453: a dry run that would drop the moving statement's own pick says its quote would move away",
+              "quote would move with" in said(plain[1]) and "no card left" not in said(plain[1]),
+              plain[1][-300:] + plain[2][-200:])
+        (cfg.parent / "spec.json").write_text(json.dumps({"pairs": both17, "request": "trim"}), encoding="utf-8")
+        done = cli.run(["--config", str(cfg), "turn", "write", "Juno", sheet, "17", "--from",
+                        str(cfg.parent / "spec.json")])
+        check("453: and the answer says it moved away",
+              "quote moved with" in said(done[1]) and "no card left" not in said(done[1]),
+              done[1][-300:] + done[2][-200:])
+
+        # a dry run refuses what the write would: a History not all here, and a copy out of step
+        for name, words, spoil in (("dryaway", "History is not on this computer", "away"), ("drystale", "Refresh", "stale")):
+            root, cfg, book, pet_file, gid = unpick_setup(name)
+            if spoil == "away":
+                data = themes_mod.load(book)
+                themes_mod.kept_revision(data["boards"][0], name="mine", at=themes_mod.now_iso())
+                themes_mod.write(book, data)
+                for chunk in board_history.folder_of(pet_file).rglob("*.jsonl"):
+                    chunk.unlink()
+                board_history.reset()
+            else:
+                get_file = root / "idiograph-gets.json"
+                data = load(get_file)
+                lines = data["cases"]["Juno"]["lines"]
+                lines[f"{sheet}:15:1"] = dict(lines[f"{sheet}:15:0"], sid="ES999")
+                get_file.write_text(json.dumps(data), encoding="utf-8")
+            before = (book.read_bytes(), pet_file.read_bytes())
+            code, out, err = write(cfg, 17, both17, "--dry-run")
+            real_code, _, real_err = write(cfg, 17, both17)
+            check(f"453: a dry run refuses a move as the write does ({spoil})",
+                  code != 0 and words in err and real_code != 0 and words in real_err
+                  and (book.read_bytes(), pet_file.read_bytes()) == before,
+                  str(code) + err[-200:] + str(real_code) + real_err[-200:])
+
+        # moves that fail part way never cost a board its saved History: the second, of a statement the board does not
+        # hold, writes the revision as the first found it, so its chunk comes back from those put aside
+        root, cfg, book = setup("failtwice", last=("statement 17", "later words come last"))
+        pet_file = themes_mod.themes_path(book)
+        pick(pet_file, [f"{sheet}:17:0"], f"{sheet}:17:0")
+        data = themes_mod.load(book)
+        board = data["boards"][0]
+        board["cards"].pop(f"{sheet}:15:0", None)
+        for g in board["groups"]:
+            g["members"] = [m for m in g["members"] if m != f"{sheet}:15:0"]
+        board["discarded"] = [m for m in board.get("discarded") or [] if m != f"{sheet}:15:0"]
+        themes_mod.kept_revision(board, name="mine", at=themes_mod.now_iso())
+        themes_mod.write(book, data)
+        start = (book.read_bytes(), pet_file.read_bytes())
+        real = gets_mod.write
+
+        def fail(*args, **kwargs):
+            raise wb_mod.WorkbookError("disk gone")
+
+        gets_mod.write = fail
+        try:
+            first = change(book, 17, [dict(pairs(book, 17)[0], kq="early words")])
+            second = change(book, 15, [dict(pairs(book, 15)[0], kq="come last")])
+        finally:
+            gets_mod.write = real
+        board_history.reset()
+        try:
+            held = [r.get("name") for r in board_history.revisions(themes_mod.load(book)["boards"][0])]
+        except wb_mod.WorkbookError as exc:
+            held = str(exc)
+        check("453: two moves that fail part way put everything back, the saved History still there",
+              "disk gone" in str(first.get("error")) and "disk gone" in str(second.get("error"))
+              and (book.read_bytes(), pet_file.read_bytes()) == start and held == ["mine"],
+              f"{held} {first.get('error')} {second.get('error')}")
     finally:
         (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY, agent_changes.ALL_OPS) = kept[:4]
         if kept[4] is None:
@@ -987,6 +1185,15 @@ def _check_move_review(scratch):
     at = js.index("async function commit(row, advance) {")
     run = support.run_node("\n".join([COMMIT, js[at:js.index("\n}\n", at) + 3], "drive();"]), scratch,
                            "es-ids-commit.js")
+    reverse = js[js.index("async function reverseTransfer(entry, back) {"):]
+    back = support.run_node("\n".join([REVERSE, reverse[:reverse.index("\n}\n") + 3],
+                                      js[js.index("function picksDropped("):][:js[js.index("function picksDropped("):]
+                                          .index("\n}\n") + 3], "drive();"]), scratch, "es-ids-reverse.js")
+    check("453: the page's Undo sends back the picks the move took off, keeps those it takes itself and says so",
+          back.stdout.strip() == json.dumps(
+              [["g1"], ["g2"], "distil.move.pick_dropped_redo", "distil.move.quote_unpicked",
+               "distil.move.pick_dropped", "distil.move.quote_unpicked_redo"], separators=(",", ":")),
+          back.stdout[-200:] + back.stderr[-400:])
     check("453: typing during a save that moves a statement below a waiting quote keeps the waiting quote's box",
           run.stdout.strip() == '[[{"es":"","kq":"waiting"},{"es":"new","kq":""}]]', run.stdout[-200:] + run.stderr[-400:])
 

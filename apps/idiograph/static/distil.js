@@ -9915,7 +9915,7 @@ async function reverseTransfer(entry, back) {
   pairs[i].es = back ? move.beforeEs : move.afterEs;
   pairs[i].kq = back ? move.before : move.after;
   const data = await api('/api/commit', { path: S.data.path, sheet: row.sheet, row: row.row, pairs, v: row.v,
-    refs, expectedRefs: refs, neighbours: { [other.row]: other.v }, restoreMove: { row: other.row, expectedRefs: stmtIds(other), line: back ? move.from : move.line, ref: move.ref } });
+    refs, expectedRefs: refs, neighbours: { [other.row]: other.v }, restoreMove: { row: other.row, expectedRefs: stmtIds(other), line: back ? move.from : move.line, ref: move.ref, picks: entry.dropped } });
   if (!data.move) throw new Error(t('distil.save.stale'));
   row.pairs = data.pairs;
   row.es = data.pairs.map((p) => p.es).join('\n');
@@ -9926,11 +9926,34 @@ async function reverseTransfer(entry, back) {
   S.data.numbers = data.numbers;
   entry.rowVersion = moveVersion(other);
   entry.otherVersion = moveVersion(row);
+  // the picks this move took off, which the next Undo or Redo puts back
+  entry.dropped = data.move.dropped || [];
   S.data.progress = data.progress;
   S.at = other.pos;
   drawTurn({ keepPlayer: true });
   repaintRow(row);
   drawProgress();
+  if (entry.dropped.length) say(picksDropped(move.ref, entry.dropped, back), 12000);
+}
+
+/* What a move took off the boards' picks: a label keeps a quote picked only while it has a card of the quote's
+   passage, so a quote left behind can go with the label's last card there, and the statement's own quote can move to
+   a passage the label has no card from. `back` is a move's Undo, whose picks Redo puts back. */
+function picksDropped(ref, dropped, back) {
+  const moved = (p) => p.to.split(':')[1] !== p.key.split(':')[1];
+  const labels = (list) => [...new Set(list.map((p) => `"${p.title || p.label}"`))].join(', ');
+  const left = dropped.filter((p) => !moved(p));
+  const went = dropped.filter(moved);
+  const said = [];
+  if (left.length) {
+    const words = { ref, labels: labels(left) };
+    said.push(back ? t('distil.move.pick_dropped_redo', words) : t('distil.move.pick_dropped', words));
+  }
+  if (went.length) {
+    const words = { ref, labels: labels(went) };
+    said.push(back ? t('distil.move.quote_unpicked_redo', words) : t('distil.move.quote_unpicked', words));
+  }
+  return said.join(' ');
 }
 
 async function commit(row, advance) {
@@ -10019,7 +10042,7 @@ async function commit(row, advance) {
       markKeyQuotes();
       const entry = { anywhere: true, what: move.ref, move, source: row.key, dest: other.key,
         rowVersion: moveVersion(other), otherVersion: moveVersion(row),
-        undo: (e) => reverseTransfer(e, true), redo: (e) => reverseTransfer(e, false) };
+        dropped: move.dropped || [], undo: (e) => reverseTransfer(e, true), redo: (e) => reverseTransfer(e, false) };
       undoPush(entry);
     }
     if (row === current() && !data.move) pairOrdinals(sentBoxes);
@@ -10036,6 +10059,7 @@ async function commit(row, advance) {
     // and a copy that holds a statement the workbook has lost takes no new one, which the server says in a line of its own
     // (codescards)
     if (Array.isArray(data.notice)) failed.push(...data.notice);
+    if (data.move?.dropped?.length) failed.push(picksDropped(data.move.ref, data.move.dropped));
     // a copy that could not take the new statement is brought in line by Refresh copies, on the line itself (agentonly)
     const unadded = data.copies && Array.isArray(data.copies.unadded) && data.copies.unadded.length;
     // the participant is the one saved, not whichever is open when the button is pressed

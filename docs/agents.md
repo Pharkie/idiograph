@@ -2559,7 +2559,13 @@ write, and the write changes no other statement, or it is refused with nothing w
 same write needs its `key`, as a pair with no key is a new statement. A quote that could stand in more than one passage
 moves nothing. A lone quote stays in its passage, and a destination passage with a lone quote waiting must have it
 paired first. A move that would leave a lone quote on a passage with no statement while a table ticks it, or that would
-take a label's pick of it, is refused.
+take a label's pick of it, is refused. A label keeps a quote picked only while it has a card of the quote's passage, so
+a move that takes its only one away unpicks the quote left there, and a move that takes the statement's quote to a
+passage the label has no card from unpicks that one: the dry run and the answer name each under `picks`, and
+`agents undo-run` puts it back. The dry run also refuses, as the write does, while a PETs board's History is not all on
+this computer, or where a GETs, LPETs or LGETs copy already holds a statement at the place this one would move to. It
+does not foresee a refusal that comes only once the new words are written: a copy whose own record of a statement in
+either passage no longer agrees with the workbook, or a file that cannot be written.
 
 `remove` takes a statement off by its place too (wbguard, 13 November 2026): its key as `turn show` gave it,
 `{"remove": ["Initial:14:1"]}`, takes that statement off with its own quote, the lines after it moving up and its

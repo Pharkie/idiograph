@@ -6177,10 +6177,15 @@ def drop_cards(version: dict, keys) -> dict:
     return normalise(v)
 
 
-def keys_renamed(version: dict, cmap: dict, qmap: dict) -> dict:
+def keys_renamed(version: dict, cmap: dict, qmap: dict, keep_picks: bool = False) -> dict:
     """A board with its card keys renamed by `cmap` and its quote keys by `qmap`, everywhere it names
-    them, a quote mapped to None leaving the picks. A key in neither stays. Nothing is written."""
+    them, a quote mapped to None leaving the picks. A key in neither stays. Nothing is written.
+
+    With `keep_picks`, a label's pick stays when the move leaves no card of its passage under the label, which
+    `normalise` would drop. A History revision is kept so, and a move back puts its cards there again."""
     v = json.loads(json.dumps(normalise(version)))
+    # a revision kept through an earlier move holds picks that `normalise` would drop, so they are read as it holds them
+    raw, held = version.get("picks") or {}, version.get("quoted") or {}
     card = lambda k: cmap.get(k, k)
     quote = lambda k: qmap.get(k, k)
     v["cards"] = {card(k): c for k, c in v["cards"].items()}
@@ -6200,7 +6205,50 @@ def keys_renamed(version: dict, cmap: dict, qmap: dict) -> dict:
     v["picks"] = {g: [quote(k) for k in chosen if quote(k) is not None] for g, chosen in v["picks"].items()}
     if v.get("quoted"):
         v["quoted"] = {quote(k): t for k, t in v["quoted"].items() if quote(k) is not None}
-    return normalise(v)
+    out = normalise(v)
+    if keep_picks and raw:
+        labels = {g["id"] for g in out["groups"]}
+        out["picks"] = {g: [quote(k) for k in picks_kept(chosen) if quote(k) is not None]
+                        for g, chosen in raw.items() if g in labels}
+        if held:
+            out["quoted"] = {quote(k): t for k, t in held.items() if quote(k) is not None}
+    return out
+
+
+def picks_off(board: dict, cmap: dict, qmap: dict) -> list[dict]:
+    """The picks a move of keys takes off a board (see `keys_renamed`): a label picks quotes of the passages its
+    cards are on, so one of a passage the label has no other card from goes with the card that moves away. Each is
+    the board's id, the label's id and title, the quote's `key` before the move, `to`, where the key goes, its place
+    `at` among the label's picks and its `words`, which is all `picks_back` needs. Nothing is written."""
+    before = keys_renamed(board, {}, {})
+    after = keys_renamed(board, cmap, qmap)
+    titles = {g["id"]: g["label"] for g in before["groups"]}
+    held = before.get("quoted") or {}
+    return [{"board": str(board.get("id")), "name": str(board.get("name") or ""), "label": gid,
+             "title": titles.get(gid, ""), "key": k, "to": qmap.get(k, k), "at": at, "words": held.get(k, "")}
+            for gid, chosen in before["picks"].items() for at, k in enumerate(chosen)
+            if qmap.get(k, k) not in (after["picks"].get(gid) or [])]
+
+
+def picks_back(state: dict, board: str, lost, quotes: set) -> dict:
+    """A board's state, moved back, with the picks a move took off it (see `picks_off`) each in its place again.
+    `lost` is what the page sends back with the move's Undo or Redo, and `quotes` the keys of the quotes the
+    workbook now holds. A label since gone takes none, and `normalise` keeps a pick only under a label that holds
+    a card of its passage."""
+    labels = {g["id"] for g in state["groups"]}
+    picks = {g: list(chosen) for g, chosen in (state.get("picks") or {}).items()}
+    words = dict(state.get("quoted") or {})
+    mine = [p for p in lost if isinstance(p, dict) and str(p.get("board")) == board]
+    for p in sorted(mine, key=lambda p: _number(p.get("at"))):
+        gid, key = str(p.get("label")), str(p.get("key"))
+        if gid not in labels or key not in quotes:
+            continue
+        chosen = picks.setdefault(gid, [])
+        if key not in chosen:
+            chosen.insert(int(_number(p.get("at"))), key)
+        if isinstance(p.get("words"), str) and p["words"]:
+            words[key] = p["words"]
+    return normalise(dict(state, picks=picks, quoted=words))
 
 
 def as_read(version: dict, read: dict) -> dict:
