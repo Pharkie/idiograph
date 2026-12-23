@@ -158,7 +158,7 @@ def load(root: Path) -> dict | None:
     try:
         data = board_history.read_board(path)
     except (OSError, ValueError):
-        raise WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
+        raise WorkbookError(i18n.t("errors.could_read_nothing_written", name=path.name))
     if not isinstance(data, dict):
         raise WorkbookError(i18n.t("server.trajectories_file_nothing_written", name=path.name))
     return normal(data)

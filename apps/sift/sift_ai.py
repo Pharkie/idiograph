@@ -98,10 +98,7 @@ def save_settings(folder, ai_proposals=None, prompt=None, wait: float | None = N
     empty, so a later default reaches it."""
     sift.load(folder)
     with locks.held(sift.lock_path(folder), wait):
-        try:
-            data = json.loads(settings_path(folder).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
+        data = locks.json_for_write(settings_path(folder))
         if not isinstance(data, dict):
             data = {}
         if ai_proposals is not None:

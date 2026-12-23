@@ -12,6 +12,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+import locks
+
 
 def now_iso() -> str:
     """This moment as the files record one, to the second with the machine's offset: 2026-10-22T21:30:00+01:00."""
@@ -19,7 +21,7 @@ def now_iso() -> str:
 
 
 def write_atomic(path: Path, text: str) -> None:
-    """A file written whole or not at all: a temporary file beside it, then `os.replace`, with the
+    """A file written whole or not at all: a temporary file beside it, then `locks.replace`, with the
     old file's permissions, or read and write for him and read for others on a new file."""
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -32,7 +34,7 @@ def write_atomic(path: Path, text: str) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        locks.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

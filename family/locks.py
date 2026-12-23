@@ -21,6 +21,7 @@ import contextvars
 import json
 import os
 import secrets
+import stat
 import time
 from pathlib import Path
 
@@ -36,6 +37,8 @@ except ImportError:          # Windows
 NAME = ".idiograph.lock"
 WAIT = 10.0                  # seconds a write waits for the lock before it gives up
 STEP = 0.05
+# Windows refuses to put a file over a read-only one however long it is tried (see `replace`)
+NEEDS_WRITABLE_TARGET = os.name == "nt"
 # a state file that is there but will not read whole is read again this many times, this many seconds apart
 READ_TRIES = 5
 READ_PAUSE = 0.1
@@ -154,17 +157,100 @@ def is_held(path: Path) -> bool:
         return True
 
 
+class Unreadable(WorkbookError, OSError):
+    """A file a save is built on that is there and cannot be read: refused as `read_json` refuses, so the save
+    writes nothing. It is an OSError too, for the callers that pass over a file they cannot have."""
+
+
+def _unreadable() -> Unreadable:
+    return Unreadable(i18n.t("errors.another_write_these_files_under"), code="busy")
+
+
+def damaged(path: Path) -> Unreadable:
+    """The refusal for a file that opens and cannot be made sense of, naming it."""
+    return Unreadable(i18n.t("errors.could_read_nothing_written", name=Path(path).name))
+
+
+def bytes_for_write(path: Path, wait: float = 2.0) -> bytes | None:
+    """The bytes of a file a save is built on, None when it is not there, one held shut or refused tried again for
+    `wait` seconds and then refused (`Unreadable`)."""
+    until = time.monotonic() + wait
+    while True:
+        try:
+            return Path(path).read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if time.monotonic() >= until:
+                raise _unreadable() from None
+            time.sleep(0.1)
+
+
+def read_for_write(path: Path, wait: float = 2.0) -> str | None:
+    """The text of a file a save is built on, None when it is not there. One held shut or refused is tried again
+    for `wait` seconds, as `replace` tries its move, and then refused (`Unreadable`), and one that is not UTF-8 is
+    refused at once: taken as empty, it would be written over with the change alone (the review of idg-1wlu)."""
+    data = bytes_for_write(path, wait)
+    try:
+        return None if data is None else data.decode("utf-8-sig")      # a byte order mark, Notepad's, is simply read
+    except UnicodeDecodeError:
+        raise damaged(path) from None
+
+
+def json_for_write(path: Path, wait: float = 2.0):
+    """`read_for_write` read as JSON: None when the file is not there, or reads and is not JSON."""
+    text = read_for_write(path, wait)
+    try:
+        return None if text is None else json.loads(text)
+    except ValueError:
+        return None
+
+
+def put(target: Path, data: str | bytes, wait: float = 2.0, *, mode: int | None = None, sync: bool = False) -> None:
+    """`data`, text as UTF-8 with its line ends as they are, written whole to a temporary file of its own beside
+    `target` (`new_tmp`) and moved into place (`replace`). Refused or failed, the file there is as it was and no
+    temporary file is left. With `mode` the temporary file is made with it, so it is never open wider, and with
+    `sync` it reaches the disk before the move."""
+    target = Path(target)
+    tmp = new_tmp(target)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+    try:
+        with os.fdopen(os.open(tmp, flags, 0o666 if mode is None else mode), "wb") as out:
+            if mode is not None:
+                os.chmod(tmp, mode)     # the mode asked, whatever the umask took
+            out.write(data.encode("utf-8") if isinstance(data, str) else data)
+            if sync:
+                out.flush()
+                with contextlib.suppress(OSError):
+                    os.fsync(out.fileno())
+        replace(tmp, target, wait)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+def _read_only(path) -> bool:
+    """Whether the file at `path` has no write bit, which on Windows is its read-only attribute. One that cannot be
+    asked is not taken as read-only."""
+    try:
+        held = os.stat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(held.st_mode) and not held.st_mode & stat.S_IWRITE
+
+
 def replace(source: Path, target: Path, wait: float = 2.0) -> None:
     """`os.replace`, tried again for `wait` seconds when it is refused. On Windows a reader holding the target open
     for a moment refuses it, so a short wait lets the write through. Still refused after that, the error is raised
-    as before (winsweep, 4 November 2026)."""
+    as before (winsweep, 4 November 2026), and at once where the target is read-only on Windows, which no wait
+    changes (idg-1wlu)."""
     until = time.time() + wait
     while True:
         try:
             os.replace(source, target)
             return
         except PermissionError:
-            if time.time() > until:
+            if NEEDS_WRITABLE_TARGET and _read_only(target) or time.time() >= until:
                 raise
             time.sleep(0.1)
 

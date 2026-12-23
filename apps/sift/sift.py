@@ -1620,7 +1620,7 @@ def reset(folder, dry_run: bool = False, wait: float | None = None) -> dict:
         if log_path(folder).exists():
             target = archive_name(folder)
             target.parent.mkdir(exist_ok=True)
-            os.replace(log_path(folder), target)
+            locks.replace(log_path(folder), target)
             kept = f"{ARCHIVE_DIR}/{target.name}"
         cleared = [i for i, name in enumerate(sc.header) if name in RESET_COLUMNS or is_own(name)]
         before = csv_text(sc)
@@ -1889,11 +1889,14 @@ _REFERENCES: dict = {}
 _EXTRAS: dict = {}
 
 
-def references(folder) -> dict:
+def references(folder, to_write: bool = False) -> dict:
     """The references `screening.references.json` keeps by rec_id, each record's `crossref`, a list of
     each reference's DOI, year and folded titles, and `openalex`, the IDs of the works OpenAlex says it
-    cites, either missing until its service was asked. Read once for each change to the file."""
+    cites, either missing until its service was asked. Read once for each change to the file. With `to_write`,
+    one held or refused is refused first, never taken as empty."""
     path = Path(folder) / REFERENCES_NAME
+    if to_write:
+        locks.read_for_write(path)
     try:
         st = path.stat()
     except OSError:
@@ -2249,7 +2252,7 @@ def write_filled(folder, cells: dict, refs: dict | None = None, wait: float | No
                 done.add(rec)
         if csv_text(sc) != before:
             write_atomic(csv_path(folder), csv_text(sc))
-        held = dict(references(folder))
+        held = dict(references(folder, True))
         changed = False
         for rec, entry in (refs or {}).items():
             rec = str(rec).strip()
@@ -3251,9 +3254,13 @@ def own_cell(sc: Screening, rec: str, c: dict, value) -> str:
     return text
 
 
-def read_settings(folder) -> dict:
+def read_settings(folder, to_write: bool = False) -> dict:
     """`sift.json` beside the CSV as it stands, every key it holds, or an empty record when it is not
-    there or cannot be read."""
+    there or cannot be read. With `to_write`, for a save built on it, one held, refused or not UTF-8 is refused,
+    never taken as empty (`locks.read_for_write`)."""
+    if to_write:
+        data = locks.json_for_write(Path(folder) / SETTINGS_NAME)
+        return data if isinstance(data, dict) else {}
     try:
         data = json.loads((Path(folder) / SETTINGS_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -3296,7 +3303,7 @@ def keep_numbers(folder, wait: float | None = 1.0) -> bool:
     try:
         with locks.held(lock_path(folder), wait):
             sc = load(folder)
-            data = read_settings(folder)
+            data = read_settings(folder, True)
             kept = data.get(NUMBERS_KEY) if isinstance(data.get(NUMBERS_KEY), dict) else {}
             now = numbers_of(folder, sc, data)
             fresh = {rec: n for rec, n in now.items() if kept.get(rec) != n}
@@ -3445,7 +3452,7 @@ def save_view(folder, view=None, columns=None, filters=None, find=None, wait: fl
     widths = sidebar_widths(sidebar) if sidebar is not None else {}
     with locks.held(lock_path(folder), wait):
         sc = load(folder)
-        data = read_settings(folder)
+        data = read_settings(folder, True)
         held = data.get("table") if isinstance(data.get("table"), dict) else {}
         now = table_settings(folder, sc)
         if view is not None:
@@ -3688,7 +3695,7 @@ def column(folder, act, key=None, name=None, kind=None, options=None, tool: str 
         return form_field(folder, key, spec, tool=tool, wait=wait, said="column")
     with locks.held(lock_path(folder), wait):
         sc = load(folder)
-        data = read_settings(folder)
+        data = read_settings(folder, True)
         held = data.get("table") if isinstance(data.get("table"), dict) else {}
         now = table_settings(folder, sc)
         own = [dict(c) for c in now["own"]]
@@ -3783,7 +3790,7 @@ def form_field(folder, key=None, spec=None, tool: str = TOOL, wait: float | None
     spec = spec if isinstance(spec, dict) else {}
     with locks.held(lock_path(folder), wait):
         sc = load(folder)
-        data = read_settings(folder)
+        data = read_settings(folder, True)
         held = data.get("table") if isinstance(data.get("table"), dict) else {}
         now = table_settings(folder, sc)
         own = [dict(c) for c in now["own"]]
@@ -3908,7 +3915,7 @@ def order_form(folder, sections, wait: float | None = None) -> dict:
         raise SiftError(sift_words.t("sift_server.the_form_s_order_is"))
     with locks.held(lock_path(folder), wait):
         sc = load(folder)
-        data = read_settings(folder)
+        data = read_settings(folder, True)
         held = data.get("table") if isinstance(data.get("table"), dict) else {}
         now = table_settings(folder, sc)
         own = [dict(c) for c in now["own"]]
@@ -4146,7 +4153,7 @@ def save_pdf(folder, rec_id, data: bytes, replace: bool = False, wait: float | N
                 fh.write(bytes(data))
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, target)
+            locks.replace(tmp, target)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -4196,8 +4203,12 @@ def run_order(name: str) -> tuple:
     return (m.group(1), int(m.group(2) or 1)) if m else (name, 1)
 
 
-def found_pdfs(folder) -> dict:
-    """The PDFs a screening took from earlier runs, `{name: {"size", "from"}}`, or empty."""
+def found_pdfs(folder, to_write: bool = False) -> dict:
+    """The PDFs a screening took from earlier runs, `{name: {"size", "from"}}`, or empty. With `to_write`, one
+    held or refused is refused, never taken as empty."""
+    if to_write:
+        data = locks.json_for_write(Path(folder) / PDF_DIR / FOUND_NAME)
+        return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
     try:
         data = json.loads((Path(folder) / PDF_DIR / FOUND_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
@@ -4214,7 +4225,7 @@ def write_found(folder, found: dict) -> None:
 
 
 def forget_found(folder, name: str) -> None:
-    found = found_pdfs(folder)
+    found = found_pdfs(folder, True)
     if name in found:
         del found[name]
         write_found(folder, found)
@@ -4324,7 +4335,7 @@ def gather_pdfs(folder, wait: float | None = 1.0, held: bool = False) -> int:
             sc = load(folder)
             wanting = [rec for rec in sc.ids if safe(rec) and pdf_path(folder, rec) is None]
             base = Path(folder) / PDF_DIR
-            found = found_pdfs(folder)
+            found = found_pdfs(folder, True)
             taken = 0
             for rec in wanting:
                 src = pdf_for(sc, rec, by_doi, by_title)

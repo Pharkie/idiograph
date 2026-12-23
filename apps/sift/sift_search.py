@@ -87,9 +87,7 @@ import csv
 import hashlib
 import io
 import json
-import os
 import re
-import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -3090,10 +3088,15 @@ def run_title(run_dir: Path) -> str:
 NUMBERS_NAME = "numbers.json"
 
 
-def held_numbers(folder) -> dict:
-    """The numbers `runs/numbers.json` keeps, each a run folder's name and its number, or none."""
+def held_numbers(folder, to_write: bool = False) -> dict:
+    """The numbers `runs/numbers.json` keeps, each a run folder's name and its number, or none. With `to_write`,
+    one held or refused is refused, never taken as none."""
     try:
-        held = json.loads((runs_path(folder) / NUMBERS_NAME).read_text(encoding="utf-8"))
+        path = runs_path(folder) / NUMBERS_NAME
+        text = locks.read_for_write(path) if to_write else path.read_text(encoding="utf-8")
+        held = json.loads(text or "{}")
+    except locks.Unreadable:
+        raise
     except (OSError, ValueError, UnicodeDecodeError):
         return {}
     if not isinstance(held, dict):
@@ -3101,12 +3104,12 @@ def held_numbers(folder) -> dict:
     return {str(k): v for k, v in held.items() if isinstance(v, int) and not isinstance(v, bool) and v > 0}
 
 
-def run_numbers(folder) -> dict:
+def run_numbers(folder, kept: dict | None = None) -> dict:
     """Each run's number, Run 1 up in the order the runs were made, by its folder's name: those
     `runs/numbers.json` keeps, then each run it does not hold yet after the highest, in the order made.
     A number kept stays its run's, so a run removed by hand never moves a later run's number. Only
     reads."""
-    numbers = held_numbers(folder)
+    numbers = held_numbers(folder) if kept is None else dict(kept)
     top = max(numbers.values(), default=0)
     for p in reversed(run_dirs(folder)):
         if p.name not in numbers:
@@ -3118,8 +3121,9 @@ def run_numbers(folder) -> dict:
 def keep_numbers(folder) -> None:
     """`runs/numbers.json` written as a run folder is made, so each run's number is kept from then on,
     and only when a run it does not hold is there. The caller holds the folder's lock."""
-    numbers = run_numbers(folder)
-    if numbers != held_numbers(folder):
+    kept = held_numbers(folder, True)
+    numbers = run_numbers(folder, kept)
+    if numbers != kept:
         write_text(runs_path(folder) / NUMBERS_NAME, json.dumps(numbers, indent=1) + "\n")
 
 
@@ -3193,18 +3197,27 @@ def refuse_begun(run_dir: Path) -> None:
         raise SearchError(sift_words.t("sift_server.search.the_run_of_holds_so", name=run_said(run_dir.name), why=why))
 
 
-def read_run(run_dir: Path) -> dict:
+def read_run(run_dir: Path, to_write: bool = False) -> dict:
     try:
-        data = json.loads((run_dir / RUN_FILE).read_text(encoding="utf-8"))
+        # with `to_write`, one held or refused is refused, never taken as empty and written over
+        path = run_dir / RUN_FILE
+        text = locks.read_for_write(path) if to_write else path.read_text(encoding="utf-8")
+        data = json.loads(text or "{}")
         return data if isinstance(data, dict) else {}
+    except locks.Unreadable:
+        raise
     except (OSError, ValueError, UnicodeDecodeError):
         return {}
 
 
-def read_log(run_dir: Path) -> list[dict]:
+def read_log(run_dir: Path, to_write: bool = False) -> list[dict]:
     try:
-        return [dict(r) for r in csv.DictReader(io.StringIO((run_dir / sift.SEARCHES_NAME).read_bytes().decode("utf-8-sig"),
-                                                             newline=""))]
+        path = run_dir / sift.SEARCHES_NAME
+        text = (locks.read_for_write(path) or "").removeprefix("\ufeff") if to_write \
+            else path.read_bytes().decode("utf-8-sig")
+        return [dict(r) for r in csv.DictReader(io.StringIO(text, newline=""))]
+    except locks.Unreadable:
+        raise
     except (OSError, UnicodeDecodeError, csv.Error):
         return []
 
@@ -3514,10 +3527,10 @@ def carry(folder, run_dir: Path, day: str, records: list[dict], ctx: Context) ->
     # Fill from OpenAlex filling a carried one's own columns where it lacks them, and the references go with it
     got = fill_from_openalex(ctx, fresh)
     fresh = numbered_on(fresh, sc.ids)
-    refs = {m["rec_id"]: dict(sift.references(earlier).get(m["rec_id"]) or {}, **(m.get("references") or {}))
+    refs = {m["rec_id"]: dict(sift.references(earlier, True).get(m["rec_id"]) or {}, **(m.get("references") or {}))
             for m in kept}
     refs.update({m["rec_id"]: m["references"] for m in fresh if m.get("references")})
-    settings = sift.read_settings(earlier)
+    settings = sift.read_settings(earlier, True)
     pdfs = {m["rec_id"]: sift.pdf_path(earlier, m["rec_id"]) for m in kept}
     write_text(run_dir / sift.CSV_NAME, ctx.scrub(carried_text(sc, kept, fresh)))
     sift.write_references(run_dir, {k: v for k, v in refs.items() if v})
@@ -3531,13 +3544,9 @@ def carry(folder, run_dir: Path, day: str, records: list[dict], ctx: Context) ->
             continue
         (run_dir / sift.PDF_DIR).mkdir(exist_ok=True)
         target = run_dir / sift.PDF_DIR / f"{rec}.pdf"
-        fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
-        os.chmod(tmp, 0o644)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(src.read_bytes())
-        os.replace(tmp, target)
+        locks.put(target, src.read_bytes(), mode=0o644)
         copied[target.name] = target.stat().st_size
-    searched = read_log(earlier)
+    searched = read_log(earlier, True)
     return {"merged": kept + fresh, "filled": got["abstracts"], "authors_filled": got["authors"], "cited_filled": got["cited"],
             "openalex_filled": got["openalex"], "crossref_filled": got["crossref"],
             "searched": searched,
@@ -3597,7 +3606,7 @@ def run(folder, which=None, day: str | None = None, sources=None, progress=None,
             refuse_begun(run_dir)
             run_dir.mkdir(parents=True, exist_ok=True)
             keep_numbers(folder)
-            old = read_run(run_dir)
+            old = read_run(run_dir, True)
             clear_carry(run_dir, old.get("carried"))
             for p in list(run_dir.glob("raw_*.json")) + [run_dir / n for n in (sift.CSV_NAME, sift.SEARCHES_NAME,
                                                                                 sift.PRISMA_NAME, sift.COUNTS_NAME,
@@ -3795,7 +3804,7 @@ def take_export(folder, source: str, data: bytes, name: str, day: str | None = N
     with locks.held(lock_path(folder), wait):
         run_dir = drop_target(folder, day, run)
         refuse_begun(run_dir)
-        meta = read_run(run_dir)
+        meta = read_run(run_dir, True)
         data_file = read_file(folder)
         v = version_of(data_file, meta.get("version")) if meta.get("version") else None
         if v is None:
@@ -3817,10 +3826,7 @@ def take_export(folder, source: str, data: bytes, name: str, day: str | None = N
                 if p.is_file():
                     p.unlink()
             target = run_dir / f"{source}.{kind}"
-            fd, tmp = tempfile.mkstemp(dir=str(run_dir), prefix=f".{target.name}.", suffix=".tmp")
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(bytes(data))
-            os.replace(tmp, target)
+            locks.put(target, bytes(data), mode=0o600)
             if not meta:
                 have = keys_set()
                 meta = {"version": v["version"], "draft": not v.get("registered"), "date": day, "started": now_iso(),

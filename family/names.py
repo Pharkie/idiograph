@@ -44,6 +44,7 @@ import re
 from pathlib import Path
 
 import i18n
+import locks
 
 # the list's file at the project's root (namesui)
 FILE = "idiograph-names.json"
@@ -95,11 +96,10 @@ def old_path(key) -> Path | None:
 
 
 def read_file(path: Path) -> list[dict]:
-    """The entries a list's file holds, none when it cannot be read."""
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    """The entries a list's file holds, none when there is none or it is not JSON. One held, refused or not
+    UTF-8 is refused (`locks.read_for_write`), never read as no names, which a save would write over it and an
+    export would leave the real names in."""
+    data = locks.json_for_write(path)
     rows = data.get("entries") if isinstance(data, dict) else None
     out = []
     for raw in rows if isinstance(rows, list) else []:
@@ -129,9 +129,7 @@ def load_at(root, project: dict | None = None, project_path: Path | None = None)
         old.unlink(missing_ok=True)
         if project_path is not None and isinstance(project, dict):
             kept = {k: v for k, v in project.items() if k != KEY_FIELD}
-            tmp = Path(project_path).with_name(f".{Path(project_path).name}.names")
-            tmp.write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-            os.replace(tmp, project_path)
+            locks.put(project_path, json.dumps(kept, ensure_ascii=False, indent=2) + "\n")
     except OSError:
         pass
     return entries
@@ -186,12 +184,7 @@ def save_at(root, entries: list[dict]) -> None:
         except OSError:
             pass
         return
-    tmp = target.with_name(f".{target.stem}.tmp")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(tmp, flags, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump({"entries": entries}, fh, ensure_ascii=False, indent=1)
-    os.replace(tmp, target)
+    locks.put(target, json.dumps({"entries": entries}, ensure_ascii=False, indent=1), mode=0o600)
     try:
         os.chmod(target, 0o600)
     except OSError:

@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import sift_words
 import binascii
+import contextlib
 import json
 import re
 import threading
@@ -165,14 +166,21 @@ def reviews_old(held: dict) -> list[dict]:
     return out[:REVIEWS_KEPT]
 
 
-def reviews_kept() -> list[dict]:
+# the reviews opened in this run that the list could not take (held, damaged, read-only), so they open all the same
+UNLISTED: dict[str, dict] = {}
+
+
+def reviews_kept(held: dict | None = None) -> list[dict]:
     """The reviews in the list, newest first, each `{"folder", "opened"}` and `name` when he gave one,
-    or until the list is first written the two lists before it, read into one."""
-    held = srv.state()
+    or until the list is first written the two lists before it, read into one. `held` is the state a save read,
+    so the list it writes back is the one read for it."""
+    held = srv.state() if held is None else held
     rows = held.get("sift_reviews")
-    if not isinstance(rows, list):
-        return reviews_old(held)
-    return [e for e in rows if isinstance(e, dict) and e.get("folder")]
+    rows = [e for e in rows if isinstance(e, dict) and e.get("folder")] if isinstance(rows, list) \
+        else reviews_old(held)
+    new = [e for e in UNLISTED.values()
+           if not any(srv.same_folder(srv.abs_path(e["folder"]), srv.abs_path(r["folder"])) for r in rows)]
+    return new + rows
 
 
 def kept_review(folder: Path) -> dict | None:
@@ -184,8 +192,11 @@ def remember_review(folder: Path, name: str | None = None, run: str | None = Non
     """A review to the head of the list, with the name he gave, `name`, or the one it had when that is
     None, and `run`, the run whose screening he opened, or the one it had when that is None, and the
     two lists before it gone. The cases' entries stay as they were."""
-    data = srv.state()
-    kept = reviews_kept()
+    try:
+        data = srv.state(to_write=True)
+    except OSError:
+        data = None
+    kept = reviews_kept(data)
     was = next((e for e in kept if srv.same_folder(srv.abs_path(e["folder"]), folder)), None)
     entry = {"folder": srv.rel_path(folder), "opened": int(time.time())}
     given = (was or {}).get("name") if name is None else name
@@ -199,10 +210,15 @@ def remember_review(folder: Path, name: str | None = None, run: str | None = Non
         entry["question"] = was["question"]
     if isinstance((was or {}).get("second"), dict):
         entry["second"] = was["second"]
-    data["sift_reviews"] = ([entry] + [e for e in kept if e is not was])[:REVIEWS_KEPT]
-    data.pop("sift", None)
-    data.pop("sift_searches", None)
-    srv.save_state(data)
+    if data is not None:
+        with contextlib.suppress(OSError):
+            data["sift_reviews"] = ([entry] + [e for e in kept if e is not was])[:REVIEWS_KEPT]
+            data.pop("sift", None)
+            data.pop("sift_searches", None)
+            srv.save_state(data)
+            UNLISTED.clear()
+            return
+    UNLISTED[str(folder)] = entry
 
 
 def review_name(folder: Path, entry: dict | None = None) -> str:
@@ -222,8 +238,8 @@ def edit_review(folder: Path, name, question) -> None:
     """A review's name and question as he gave them under Sift in Settings, kept in its entry in the
     list in place, its order and its run as they were, and never in its folder. A name or question
     the same as its plan's own leaves the entry without one, so the plan's own shows."""
-    data = srv.state()
-    kept = reviews_kept()
+    data = srv.state(to_write=True)
+    kept = reviews_kept(data)
     entry = next((e for e in kept if srv.same_folder(srv.abs_path(e["folder"]), folder)), None)
     if entry is None:
         raise srv.OutsideRoot(_w("REVIEW_NOT_OPENED"))
@@ -251,8 +267,8 @@ def save_second(folder: Path, raw) -> dict:
     """A project's second screener settings as he gave them under Sift in Settings, cleaned and kept
     in its entry in the list in place, its order, name, question and run as they were, and never in
     its folder. Answers the settings kept."""
-    data = srv.state()
-    kept = reviews_kept()
+    data = srv.state(to_write=True)
+    kept = reviews_kept(data)
     entry = next((e for e in kept if srv.same_folder(srv.abs_path(e["folder"]), folder)), None)
     if entry is None:
         raise srv.OutsideRoot(_w("REVIEW_NOT_OPENED"))
@@ -300,13 +316,15 @@ def eligibility_of(screening: Path) -> list[str]:
 def forget_review(folder: Path) -> str:
     """A review taken out of the list, as Distil's Remove from Idiograph takes a project out, its
     folder and every file in it left as they are. Answers the name it had."""
-    data = srv.state()
-    kept = reviews_kept()
+    data = srv.state(to_write=True)
+    kept = reviews_kept(data)
     entry = next((e for e in kept if srv.same_folder(srv.abs_path(e["folder"]), folder)), None)
     if entry is None:
         raise srv.OutsideRoot(_w("REVIEW_NOT_OPENED"))
     name = review_name(folder, entry) if folder.is_dir() else str(entry.get("name") or folder.name)
     data["sift_reviews"] = [e for e in kept if e is not entry]
+    for key in [k for k, e in UNLISTED.items() if srv.same_folder(srv.abs_path(e["folder"]), folder)]:
+        del UNLISTED[key]
     data.pop("sift", None)
     data.pop("sift_searches", None)
     srv.save_state(data)
@@ -560,7 +578,9 @@ def api_sift_review(body: dict) -> dict:
         trash, where = body.get("trash") is True, ""
         if trash:
             # his tick on Remove's card (removetrash, 10 November 2026): the folder to the system's Trash first, a
-            # move refused keeping the project in the list
+            # move refused keeping the project in the list. The list first, so one that will not give itself to be
+            # written refuses with no folder moved
+            srv.state(to_write=True)
             entry = kept_review(folder)
             if entry is None:
                 raise srv.OutsideRoot(_w("REVIEW_NOT_OPENED"))

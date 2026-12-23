@@ -44,13 +44,14 @@ library.
 from __future__ import annotations
 
 import json
-import os
 import re
 import secrets
 import threading
 import time
 from pathlib import Path
 from typing import Callable
+
+import locks
 
 INVITE_PREFIX = "invite/"
 POLL = 15.0
@@ -92,15 +93,7 @@ def team_folder_name(project_id: str) -> str:
 def write_new(target: Path, data: bytes) -> None:
     """`data` at `target` through a temporary name beginning with a dot in the same folder, renamed into place."""
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
-    with open(tmp, "wb") as out:
-        out.write(data)
-        out.flush()
-        try:
-            os.fsync(out.fileno())
-        except OSError:
-            pass
-    os.replace(tmp, target)
+    locks.put(target, data, sync=True)
 
 
 def complete(data: bytes) -> bool:
@@ -298,6 +291,7 @@ class FolderTransport:
                 sender, seq = key.split("/")
                 per.setdefault(sender, []).append((int(seq), int(k)))
             own = self.own(project_id)
+            locks.read_for_write(own / "seen.json")      # refused, never marked afresh over what is there
             mark = self.read_seen(own / "seen.json")
             was = dict(mark)
             for sender, items in per.items():

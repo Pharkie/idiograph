@@ -183,7 +183,7 @@ def recovery_copy(path: Path) -> Path | None:
 def recovery_error(path: Path) -> WorkbookError:
     copy = recovery_copy(path)
     if copy is None:
-        return WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
+        return WorkbookError(i18n.t("errors.could_read_nothing_written", name=path.name))
     return WorkbookError(i18n.t("server.board_recovery", name=path.name,
                                 copy=str(copy.relative_to(path.parent))))
 
@@ -1357,8 +1357,7 @@ def out_of(path: Path, data: dict) -> tuple[dict, callable]:
     # and the chunks a write superseded, which the file named and no longer does
     superseded = sorted(was - keep)
     # a chunk the file is to name that a write elsewhere put aside is brought back before the file names it
-    for name in sorted(keep):
-        restore(folder, name)
+    restore_all(folder, sorted(keep))
 
     def finish() -> None:
         supersede(folder, superseded)
@@ -1387,12 +1386,20 @@ def supersede(folder: Path, names) -> None:
             continue
         with contextlib.suppress(OSError):
             aside.mkdir(exist_ok=True)
-            os.replace(f, aside / name)
+            # best effort, after a save and under its lock: one held shut is left where it is for the next save
+            locks.replace(f, aside / name, wait=0)
             os.utime(aside / name, (now, now))
         _BYTES.pop(str(f), None)
 
 
-def restore(folder: Path, name: str) -> bool:
+def restore_all(folder: Path, names) -> None:
+    """`restore` for each of `names`, their waits 2 seconds in all, never 2 for each, under the save's lock."""
+    until = time.monotonic() + 2.0
+    for name in names:
+        restore(folder, name, until)
+
+
+def restore(folder: Path, name: str, until: float | None = None) -> bool:
     """A chunk a board file names brought back from `superseded/` when it is there and not beside the file; whether
     it is beside the file now."""
     folder = Path(folder)
@@ -1407,7 +1414,7 @@ def restore(folder: Path, name: str) -> bool:
     if not aside.exists():
         return False
     with contextlib.suppress(OSError):
-        os.replace(aside, f)
+        locks.replace(aside, f, 2.0 if until is None else max(0.0, until - time.monotonic()))
     _BYTES.pop(str(aside), None)
     return f.exists()
 
@@ -1433,9 +1440,10 @@ def sweep(path: Path, named_now: set[str]) -> list[Path]:
                 with contextlib.suppress(OSError):
                     f.unlink()
     aside = folder / SUPERSEDED
+    until = time.monotonic() + 2.0
     for name, f in chunk_files(aside).items():
         if name in named_now:
-            restore(folder, name)
+            restore(folder, name, until)
             continue
         with contextlib.suppress(OSError):
             if now - f.stat().st_mtime > SUPERSEDED_SECONDS:
@@ -1518,9 +1526,10 @@ def bring_named(copy: Path, path: Path) -> None:
     except (OSError, ValueError):
         return
     kept, folder = folder_of(copy), folder_of(path)
+    until = time.monotonic() + 2.0
     for board in boards_in(data):
         for name in names_of(head_of(board)):
-            if not restore(folder, name) and (kept / name).exists():
+            if not restore(folder, name, until) and (kept / name).exists():
                 folder.mkdir(parents=True, exist_ok=True)
                 _write_new(folder / name, (kept / name).read_bytes(), [])
 
@@ -1536,6 +1545,7 @@ def named_files(path: Path, data: dict | None = None) -> list[Path]:
             return []
     folder = folder_of(path)
     out = []
+    until = time.monotonic() + 2.0
     for board in boards_in(data):
         for name in sorted(names_of(head_of(board))):
             f = folder / name
@@ -1543,7 +1553,7 @@ def named_files(path: Path, data: dict | None = None) -> list[Path]:
                 f = found(f)
                 if f is None:
                     raise away()
-            elif not restore(folder, name):
+            elif not restore(folder, name, until):
                 raise away()
             out.append(f)
     return out

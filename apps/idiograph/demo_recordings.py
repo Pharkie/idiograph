@@ -246,6 +246,7 @@ class Fetch:
 
     def fetch(self, item: dict) -> None:
         """One file down to its first place's hidden name, counted, checked and put in its places."""
+        import locks  # here, as `audio` does, so the builds read this module without the app's
         targets = [Path(t) for t in item["targets"]]
         first = targets[0]
         first.parent.mkdir(parents=True, exist_ok=True)
@@ -271,9 +272,12 @@ class Fetch:
             for other in targets[1:]:
                 other.parent.mkdir(parents=True, exist_ok=True)
                 held = part_of(other)
-                shutil.copyfile(part, held)
-                os.replace(held, other)
-            os.replace(part, first)
+                try:
+                    shutil.copyfile(part, held)
+                    locks.replace(held, other)
+                finally:
+                    held.unlink(missing_ok=True)
+            locks.replace(part, first)
         finally:
             part.unlink(missing_ok=True)
 

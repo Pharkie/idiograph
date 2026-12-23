@@ -241,7 +241,7 @@ def load(root: Path, move: bool = True, cited: bool = True) -> dict | None:
         if isinstance(exc, OSError) and exc.filename is None:
             exc.filename = str(path)  # a read (rather than open) fault may not carry its path
         # `from exc`: a caller that can tell a fault that mends by waiting from one that does not reads the cause (review's Undo)
-        raise WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name)) from exc
+        raise WorkbookError(i18n.t("errors.could_read_nothing_written", name=path.name)) from exc
     if not isinstance(data, dict):
         raise WorkbookError(i18n.t("server.gets_file_nothing_written", name=path.name))
     board_history.place(path, data)

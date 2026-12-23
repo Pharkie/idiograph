@@ -94,7 +94,6 @@
   "server.take_kind_key_quotes": "key quotes",
   "server.take_kind_notes": "sticky notes",
   "server.take_kind_board": "name or note",
-  "server.could_read_nothing_written": "{name} could not be read, so nothing was written.",
   "server.progress_unreadable": "{name}, this participant's progress, could not be read, so nothing was written. It can be moved aside into the participant's _Archive folder, kept whole, and their progress started afresh.",
   "server.progress_aside_readable": "{name} reads fine, so it was not moved aside and nothing was changed.",
   "server.progress_aside_none": "There is no {name} to move aside, so nothing was changed.",

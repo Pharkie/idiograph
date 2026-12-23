@@ -65,6 +65,7 @@ HERE = boot.ROOT
 
 import app_folders  # noqa: E402  the Windows app's console twin, by name
 import app_identity  # noqa: E402  which of the three apps, by --app
+import locks  # noqa: E402
 
 NAME = "idiograph"
 TITLE = "Idiograph"
@@ -1018,9 +1019,7 @@ def add_to_desktop(entry: dict, path: Path | None = None, now: datetime | None =
     servers[NAME] = entry
     data["mcpServers"] = servers
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".idiograph-tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    locks.put(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     kept = f" Its settings file as it was is kept beside it, as {backup.name}." if backup else ""
     return {"written": True, "there": True, "replaced": replaced, "backup": backup.name if backup else None,
             "said": f"{'Updated Idiograph in' if replaced else 'Added Idiograph to'} Claude Desktop.{kept} {RESTART_DESKTOP}"}

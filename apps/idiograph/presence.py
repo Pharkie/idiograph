@@ -68,18 +68,18 @@ def install_id() -> str:
         if _ID[0] == str(path) and _ID[1]:
             return _ID[1]
         got = ""
+        keep = True
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = locks.json_for_write(path)
             got = str(data.get("id") or "") if isinstance(data, dict) else ""
-        except (OSError, ValueError):
-            got = ""
+        except OSError:
+            keep = False                # there and not read: this run's own id, and the one kept stays
         if not got:
             got = secrets.token_hex(8)
             try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = locks.new_tmp(path)
-                tmp.write_text(json.dumps({"id": got}) + "\n", encoding="utf-8", newline="\n")
-                os.replace(tmp, path)
+                if keep:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    locks.put(path, json.dumps({"id": got}) + "\n")
             except OSError:
                 pass
         _ID[0], _ID[1] = str(path), got
@@ -143,10 +143,8 @@ def write(root, ident: str = "", name: str = "", now: float | None = None) -> bo
         folder = Path(root) / DIR
         folder.mkdir(exist_ok=True)
         target = folder / f"{ident}.json"
-        tmp = locks.new_tmp(target)
         body = {"id": ident, "name": name or computer(), "app": getattr(srv, "APP", ""), "time": now or time.time()}
-        tmp.write_text(json.dumps(body, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-        os.replace(tmp, target)
+        locks.put(target, json.dumps(body, ensure_ascii=False) + "\n")
         return True
     except Exception:
         return False

@@ -50,6 +50,7 @@ from pathlib import Path, PurePosixPath
 
 import formats
 import i18n
+import locks
 from locks import NAME as LOCK_NAME
 
 SUFFIX = ".idiograph"
@@ -88,9 +89,16 @@ def sent_name(name: str) -> str:
     return clean + SUFFIX
 
 
+def temporary(name: str) -> bool:
+    """Whether a file's name is one a save writes before it moves it into place, one left by a save cut short:
+    it may hold anything the file it was for holds, real names among them."""
+    hidden = name.startswith(".") and (name.endswith((".tmp", ".names", ".restore")) or ".idiograph.tmp." in name)
+    return hidden or name == "idiograph-project.tmp"
+
+
 def never_sent(rel: PurePosixPath) -> bool:
     # a board's or a workbook's kept copy of its old bytes, in a private recovery folder (idg-2gp, idg-ect)
-    if "idiograph-recovery" in rel.parts:
+    if "idiograph-recovery" in rel.parts or temporary(rel.name):
         return True
     return any(part in LEFT_OUT or part.startswith("~$") or REAL_NAMES_KEPT in part for part in rel.parts)
 
@@ -274,7 +282,7 @@ def send(root: Path, name: str, dest: Path, version: str = "", chosen: dict | No
                     zf.writestr(TOP + rel, src)
                 else:
                     zf.write(src, TOP + rel)
-        os.replace(tmp, dest)
+        locks.replace(tmp, dest)
     except BaseException:
         try:
             tmp.unlink()

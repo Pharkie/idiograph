@@ -23,6 +23,8 @@ import sys
 import threading
 from pathlib import Path
 
+import locks
+
 NAME = "home-cache.json"
 FORMAT = 2
 READER = 1
@@ -209,7 +211,7 @@ def save(path: Path, want: dict, tables: dict, current) -> bool:
     try:
         tmp.write_text(json.dumps({"stamp": want, "tables": kept}, ensure_ascii=False, separators=(",", ":")),
                        encoding="utf-8", newline="\n")
-        os.replace(tmp, path)
+        locks.replace(tmp, path)
     except (OSError, TypeError, ValueError):
         try:
             tmp.unlink()

@@ -124,8 +124,8 @@ def test_sift_fixes(scratch):
     for app, name in (("sift", "Sift"), ("trace", "Trace")):
         made, copied, files = got[app]
         check(f"256: {name}'s first start copies its settings and recent list from Idiograph's, and no demo and no "
-              f"participant into its own folder",
-              made and files == ["config.json", "state.json"] and all("demo" not in str(p) for p in copied), str(files))
+              f"participant into its own folder, the settings and their lock alone",
+              made and files == [".config.json.lock", "config.json", "state.json"] and all("demo" not in str(p) for p in copied), str(files))
     check("256: and Idiograph's data folder, its demo among it, is byte for byte as it was",
           shas(idio["data"]) == idio_before and (idio["demo"] / "Juno").is_dir(), str(len(idio_before)))
 
@@ -181,7 +181,7 @@ def test_sift_fixes(scratch):
     for app, name in (("sift", "Sift"), ("trace", "Trace")):
         check(f"256: {name}'s start, through the start the server runs, with Idiograph's modules registered, leaves no "
               f"demo and no participant folder in its data folder, only its settings and recent list",
-              folders[app] != idio_data and own_files[app] == ["config.json", "state.json"], str(own_files[app]))
+              folders[app] != idio_data and own_files[app] == [".config.json.lock", "config.json", "state.json"], str(own_files[app]))
     check("256: and Sift's and Trace's starts leave Idiograph's data folder byte for byte as its own start left it",
           shas(idio_data) == idio_after, str(len(idio_after or {})))
     check("256: a run starts the start hooks of the apps it serves alone: Sift's and Trace's none of Idiograph's, "

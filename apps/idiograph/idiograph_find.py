@@ -242,7 +242,7 @@ def distil_found(words: list[str], scope: str, cases: list[dict], project: dict 
                 except Exception as retry:
                     if isinstance(retry, WorkbookError):
                         raise
-                    raise WorkbookError(i18n.t("server.could_read_nothing_written", name=book.name)) from retry
+                    raise WorkbookError(i18n.t("errors.could_read_nothing_written", name=book.name)) from retry
             else:
                 items = []
                 if warnings is not None:

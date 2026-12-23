@@ -35,6 +35,7 @@ from pathlib import Path
 import openpyxl
 
 import i18n
+import locks
 import shared_strings  # noqa: F401  keeps a line feed a line feed on Windows, before any save
 # the readers Trace shares, the family's since 22 October 2026 (family/textfiles.py), kept by these names here
 from textfiles import (DOCX_MAX, HEADING_NAME, Unreadable, _FALLBACK, _NOT_WORDS, _W, _docx_body,  # noqa: F401
@@ -1220,7 +1221,7 @@ def add_sheets(sheets, out) -> Path:
             taken.add(str(title).lower())
         book.save(tmp)
         shared(tmp, plain=True)
-        os.replace(tmp, out)
+        locks.replace(tmp, out)
     finally:
         book.close()
         if tmp.exists():

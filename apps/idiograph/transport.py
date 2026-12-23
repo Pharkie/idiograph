@@ -39,6 +39,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+import locks
+
 INVITE_PREFIX = "invite/"
 ENV = "IDIOGRAPH_TEAM_LOOPBACK"
 # the routes by name, each a factory(device, team), registered by the route's own module
@@ -152,9 +154,7 @@ class Loopback:
         folder = self.box(project_id) / "blobs"
         folder.mkdir(parents=True, exist_ok=True)
         safe = "".join(ch if ch.isalnum() else "_" for ch in blob)
-        tmp = folder / f".{safe}.tmp"
-        tmp.write_bytes(data)
-        os.replace(tmp, folder / safe)
+        locks.put(folder / safe, data)
         return len(data)
 
     def get_blob(self, project_id: str, blob: str) -> bytes:

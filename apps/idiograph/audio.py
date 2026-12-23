@@ -154,7 +154,7 @@ def put_offset_bytes(folder: Path, data: bytes) -> Path:
     tmp = locks.new_tmp(target)
     try:
         tmp.write_bytes(data)
-        os.replace(tmp, target)
+        locks.replace(tmp, target)
     except BaseException:
         # a file that cannot be put over (read-only on Windows), a full disk or a stop part way leaves no temporary file
         with contextlib.suppress(OSError):

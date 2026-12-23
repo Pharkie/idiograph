@@ -208,9 +208,9 @@ def test_sift(scratch):
           [[r[h] for h in keep] for r in after] == [[r[h] for h in keep] for r in original]
           and [(r["decision"], r["reason"]) for r in after]
           == [("include", ""), ("exclude", "E2"), ("maybe", ""), ("", ""), ("exclude", "E2")], str([(r["decision"], r["reason"]) for r in after]))
-    check("98: the CSV is written whole through a temporary file and os.replace, its permissions kept, its lines as they were",
+    check("98: the CSV is written whole through a temporary file and locks.replace, its permissions kept, its lines as they were",
           mode_is(csv_file, 0o640) and not [p for p in folder.iterdir() if p.suffix == ".tmp"]
-          and "os.replace(tmp, path)" in inspect.getsource(sift.write_atomic) and "mkstemp(dir=str(path.parent)" in inspect.getsource(sift.write_atomic)
+          and "locks.replace(tmp, path)" in inspect.getsource(sift.write_atomic) and "mkstemp(dir=str(path.parent)" in inspect.getsource(sift.write_atomic)
           and "write_atomic(csv_path(sc.folder), after)" in inspect.getsource(sift.rebuild) and b"\r\n" in csv_file.read_bytes())
 
     # full text: the records accepted or left at maybe, its columns added when missing

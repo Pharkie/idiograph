@@ -283,11 +283,7 @@ def save_device_file(data: dict) -> None:
     """The device file written whole through a new name renamed into place, readable by its owner alone."""
     target = device_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = locks.new_tmp(target)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as out:
-        out.write(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
-    os.replace(tmp, target)
+    locks.put(target, json.dumps(data, indent=1, ensure_ascii=False) + "\n", mode=0o600)
     try:
         os.chmod(target, 0o600)
     except OSError:
@@ -583,10 +579,7 @@ def read_team(root: Path) -> dict | None:
 
 def write_team(root: Path, data: dict) -> None:
     target = team_path(root)
-    tmp = locks.new_tmp(target)
-    tmp.write_text(json.dumps(dict(data, schema=SCHEMA), indent=1, ensure_ascii=False) + "\n", encoding="utf-8",
-                   newline="\n")
-    os.replace(tmp, target)
+    locks.put(target, json.dumps(dict(data, schema=SCHEMA), indent=1, ensure_ascii=False) + "\n")
 
 
 def is_on(root: Path) -> bool:

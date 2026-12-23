@@ -32,6 +32,7 @@ import shlex
 import shutil
 import socketserver
 import subprocess
+import stat
 import sys
 import threading
 import time
@@ -274,7 +275,7 @@ def carried_state(environ=None) -> dict:
 def load_json(path: Path, fallback: dict) -> dict:
     if path.exists():
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
             merged = dict(fallback)
             merged.update(data)
             return merged
@@ -284,16 +285,34 @@ def load_json(path: Path, fallback: dict) -> dict:
 
 
 def save_json(path: Path, data: dict) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    locks.put(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
-def saved_config() -> dict:
-    """config.json as it sits on disk, with nothing merged into it."""
+@contextlib.contextmanager
+def settings_held(path: Path | None = None, wait: float | None = None):
+    """The settings file's lock held over a whole read, change and write of it, threads and processes both
+    (`locks.held`, a file beside the settings), so two saves at once keep both changes (idg-djkg). The order of
+    the locks: the server's `_lock` first, then a project's or a participant's, and this one last, nothing else
+    ever taken while it is held, so it cannot deadlock. A thread that holds it already goes on."""
+    path = Path(path or CONFIG_PATH)
+    lock = path.with_name(f".{path.name}.lock")
+    if locks.holds(lock):
+        yield
+        return
+    with locks.held(lock, wait):
+        yield
+
+
+def saved_config(to_write: bool = False, wait: float = 2.0) -> dict:
+    """config.json as it sits on disk, with nothing merged into it. With `to_write`, for a save built on it, a
+    file held, refused or not UTF-8 is refused after `wait` seconds, never taken as empty
+    (`locks.read_for_write`)."""
+    if to_write:
+        data = locks.json_for_write(CONFIG_PATH, wait)
+        return data if isinstance(data, dict) else {}
     if CONFIG_PATH.exists():
         try:
-            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
             if isinstance(data, dict):
                 return data
         except (ValueError, OSError):
@@ -390,29 +409,64 @@ def config_text_with(text: str, changes: dict) -> str | None:
     return out
 
 
-def write_config_keys(changes: dict, path: Path | None = None) -> bool:
+def keep_damaged(path: Path, wait: float = 2.0) -> None:
+    """Before a save writes afresh over settings, or a recent list, that open and are not one JSON object: the
+    file's bytes kept beside it as `<name>.damaged-<date and time>.json`, with its mode, never over an earlier one,
+    so nothing in it is lost. Bytes the newest copy already holds are not copied again, as when a save keeps being
+    refused. When it cannot be kept the save is refused."""
+    path = Path(path)
+    data = locks.bytes_for_write(path, wait)
+    if data is None or not data.strip():
+        return
+    with contextlib.suppress(ValueError):
+        if isinstance(json.loads(data.decode("utf-8-sig")), dict):
+            return
+    stamp = time.strftime("%Y-%m-%d_%H%M%S")
+    number = 1
+    try:
+        copies = list(path.parent.glob(f"{path.stem}.damaged-*{path.suffix}"))
+        if copies and max(copies, key=lambda p: (p.stat().st_mtime_ns, p.name)).read_bytes() == data:
+            return
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        while True:
+            tail = "" if number == 1 else f"-{number}"
+            kept = path.with_name(f"{path.stem}.damaged-{stamp}{tail}{path.suffix}")
+            try:
+                with open(kept, "xb", opener=lambda name, flags: os.open(name, flags, mode)) as out:
+                    out.write(data)
+                break
+            except FileExistsError:
+                number += 1
+        os.chmod(kept, mode)            # the file's own mode, whatever the umask took
+    except OSError:
+        raise locks.damaged(path) from None
+
+
+def write_config_keys(changes: dict, path: Path | None = None, wait: float = 2.0) -> bool:
     """Write only these settings into the settings file, the rest of it left byte for byte as it was,
     and nothing at all when the file already holds them. A file that is not one JSON object, or none,
-    is written afresh with them. Answers whether the file was written."""
+    is written afresh with them. Answers whether the file was written. One held, refused or not UTF-8 is
+    refused after `wait` seconds, the file as it was. Under the settings' lock (`settings_held`)."""
     path = Path(path or CONFIG_PATH)
-    try:
+    with settings_held(path, None if wait else 0):
         # read as bytes, so a file with Windows line ends keeps them
-        text = path.read_bytes().decode("utf-8") if path.exists() else None
-    except (OSError, UnicodeDecodeError):
-        text = None
-    edited = config_text_with(text, changes) if text is not None else None
-    if edited is None:
-        data = saved_config() if path == Path(CONFIG_PATH) else {}
-        if text is not None and all(k in data and data[k] == v for k, v in changes.items()):
+        text = locks.read_for_write(path, wait)
+        edited = config_text_with(text, changes) if text is not None else None
+        if edited is None:
+            try:
+                data = json.loads(text) if text is not None else {}
+            except ValueError:
+                data = {}
+            data = data if isinstance(data, dict) else {}
+            if text is not None and all(k in data and data[k] == v for k, v in changes.items()):
+                return False
+            keep_damaged(path, wait)
+            locks.put(path, json.dumps({**data, **changes}, indent=2, ensure_ascii=False) + "\n", wait)
+            return True
+        if edited == text:
             return False
-        save_json(path, {**data, **changes})
+        locks.put(path, edited, wait)
         return True
-    if edited == text:
-        return False
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(edited, encoding="utf-8", newline="")
-    os.replace(tmp, path)
-    return True
 
 
 def merge_config(saved: dict) -> dict:
@@ -546,8 +600,12 @@ def note_project_name(root, name: str) -> bool:
     name = str(name or "").strip()
     if ROOT_OVERRIDE or not name or root is None:
         return False
+    # a nicety, so nothing is waited for while `_lock` is held: the next Home writes it
     with _lock:
-        saved = saved_config()
+        try:
+            saved = saved_config(to_write=True, wait=0)
+        except OSError:
+            return False
         if not isinstance(saved.get("projects"), list):
             return False                     # a file from before the projects keeps its shape until Settings saves
         cfg = merge_config(saved)
@@ -558,8 +616,8 @@ def note_project_name(root, name: str) -> bool:
                 entry, changed = {"root": entry["root"], "name": name}, True
             entries.append(entry)
         try:
-            return write_config_keys({"projects": entries}) if changed else False
-        except OSError:
+            return write_config_keys({"projects": entries}, wait=0) if changed else False
+        except (OSError, WorkbookError):
             return False                     # a read-only or locked settings file: the name is a nicety, never a failure
 
 
@@ -620,9 +678,18 @@ def project_named(value: str) -> Path:
     raise OutsideRoot(i18n.t("errors.folder_project_s_root"))
 
 
-def state() -> dict:
+def state(to_write: bool = False) -> dict:
+    """The app's state. With `to_write`, for a save built on it, a file held or refused is refused, never taken as
+    empty, and left as it is. A damaged one, which opens and is not a JSON object, is kept beside (`keep_damaged`)
+    and read as empty, so the save writes it afresh."""
     if STATE_MEMORY is not None:
         return json.loads(json.dumps(STATE_MEMORY))
+    if to_write:
+        keep_damaged(STATE_PATH)
+        data = None
+        with contextlib.suppress(ValueError):
+            data = json.loads((locks.bytes_for_write(STATE_PATH) or b"").decode("utf-8-sig"))
+        return {"recent": [], **(data if isinstance(data, dict) else {})}
     return load_json(STATE_PATH, {"recent": []})
 
 
@@ -1085,25 +1152,39 @@ def first_start_copy(app: str | None = None, config_path: Path | None = None, so
     name = app_identity.check(app or APP)
     config_path = Path(config_path or CONFIG_PATH)
     sources = sources or first_start_sources(config_path)
-    own_config = load_json(config_path, {}) if config_path.exists() else {}
-    from_config = load_json(Path(sources["config"]), {}) if sources.get("config") else {}
-    from_state = load_json(Path(sources["state"]), {}) if sources.get("state") else {}
-    plan = app_identity.first_start_plan(name, own_config, from_config, state(), from_state,
-                                         from_base=sources.get("base"), own_base=own_base or REPO_ROOT)
-    if plan is None:
+    try:
+        with settings_held(config_path, 2.0):
+            own_config = locks.json_for_write(config_path) or {}
+            own_config = own_config if isinstance(own_config, dict) else {}
+            from_config = locks.json_for_write(Path(sources["config"])) or {} if sources.get("config") else {}
+            from_state = load_json(Path(sources["state"]), {}) if sources.get("state") else {}
+            # the recent list is a nicety: one that cannot be read is left, and the settings are still copied
+            try:
+                own_state, listed = state(to_write=True), True
+            except locks.Unreadable:
+                own_state, listed = {"recent": []}, False
+            plan = app_identity.first_start_plan(name, own_config, from_config, own_state, from_state,
+                                                 from_base=sources.get("base"), own_base=own_base or REPO_ROOT)
+            if plan is None:
+                return False
+            new_config, new_state = plan
+            env_from, env_to = sources.get("env"), Path(own_env or ENV_PATH)
+            if env_from and Path(env_from).is_file() and not env_to.exists() \
+                    and Path(env_from).resolve() != env_to.resolve():
+                env_to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(env_from, env_to)
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            if listed:
+                with contextlib.suppress(OSError):
+                    save_state(new_state)
+            # only what the copy adds or changes, the marker always among it, the rest of the file as it was
+            write_config_keys({k: v for k, v in new_config.items() if k not in own_config or own_config[k] != v},
+                              config_path)
+            return True
+    except (OSError, WorkbookError):
+        # a file that will not read, a folder that will not take the write, a lock held elsewhere: the app opens
+        # all the same, nothing taken as empty, and the next start copies
         return False
-    new_config, new_state = plan
-    env_from, env_to = sources.get("env"), Path(own_env or ENV_PATH)
-    if env_from and Path(env_from).is_file() and not env_to.exists() \
-            and Path(env_from).resolve() != env_to.resolve():
-        env_to.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(env_from, env_to)
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    save_state(new_state)
-    # only what the copy adds or changes, the marker always among it, the rest of the file as it was
-    write_config_keys({k: v for k, v in new_config.items() if k not in own_config or own_config[k] != v},
-                      config_path)
-    return True
 
 
 def shipped_config(app: str | None = None) -> dict:
@@ -1260,90 +1341,94 @@ def api_settings(body: dict) -> dict:
         refused = i18n.format_refused(body["formats"])
         if refused:
             raise WorkbookError(i18n.t("errors.formats_choice", what=refused))
-        held = i18n.formats_of(saved_config().get("formats"))
-        write_config_keys({"formats": {**held, **body["formats"]}})
+        with settings_held():
+            held = i18n.formats_of(saved_config(to_write=True).get("formats"))
+            write_config_keys({"formats": {**held, **body["formats"]}})
         cfg = config()
         return {"config": cfg, "ai": ai_state(cfg)}
     # and the day the one-time line about supporting the app first showed (supportcard, 28 October 2026), sent alone
     # by the note after the first Word export of PETs as the line shows: a day, YYYY-MM-DD, only that key written,
     # the first day kept, and anything that is not a day passed over. Until then the settings have no such key
     if set(body) == {"support_asked"}:
-        if is_day(body["support_asked"]) and not saved_config().get("support_asked"):
-            write_config_keys({"support_asked": body["support_asked"]})
+        with settings_held():
+            if is_day(body["support_asked"]) and not saved_config(to_write=True).get("support_asked"):
+                write_config_keys({"support_asked": body["support_asked"]})
         cfg = config()
         return {"config": cfg, "ai": ai_state(cfg)}
-    cfg = merge_config(saved_config())            # saved settings, never the --root override
-    for name in ("ai_suggest", "local_url"):
-        if name in body:
-            cfg[name] = body[name]
-    if body.get("ai_provider") in ai_mod.PROVIDERS:
-        cfg["ai_provider"] = body["ai_provider"]
-    # the OpenAI-style providers' own fields, as text, and the model each is asked by provider
-    for name in ("ai_address", "ai_deployment", "ai_api_version", "other_model", "lmstudio_url"):
-        if name in body:
-            cfg[name] = str(body[name] or "").strip()
-    if isinstance(body.get("ai_models"), dict):
-        cfg["ai_models"] = {**(cfg.get("ai_models") if isinstance(cfg.get("ai_models"), dict) else {}),
-                            **{p: str(m or "").strip() for p, m in body["ai_models"].items()
-                               if p in ai_mod.OPENAI_SHAPED}}
-    # the page sends the plain id, and a dated id already stored for the same model stays as it is
-    chosen = str(body.get("model") or "").strip()
-    if chosen and ai_mod.plain_model(cfg.get("model")) != chosen:
-        cfg["model"] = chosen
-    if "local_model" in body:
-        cfg["local_model"] = str(body.get("local_model") or "").strip()
-    # a page from before the rename sends only the old name, and it still lands. The old key is
-    # never written back: merge_config still reads it from a config that carries it, and a
-    # save drops it from the file
-    if "ai_suggest" not in body and "haiku" in body:
-        cfg["ai_suggest"] = bool(body["haiku"])
-    cfg.pop("haiku", None)
-    # the two ticks under Celebrations, saved as they stand. A page from before sends neither
-    for name in ("celebrations", "sound"):
-        if name in body:
-            cfg[name] = bool(body[name])
-    # Celebrations by screen, each as sent and the rest as the file has them, with `celebrations` true
-    # while any is on, and the one switch of a page from before, or Sift's or Trace's, sets all three
-    if isinstance(body.get("celebration_screens"), dict):
-        cfg["celebration_screens"] = celebrations_of(cfg, body["celebration_screens"])
-        cfg["celebrations"] = any(cfg["celebration_screens"].values())
-    elif "celebrations" in body:
-        cfg["celebration_screens"] = {k: cfg["celebrations"] for k in CHEER_SCREENS}
-    # each app's own settings as its screens and its part of Settings send them, of the apps this run serves
-    # alone (see `register`): Idiograph's interviewer, rounds, prompt, nudges, columns, exports and boards' bars
-    for save in hooks(SETTINGS_SAVE):
-        save(cfg, body)
-    # an app's own settings as its part of Settings holds them, each cleaned by the app, of the apps this run
-    # serves alone (see `register`): Sift's databases in their order and its Zotero library, never a key. A
-    # page from before one sends none, and the file keeps what it had
-    for owner, cleaners in SETTINGS_CLEAN.items():
-        for key, (kind, clean) in cleaners.items():
-            if owner in apps_served() and isinstance(body.get(key), kind):
-                cfg[key] = clean(body[key])
-    # Appearance, Light, Dark or Same as this computer, kept in the app's own settings as well as the
-    # page's browser storage, so Sift's and Trace's first start copy it (the split's third build)
-    if body.get("appearance") in APPEARANCES:
-        cfg["appearance"] = body["appearance"]
-    # the AI features turned off under AI features in Settings, each app's own (see `ai_on`). A save
-    # names only this app's, so another app's turned off stay as the file has them
-    if isinstance(body.get(app_identity.AI_OFF_KEY), list):
-        mine = app_identity.AI_FEATURES[APP]
-        kept = [f for f in app_identity.clean_ai_off(cfg.get(app_identity.AI_OFF_KEY)) if f not in mine]
-        sent = [f for f in body[app_identity.AI_OFF_KEY] if f in mine]
-        cfg[app_identity.AI_OFF_KEY] = app_identity.clean_ai_off(kept + sent)
-    # the language the page and the server's lines are in (i18ncore, 28 October 2026): a tag such as `es` or
-    # `en-US`, or "" for the computer's own, sent by the Language row under General the moment a row is ticked
-    # (i18nus)
-    if "language" in body and isinstance(body["language"], str) and (
-            not body["language"].strip() or i18n.normal(body["language"]) == body["language"].strip()):
-        cfg["language"] = body["language"].strip()
-    # and the formats beside it, a whole save keeping each key sent that is one of its choices
-    if isinstance(body.get("formats"), dict) and not i18n.format_refused(body["formats"]):
-        cfg["formats"] = {**i18n.formats_of(cfg.get("formats")), **body["formats"]}
-    # the tick at the end of General, read afresh by `idle_quit` at each look, so it holds at once
-    if "quit_when_closed" in body:
-        cfg["quit_when_closed"] = bool(body["quit_when_closed"])
-    save_json(CONFIG_PATH, cfg)
+    with settings_held():
+        cfg = merge_config(saved_config(to_write=True))            # saved settings, never the --root override
+        for name in ("ai_suggest", "local_url"):
+            if name in body:
+                cfg[name] = body[name]
+        if body.get("ai_provider") in ai_mod.PROVIDERS:
+            cfg["ai_provider"] = body["ai_provider"]
+        # the OpenAI-style providers' own fields, as text, and the model each is asked by provider
+        for name in ("ai_address", "ai_deployment", "ai_api_version", "other_model", "lmstudio_url"):
+            if name in body:
+                cfg[name] = str(body[name] or "").strip()
+        if isinstance(body.get("ai_models"), dict):
+            cfg["ai_models"] = {**(cfg.get("ai_models") if isinstance(cfg.get("ai_models"), dict) else {}),
+                                **{p: str(m or "").strip() for p, m in body["ai_models"].items()
+                                   if p in ai_mod.OPENAI_SHAPED}}
+        # the page sends the plain id, and a dated id already stored for the same model stays as it is
+        chosen = str(body.get("model") or "").strip()
+        if chosen and ai_mod.plain_model(cfg.get("model")) != chosen:
+            cfg["model"] = chosen
+        if "local_model" in body:
+            cfg["local_model"] = str(body.get("local_model") or "").strip()
+        # a page from before the rename sends only the old name, and it still lands. The old key is
+        # never written back: merge_config still reads it from a config that carries it, and a
+        # save drops it from the file
+        if "ai_suggest" not in body and "haiku" in body:
+            cfg["ai_suggest"] = bool(body["haiku"])
+        cfg.pop("haiku", None)
+        # the two ticks under Celebrations, saved as they stand. A page from before sends neither
+        for name in ("celebrations", "sound"):
+            if name in body:
+                cfg[name] = bool(body[name])
+        # Celebrations by screen, each as sent and the rest as the file has them, with `celebrations` true
+        # while any is on, and the one switch of a page from before, or Sift's or Trace's, sets all three
+        if isinstance(body.get("celebration_screens"), dict):
+            cfg["celebration_screens"] = celebrations_of(cfg, body["celebration_screens"])
+            cfg["celebrations"] = any(cfg["celebration_screens"].values())
+        elif "celebrations" in body:
+            cfg["celebration_screens"] = {k: cfg["celebrations"] for k in CHEER_SCREENS}
+        # each app's own settings as its screens and its part of Settings send them, of the apps this run serves
+        # alone (see `register`): Idiograph's interviewer, rounds, prompt, nudges, columns, exports and boards' bars
+        for save in hooks(SETTINGS_SAVE):
+            save(cfg, body)
+        # an app's own settings as its part of Settings holds them, each cleaned by the app, of the apps this run
+        # serves alone (see `register`): Sift's databases in their order and its Zotero library, never a key. A
+        # page from before one sends none, and the file keeps what it had
+        for owner, cleaners in SETTINGS_CLEAN.items():
+            for key, (kind, clean) in cleaners.items():
+                if owner in apps_served() and isinstance(body.get(key), kind):
+                    cfg[key] = clean(body[key])
+        # Appearance, Light, Dark or Same as this computer, kept in the app's own settings as well as the
+        # page's browser storage, so Sift's and Trace's first start copy it (the split's third build)
+        if body.get("appearance") in APPEARANCES:
+            cfg["appearance"] = body["appearance"]
+        # the AI features turned off under AI features in Settings, each app's own (see `ai_on`). A save
+        # names only this app's, so another app's turned off stay as the file has them
+        if isinstance(body.get(app_identity.AI_OFF_KEY), list):
+            mine = app_identity.AI_FEATURES[APP]
+            kept = [f for f in app_identity.clean_ai_off(cfg.get(app_identity.AI_OFF_KEY)) if f not in mine]
+            sent = [f for f in body[app_identity.AI_OFF_KEY] if f in mine]
+            cfg[app_identity.AI_OFF_KEY] = app_identity.clean_ai_off(kept + sent)
+        # the language the page and the server's lines are in (i18ncore, 28 October 2026): a tag such as `es` or
+        # `en-US`, or "" for the computer's own, sent by the Language row under General the moment a row is ticked
+        # (i18nus)
+        if "language" in body and isinstance(body["language"], str) and (
+                not body["language"].strip() or i18n.normal(body["language"]) == body["language"].strip()):
+            cfg["language"] = body["language"].strip()
+        # and the formats beside it, a whole save keeping each key sent that is one of its choices
+        if isinstance(body.get("formats"), dict) and not i18n.format_refused(body["formats"]):
+            cfg["formats"] = {**i18n.formats_of(cfg.get("formats")), **body["formats"]}
+        # the tick at the end of General, read afresh by `idle_quit` at each look, so it holds at once
+        if "quit_when_closed" in body:
+            cfg["quit_when_closed"] = bool(body["quit_when_closed"])
+        keep_damaged(CONFIG_PATH)
+        save_json(CONFIG_PATH, cfg)
     # `ai` is what the Themes screen's bar draws by, so a save from over it shows there at once
     return {"config": cfg, "ai": ai_state(cfg)}
 

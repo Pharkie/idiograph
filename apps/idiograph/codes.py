@@ -119,7 +119,7 @@ def load(root: Path) -> dict | None:
     try:
         data = locks.read_whole(path)
     except (OSError, ValueError):
-        raise WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
+        raise WorkbookError(i18n.t("errors.could_read_nothing_written", name=path.name))
     if not isinstance(data, dict):
         raise WorkbookError(i18n.t("codes.file_unreadable", name=path.name))
     return normal(data)

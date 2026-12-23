@@ -53,7 +53,7 @@ ZZ = {
         "server.board_changed_conversation_canvas_saved": "Zz: someone talked to this board, your canvas is in its History.",
         "server.project_s_file_longer_held": "Zz: the file has slipped away, drop it again.",
         "server.progress_unreadable": "Zz: {name} would not read, move it aside?",
-        "server.could_read_nothing_written": "Zz: {name} would not read, no marks made.",
+        "errors.could_read_nothing_written": "Zz: {name} would not read, no marks made.",
     },
     "lists.json": {
         "lists.and.two": "{a} & {b}", "lists.and.start": "{a} / {b}", "lists.and.middle": "{a} / {b}",
@@ -355,7 +355,7 @@ def test_refusal_codes(scratch: Path):
         "relay_needs_approval": [409, {"error": zz["team.refused.relay_needs_approval"], "code": "relay_needs_approval"}],
         "unreadable_now": [409, {"error": zz["review.draft.unreadable"].format(name="Wren"), "code": "unreadable_now"}],
         "busy": [409, {"error": zz["errors.another_write_these_files_under"], "code": "busy"}],
-        "workbook_damaged": [409, {"error": zz["server.could_read_nothing_written"].format(name=work.name),
+        "workbook_damaged": [409, {"error": zz["errors.could_read_nothing_written"].format(name=work.name),
                                    "code": "workbook_damaged"}],
     }
     check("307: over HTTP in the made-up language the server answers each with its words and its code beside them: no "

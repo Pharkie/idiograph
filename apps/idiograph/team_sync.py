@@ -322,9 +322,7 @@ def way_key(way) -> str:
 def save_state(root: Path, data: dict) -> None:
     target = state_path(root)
     target.parent.mkdir(exist_ok=True)
-    tmp = locks.new_tmp(target)
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, target)
+    locks.put(target, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
 
 
 def run_lock(root: Path):
@@ -986,9 +984,7 @@ def read_out(root: Path) -> list[dict]:
 def write_out(root: Path, held: list[dict]) -> None:
     target = out_path(root)
     target.parent.mkdir(exist_ok=True)
-    tmp = locks.new_tmp(target)
-    tmp.write_text(json.dumps({"out": held}, indent=1) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, target)
+    locks.put(target, json.dumps({"out": held}, indent=1) + "\n")
 
 
 def flush(root: Path, data: dict | None = None, small_only: bool = False) -> tuple[int, bool, str, object]:
@@ -1833,16 +1829,7 @@ def pending_paths(root: Path, key: str) -> tuple[Path, Path]:
 
 
 def write_kept(path: Path, data: bytes) -> None:
-    tmp = locks.new_tmp(path)
-    try:
-        with open(tmp, "wb") as out:
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(tmp, path)
-    finally:
-        with contextlib.suppress(OSError):
-            tmp.unlink()
+    locks.put(path, data, sync=True)
 
 
 def same_kept(path: Path, data: bytes) -> bool:

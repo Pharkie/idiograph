@@ -117,6 +117,11 @@ idiograph-agent-changes.jsonl
 # and Sift's and Trace's own, run from source (20 October, the three-app split), beside it
 /config.sift.json
 /config.trace.json
+# the settings' own lock, beside each (idg-djkg)
+/.config*.json.lock
+# damaged settings, or a damaged recent list, kept beside before a save wrote over them
+/config*.damaged-*.json
+/state*.damaged-*.json
 # the record of Dangerously skip permissions beside the settings (agentlock, 2 November 2026), kept and read no more
 # since the switch was removed (noholds, 13 November 2026)
 /config*.skip-permissions.jsonl

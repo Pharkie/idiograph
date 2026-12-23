@@ -40,7 +40,6 @@ is under the project's lock through `idiograph_routes.api_team_board`.
 from __future__ import annotations
 
 import json
-import os
 import secrets
 from pathlib import Path
 
@@ -85,9 +84,7 @@ def read_ledger(root: Path) -> dict:
 def write_ledger(root: Path, data: dict) -> None:
     target = ledger_path(root)
     target.parent.mkdir(exist_ok=True)
-    tmp = locks.new_tmp(target)
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, target)
+    locks.put(target, json.dumps(data, indent=1, ensure_ascii=False) + "\n")
 
 
 # ------------------------------------------------------------------ who

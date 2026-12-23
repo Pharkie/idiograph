@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import time
 from pathlib import Path
 
@@ -62,10 +63,17 @@ PDF_MAX = 200 * 1024 * 1024
 
 # ------------------------------------------------------------------ the list
 
-def traces_kept() -> list[dict]:
+# the projects opened in this run that the list could not take (held, damaged, read-only), so they open all the same
+UNLISTED: dict[str, dict] = {}
+
+
+def traces_kept(held: dict | None = None) -> list[dict]:
     """The Trace projects in the list, newest first, each `{"folder", "opened"}` and `name` when he gave one."""
-    rows = srv.state().get("trace_projects")
-    return [e for e in rows if isinstance(e, dict) and e.get("folder")] if isinstance(rows, list) else []
+    rows = (srv.state() if held is None else held).get("trace_projects")
+    rows = [e for e in rows if isinstance(e, dict) and e.get("folder")] if isinstance(rows, list) else []
+    new = [e for e in UNLISTED.values()
+           if not any(srv.same_folder(srv.abs_path(e["folder"]), srv.abs_path(r["folder"])) for r in rows)]
+    return new + rows
 
 
 def kept_trace(folder: Path) -> dict | None:
@@ -74,15 +82,23 @@ def kept_trace(folder: Path) -> dict | None:
 
 def remember_trace(folder: Path, name: str | None = None) -> None:
     """A Trace project to the head of the list, with the name he gave, or the one it had when that is None."""
-    data = srv.state()
-    kept = traces_kept()
+    try:
+        data = srv.state(to_write=True)
+    except OSError:
+        data = None
+    kept = traces_kept(data)
     was = next((e for e in kept if srv.same_folder(srv.abs_path(e["folder"]), folder)), None)
     entry = {"folder": srv.rel_path(folder), "opened": int(time.time())}
     given = (was or {}).get("name") if name is None else name
     if given:
         entry["name"] = given
-    data["trace_projects"] = ([entry] + [e for e in kept if e is not was])[:TRACES_KEPT]
-    srv.save_state(data)
+    if data is not None:
+        with contextlib.suppress(OSError):
+            data["trace_projects"] = ([entry] + [e for e in kept if e is not was])[:TRACES_KEPT]
+            srv.save_state(data)
+            UNLISTED.clear()
+            return
+    UNLISTED[str(folder)] = entry
 
 
 def trace_name(folder: Path, entry: dict | None = None) -> str:
@@ -93,8 +109,8 @@ def trace_name(folder: Path, entry: dict | None = None) -> str:
 def edit_trace(folder: Path, name) -> None:
     """A Trace project's name as he gave it under Trace in Settings, kept in its entry in the list in place
     and never in its folder, one the same as its own leaving the entry without one."""
-    data = srv.state()
-    kept = traces_kept()
+    data = srv.state(to_write=True)
+    kept = traces_kept(data)
     entry = next((e for e in kept if srv.same_folder(srv.abs_path(e["folder"]), folder)), None)
     if entry is None:
         raise srv.OutsideRoot(_w("TRACE_NOT_OPENED"))
@@ -110,13 +126,15 @@ def edit_trace(folder: Path, name) -> None:
 
 def forget_trace(folder: Path) -> str:
     """A Trace project taken out of the list, its folder and every file in it left as they are."""
-    data = srv.state()
-    kept = traces_kept()
+    data = srv.state(to_write=True)
+    kept = traces_kept(data)
     entry = next((e for e in kept if srv.same_folder(srv.abs_path(e["folder"]), folder)), None)
     if entry is None:
         raise srv.OutsideRoot(_w("TRACE_NOT_OPENED"))
     name = trace_name(folder, entry) if folder.is_dir() else str(entry.get("name") or folder.name)
     data["trace_projects"] = [e for e in kept if e is not entry]
+    for key in [k for k, e in UNLISTED.items() if srv.same_folder(srv.abs_path(e["folder"]), folder)]:
+        del UNLISTED[key]
     srv.save_state(data)
     return name
 
@@ -251,7 +269,9 @@ def api_trace_project(body: dict) -> dict:
         trash, where = body.get("trash") is True, ""
         if trash:
             # his tick on Remove's card (removetrash, 10 November 2026): the folder to the system's Trash first, a
-            # move refused keeping the project in the list
+            # move refused keeping the project in the list. The list first, so one that will not give itself to be
+            # written refuses with no folder moved
+            srv.state(to_write=True)
             entry = kept_trace(folder)
             if entry is None:
                 raise srv.OutsideRoot(_w("TRACE_NOT_OPENED"))

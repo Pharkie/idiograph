@@ -322,7 +322,7 @@ def keep_written(written: dict) -> None:
     """The files this process last wrote, kept in the app's state as `written` after each save, so after a
     restart a board still tells the app's own change from one made outside it (20 October)."""
     with srv.STATE_LOCK:
-        data = srv.state()
+        data = srv.state(to_write=True)
         if data.get("written") == written:
             return
         data["written"] = written
@@ -821,8 +821,8 @@ def join_into_refused(into: Path) -> None:
 def join_unmake(into: Path, top: Path | None, existed: bool) -> None:
     """What a join from Home that failed wrote taken away: the project out of Idiograph's list, and the folders it
     made, or what it put in the empty folder he named. Nothing else is touched."""
-    with srv._lock:
-        cfg = srv.merge_config(srv.saved_config())
+    with srv._lock, srv.settings_held():
+        cfg = srv.merge_config(srv.saved_config(to_write=True))
         kept = [p for p in cfg["projects"]
                 if not srv.same_folder(srv.abs_path(str(p.get("root") or "")).resolve(), into.resolve())]
         if len(kept) != len(cfg["projects"]):
@@ -1060,8 +1060,13 @@ def team_folders(root: Path) -> list[dict]:
     return out
 
 
-def project_file(root: Path) -> dict:
-    """The project file at a root as it sits on disk, or an empty dict when it is missing or unreadable."""
+def project_file(root: Path, to_write: bool = False) -> dict:
+    """The project file at a root as it sits on disk, or an empty dict when it is missing or unreadable. With
+    `to_write`, for a save built on it, one held, refused or not UTF-8 is refused, never taken as empty
+    (`locks.read_for_write`)."""
+    if to_write:
+        data = locks.json_for_write(Path(root) / srv.PROJECT_FILE)
+        return data if isinstance(data, dict) else {}
     try:
         data = json.loads((Path(root) / srv.PROJECT_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1202,7 +1207,7 @@ def write_statement_words(root: Path, given, dry_run: bool = False, who: dict | 
     if srv.is_demo_root(root):
         raise WorkbookError(i18n.t("server.demo_s_project_fixed"))
     wanted = clean_statement_words(given)
-    data = project_file(root)
+    data = project_file(root, to_write=True)
     was = statement_words_of(data)
     changes = [f"Statement length from {was} to {wanted} words."] if wanted != was else []
     if not dry_run and (changes or ("statement_words" in data and wanted == nudges_mod.HIGH)):
@@ -1274,7 +1279,7 @@ def write_reflexivity(root: Path, given, dry_run: bool = False) -> dict:
     if root is None or not Path(root).is_dir():
         raise WorkbookError(i18n.t("server.project_folder_project_could_saved"))
     text = clean_reflexivity(given)
-    data = project_file(Path(root))
+    data = project_file(Path(root), to_write=True)
     if not dry_run and text != reflexivity_of(data):
         if text:
             data["reflexivity"] = text
@@ -1311,7 +1316,7 @@ def write_archived(root: Path, given, dry_run: bool = False) -> dict:
     if srv.is_demo_root(root):
         raise WorkbookError(i18n.t("server.demo_s_project_fixed"))
     on = clean_archived(given)
-    data = project_file(Path(root))
+    data = project_file(Path(root), to_write=True)
     if not dry_run and on != archived_of(data):
         if on:
             data["archived"] = True
@@ -1332,18 +1337,19 @@ def write_archived(root: Path, given, dry_run: bool = False) -> dict:
 # (Adam, 17 November: which speaker is the interviewer is the project's data): `interviewer` in the project file,
 # and a file with none reads the app's settings' `interviewer` as every project did until now.
 
-def legacy_nudges() -> list[str]:
+def legacy_nudges(to_write: bool = False) -> list[str]:
     """The nudges on as the app's settings held them for every project before they were a project's own: config.json's
     `nudges` as it stands on disk, each named there true on, each false or left out off, and every nudge off where the
     file holds none, a fresh install's (whose settings hold all seven false, `OWN_DEFAULTS`), so a project brought in by Add project on a tester's new install starts with them off
-    (viewfix, 17 November 2026) while Adam's own file, which holds his, keeps his projects' nudges."""
-    held = srv.saved_config().get("nudges")
+    (viewfix, 17 November 2026) while Adam's own file, which holds his, keeps his projects' nudges. With `to_write`,
+    for a save built on them, settings held or refused are refused, never read as none on."""
+    held = srv.saved_config(to_write).get("nudges")
     if not isinstance(held, dict):
         return []
     return [c for c in nudges_mod.CHECKS if held.get(c) is True]
 
 
-def nudges_of(data: dict, root=None) -> list[str]:
+def nudges_of(data: dict, root=None, to_write: bool = False) -> list[str]:
     """The project's nudges on, in their order: none for a demo, the file's `nudges` where it holds a list, and the
     app's settings' as they stood for a project from before, whose file has none."""
     if root is not None and srv.is_demo_root(root):
@@ -1351,7 +1357,7 @@ def nudges_of(data: dict, root=None) -> list[str]:
     held = data.get("nudges") if isinstance(data, dict) else None
     if isinstance(held, list):
         return [c for c in nudges_mod.CHECKS if c in held]
-    return legacy_nudges()
+    return legacy_nudges(to_write)
 
 
 def nudges_for(path: Path | None) -> list[str]:
@@ -1394,8 +1400,8 @@ def write_nudges(root: Path, given, dry_run: bool = False) -> dict:
     if root is None or not Path(root).is_dir():
         raise WorkbookError(i18n.t("server.project_folder_project_could_saved"))
     root = Path(root)
-    data = project_file(root)
-    was = nudges_of(data, root)
+    data = project_file(root, to_write=True)
+    was = nudges_of(data, root, to_write=True)
     wanted = clean_nudges(given, was)
     if not dry_run and (wanted != was or not isinstance(data.get("nudges"), list)):
         data["nudges"] = wanted
@@ -1452,7 +1458,7 @@ def write_interviewer(root: Path, given, dry_run: bool = False) -> dict:
         raise WorkbookError(i18n.t("server.project_folder_project_could_saved"))
     root = Path(root)
     name = clean_interviewer(root, given)
-    data = project_file(root)
+    data = project_file(root, to_write=True)
     if not dry_run and (name != interviewer_of(data) or not data.get("interviewer")):
         data["interviewer"] = name
         srv.save_json(root / srv.PROJECT_FILE, data)
@@ -1538,7 +1544,7 @@ def write_rounds(root: Path, given: dict, dry_run: bool = False) -> dict:
         raise WorkbookError(i18n.t("server.project_folder_project_could_saved"))
     root = Path(root)
     wanted = clean_rounds(given)
-    data = project_file(root)
+    data = project_file(root, to_write=True)
     if not dry_run and any(data.get(k) != v for k, v in wanted.items()):
         data.update(wanted)
         srv.save_json(root / srv.PROJECT_FILE, data)
@@ -1671,7 +1677,7 @@ def write_timepoints(root: Path, given, dry_run: bool = False, who: dict | None 
     if root is None or not Path(root).is_dir():
         raise WorkbookError(i18n.t("server.project_folder_project_could_saved"))
     root = Path(root)
-    data = project_file(root)
+    data = project_file(root, to_write=True)
     # a thematic analysis project has no timepoints (tadraw, Adam's choice 2 of 28 October), nor an IPA project, the
     # method fixed at New project (projectbuild)
     if method_of(data) == "ta":
@@ -1979,7 +1985,7 @@ def write_order(root: Path, labels) -> list[str]:
         text = srv.display_case(" ".join(str(label or "").split()))
         if text and text not in order:
             order.append(text)
-    data = project_file(Path(root))
+    data = project_file(Path(root), to_write=True)
     data["order"] = order
     srv.save_json(Path(root) / srv.PROJECT_FILE, data)
     return order
@@ -1999,7 +2005,7 @@ def write_agents(root: Path, allowed: bool) -> dict:
     other key kept as it was. The root has to be a folder already."""
     if root is None or not Path(root).is_dir():
         raise WorkbookError(i18n.t("server.project_folder_project_could_saved"))
-    data = project_file(Path(root))
+    data = project_file(Path(root), to_write=True)
     data["agents"] = {"allowed": bool(allowed), "at": datetime.now().astimezone().isoformat(timespec="seconds")}
     srv.save_json(Path(root) / srv.PROJECT_FILE, data)
     return read_project(root)
@@ -2016,7 +2022,7 @@ def write_labels(root: Path, labels, dry_run: bool = False) -> dict:
         raise WorkbookError(i18n.t("server.pet_labels_letters_numbers_nothing"))
     if dry_run:
         return dict(read_project(root), pet_labels=labels)
-    data = project_file(Path(root))
+    data = project_file(Path(root), to_write=True)
     data["pet_labels"] = labels
     srv.save_json(Path(root) / srv.PROJECT_FILE, data)
     return read_project(root)
@@ -2033,7 +2039,7 @@ def write_timecodes(root: Path, form, dry_run: bool = False) -> dict:
         raise WorkbookError(i18n.t("server.timecodes_three_nothing"))
     if dry_run:
         return dict(read_project(root), timecodes=form)
-    data = project_file(Path(root))
+    data = project_file(Path(root), to_write=True)
     data["timecodes"] = form
     srv.save_json(Path(root) / srv.PROJECT_FILE, data)
     return read_project(root)
@@ -2055,7 +2061,7 @@ def write_project(root: Path, name: str, question: str, dry_run: bool = False) -
     if root is None or not Path(root).is_dir():
         raise WorkbookError(i18n.t("server.project_folder_project_could_saved"))
     root = Path(root)
-    data = project_file(root)
+    data = project_file(root, to_write=True)
     data.update(name=str(name or "").strip(), research_question=str(question or "").strip(),
                 updated=datetime.now().astimezone().isoformat(timespec="seconds"))
     if dry_run:
@@ -2818,19 +2824,21 @@ def remember(path: Path, timepoint: int | None = None) -> None:
     # The newest first, always. Every entry is stored with its display label, so an older entry
     # that still carries a folder's second name loses it here, the next time anything is opened,
     # and the `screen` a build from before kept for the home screen goes with it.
-    data = srv.state()
-    entry = {"path": srv.rel_path(path), "name": Path(path).stem,
-             "case": case_label(path), "opened": int(time.time())}
-    same = [r for r in data.get("recent", []) if path_key(r.get("path", "")) == path_key(entry["path"])]
-    # in a project of two or more timepoints, the timepoint whose PETs were opened last, which an open of
-    # the statements screen keeps, for the tabs of the project's LGETs (getsB, 26 October)
-    kept = timepoint or (same[0].get("timepoint") if same else None)
-    if kept:
-        entry["timepoint"] = int(kept)
-    older = [dict({k: v for k, v in r.items() if k != "screen"}, case=srv.display_case(r.get("case", "")))
-             for r in data.get("recent", []) if path_key(r.get("path", "")) != path_key(entry["path"])]
-    data["recent"] = ([entry] + older)[:8]
-    srv.save_state(data)
+    # a nicety: a list that cannot be read or written is left as it is, and the open goes on
+    with contextlib.suppress(OSError):
+        data = srv.state(to_write=True)
+        entry = {"path": srv.rel_path(path), "name": Path(path).stem,
+                 "case": case_label(path), "opened": int(time.time())}
+        same = [r for r in data.get("recent", []) if path_key(r.get("path", "")) == path_key(entry["path"])]
+        # in a project of two or more timepoints, the timepoint whose PETs were opened last, which an open of
+        # the statements screen keeps, for the tabs of the project's LGETs (getsB, 26 October)
+        kept = timepoint or (same[0].get("timepoint") if same else None)
+        if kept:
+            entry["timepoint"] = int(kept)
+        older = [dict({k: v for k, v in r.items() if k != "screen"}, case=srv.display_case(r.get("case", "")))
+                 for r in data.get("recent", []) if path_key(r.get("path", "")) != path_key(entry["path"])]
+        data["recent"] = ([entry] + older)[:8]
+        srv.save_state(data)
 
 
 def last_opened(cases: list[dict]) -> dict | None:
@@ -3341,9 +3349,7 @@ def api_agents_guide(body: dict) -> dict:
         if not ticked(body.get("update"), False):
             return {"written": False, "ours": True, "said": i18n.t("server.agents_md_from_earlier_press")}
     with writing(root=root):
-        tmp = target.with_name(target.name + ".tmp")
-        tmp.write_text(agents_guide(Path(root)), encoding="utf-8", newline="\n")
-        os.replace(tmp, target)
+        locks.put(target, agents_guide(Path(root)))
     return {"written": True, "updated": there, "file": AGENTS_FILE,
             "said": i18n.t("server.agents_md_updated") if there else i18n.t("server.agents_md_wrote")}
 
@@ -3403,8 +3409,8 @@ def add_project(folder) -> dict:
     Add project and New project both call. A typed path that is not absolute is taken from the repo
     root, as a stored root is read. Refused, with nothing written, as `project_folder` says. Nothing
     is written in the folder itself."""
-    with srv._lock:
-        cfg = srv.merge_config(srv.saved_config())          # saved settings, never the --root override
+    with srv._lock, srv.settings_held():
+        cfg = srv.merge_config(srv.saved_config(to_write=True))     # saved settings, never the --root override
         chosen = project_folder(folder, cfg)
         # only the list written, every other setting left in the file as it stands
         srv.write_config_keys({"projects": list(cfg["projects"]) + [{"root": root_setting(chosen)}]})
@@ -3442,8 +3448,8 @@ def remove_project(value, trash: bool = False, page: str = "", dry_run: bool = F
             kept_at = trash_mod.LAST_PATH
     elif dry_run:
         return {"removed": False, "dry_run": True, "name": name, "trash": False, "folder": str(root)}
-    with srv._lock:
-        cfg = srv.merge_config(srv.saved_config())
+    with srv._lock, srv.settings_held():
+        cfg = srv.merge_config(srv.saved_config(to_write=True))
         srv.write_config_keys({"projects": [entry for entry in cfg["projects"]
                                         if not srv.same_folder(srv.configured(entry["root"]) or Path(entry["root"]), root)]})
     srv.record_removal(name, folder if trash else root, bool(trash), by, kept_at, ident)
@@ -3926,7 +3932,7 @@ def mark_copy(dest: Path, name: str, held: dict | None = None, shown: str = "") 
     the project file came with is that project's, so the
     copy takes its own at its own first send. `shown` is the copy's name when it is not the project's."""
     held = held or {}
-    data = project_file(dest)
+    data = project_file(dest, to_write=True)
     own = str(data.pop(pack_mod.UID_KEY, "") or "")
     copy_of = {"name": str(name or ""), "opened": datetime.now().astimezone().isoformat(timespec="seconds")}
     uid = str(held.get("uid") or "") or own
@@ -3957,7 +3963,7 @@ def mark_copy(dest: Path, name: str, held: dict | None = None, shown: str = "") 
 def project_uid(root: Path, make: bool = False) -> str:
     """The project's own id from its project file, and with `make` written there first when it has none,
     every other key kept. The caller holds the project's lock."""
-    data = project_file(root)
+    data = project_file(root, to_write=True)
     uid = str(data.get(pack_mod.UID_KEY) or "")
     if not uid and make:
         uid = pack_mod.new_uid()
@@ -5091,7 +5097,7 @@ def make_project(body: dict) -> dict:
         with writing(root=root):
             for case in cases:
                 write_case(root, case, as_name, made)
-            data = project_file(root)
+            data = project_file(root, to_write=True)
             data.update(name=str(body.get("name") or "").strip(),
                         research_question=str(body.get("research_question") or "").strip(),
                         updated=datetime.now().astimezone().isoformat(timespec="seconds"))
@@ -5417,7 +5423,7 @@ def add_transcripts(body: dict) -> dict:
                 # a Real name typed on a row joins the project's list, in its folder (namesui)
                 pseudo_keep(root, run, body)
                 if not own and as_name != convert_mod.INTERVIEWER:
-                    data = project_file(root)
+                    data = project_file(root, to_write=True)
                     data["interviewer"] = as_name
                     srv.save_json(root / srv.PROJECT_FILE, data)
             except Exception:
@@ -6027,7 +6033,7 @@ def pseudo_replace(root: Path, entries: list[dict], skip, tool: str = "", reques
             tmp.write_bytes(data)
             # archived by a copy, so the file is in Source until the new one takes its place
             pseudo_archive_move(path, folder, stamp, copy=True)
-            os.replace(tmp, path)
+            locks.replace(tmp, path)
         except OSError:
             try:
                 tmp.unlink(missing_ok=True)
@@ -8302,23 +8308,19 @@ def unrename(back: list, made: list) -> None:
     """What a failed rename changed put back, the last step first: each file moved moved back, each file
     written given its bytes again, with its mode where the step kept it (the list of names to replace is
     its owner's alone, `case_files.snapshot`), and every copy and folder it made taken away."""
+    until = time.monotonic() + 2.0              # every step's wait out of the one, under the rename's locks
     for step in reversed(back):
+        wait = max(0.0, until - time.monotonic())
         with contextlib.suppress(OSError):
             if step[0] == "move":
-                os.replace(step[2], step[1])
+                locks.replace(step[2], step[1], wait)
             elif step[0] == "folder":
                 os.rename(step[2], step[1])
             elif step[0] == "bytes" and step[1].suffix == ".json" and step[1].is_file():
                 # a board file given its bytes again in place, never put over its name (icloudsafe)
-                locks.write_over(step[1], step[2])
+                locks.write_over(step[1], step[2], wait)
             elif step[0] == "bytes":
-                tmp = step[1].with_name(f".{step[1].name}.idiograph.tmp")
-                mode = step[3] if len(step) > 3 else 0o666
-                with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "wb") as fh:
-                    fh.write(step[2])
-                if len(step) > 3:
-                    os.chmod(tmp, mode)
-                os.replace(tmp, step[1])
+                locks.put(step[1], step[2], wait, mode=step[3] if len(step) > 3 else None)
             elif step[0] == "file":
                 step[1].unlink()
             elif step[0] == "chunks":
@@ -8390,7 +8392,7 @@ def rename_case(root: Path, folder: Path, name, with_folder: bool, cfg: dict, wh
                 entry.write(root, path, after)
             # the files named after the participant, each workbook with its sidecars
             for item, moved in plan["moves"]:
-                os.replace(item, moved)
+                locks.replace(item, moved)
                 back.append(("move", item, moved))
             # the project's History (projhistory, 2 November 2026), under the same lock, put back with the rest
             back.append(hist_mod.snapshot(root))
@@ -8413,15 +8415,17 @@ def rename_case(root: Path, folder: Path, name, with_folder: bool, cfg: dict, wh
     was = Path(folder).resolve()
     moved_to = {str(Path(item).resolve()): Path(moved).resolve() for item, moved in moves.items()}
     with srv._lock:
-        held = srv.state()
-        for r in held.get("recent", []):
-            path = srv.abs_path(r.get("path", "")).resolve()
-            if path != was and was not in path.parents:
-                continue
-            path = moved_to.get(str(path), path)
-            r["path"] = srv.rel_path(Path(landed) / path.relative_to(was))
-            r["case"] = new_label
-        srv.save_state(held)
+        # a list that cannot be read or written is left as it is: the rename is done and says so
+        with contextlib.suppress(OSError):
+            held = srv.state(to_write=True)
+            for r in held.get("recent", []):
+                path = srv.abs_path(r.get("path", "")).resolve()
+                if path != was and was not in path.parents:
+                    continue
+                path = moved_to.get(str(path), path)
+                r["path"] = srv.rel_path(Path(landed) / path.relative_to(was))
+                r["case"] = new_label
+            srv.save_state(held)
         _gets_books.pop(str(Path(root).resolve()), None)
     return dict(answer, case=new_label, old=label, path=srv.rel_path(landed))
 
@@ -10932,8 +10936,11 @@ def ensure_demo_recording(case: str | None = None, sheet: str = DEMO_SHEET, key:
             if committed is not None and not (target.is_file() and target.stat().st_size == committed.stat().st_size):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 tmp = target.with_name(f".{target.stem}.copying{target.suffix}")
-                shutil.copyfile(committed, tmp)
-                os.replace(tmp, target)
+                try:
+                    shutil.copyfile(committed, tmp)
+                    locks.replace(tmp, target)
+                finally:
+                    tmp.unlink(missing_ok=True)
             if row["entry"] and target.is_file() and not demo_rec.fits(row["entry"], target.stat().st_size):
                 return None
         except OSError:
@@ -12563,11 +12570,11 @@ def project_file_held(root: Path) -> dict:
     if not file.exists():
         return {}
     try:
-        data = json.loads(file.read_text(encoding="utf-8"))
+        data = json.loads(locks.read_for_write(file) or "")
     except (OSError, ValueError):
-        raise WorkbookError(i18n.t("server.could_read_nothing_written", name=file.name)) from None
+        raise WorkbookError(i18n.t("errors.could_read_nothing_written", name=file.name)) from None
     if not isinstance(data, dict):
-        raise WorkbookError(i18n.t("server.could_read_nothing_written", name=file.name))
+        raise WorkbookError(i18n.t("errors.could_read_nothing_written", name=file.name))
     return data
 
 

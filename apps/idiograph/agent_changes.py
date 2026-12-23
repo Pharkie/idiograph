@@ -541,7 +541,7 @@ def keep(root, sha: str, data) -> None:
                 fh.write(zlib.compress(data, LEVEL))
                 fh.flush()
                 os.fsync(fh.fileno())
-        os.replace(tmp, target)
+        locks.replace(tmp, target)
     finally:
         with contextlib.suppress(OSError):
             tmp.unlink()
@@ -972,7 +972,7 @@ def compact(root, dry_run: bool = False) -> dict:
                         if deflate_copy(path, name, tmp) is None or not inflates_to(tmp, name):
                             answer["left"] += 1
                             continue
-                        os.replace(tmp, twin)
+                        locks.replace(tmp, twin)
                     except OSError:
                         answer["failed"] += 1
                         continue
@@ -2118,24 +2118,21 @@ def move_back(root, run: dict) -> tuple:
                     applied[new] = old
                 elif (root / at).is_file() and not (root / old).exists():
                     (root / old).parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(root / at, root / old)
+                    locks.replace(root / at, root / old)
                     done.append((root / old, root / at))
                     applied[new] = old
     except BaseException:
-        for here, was in reversed(done):
-            try:
-                os.replace(here, was)
-            except OSError:
-                pass
+        move_forward(done)
         raise
     return applied, done
 
 
 def move_forward(done: list) -> None:
-    """The moves `move_back` made put as they were, the last first."""
+    """The moves `move_back` made put as they were, the last first, their waits 2 seconds in all."""
+    until = time.monotonic() + 2.0
     for here, was in reversed(done):
         try:
-            os.replace(here, was)
+            locks.replace(here, was, max(0.0, until - time.monotonic()))
         except OSError:
             pass
 

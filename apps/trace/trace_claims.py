@@ -192,7 +192,12 @@ def good_doc(doc) -> str:
     return text if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", text) and text != PROJECT_FILE[:-5] else ""
 
 
-def read_json(path: Path) -> dict:
+def read_json(path: Path, to_write: bool = False) -> dict:
+    """A JSON file as a dict, empty when it cannot be read. With `to_write`, for a save built on it, one held,
+    refused or not UTF-8 is refused, never taken as empty (`locks.read_for_write`)."""
+    if to_write:
+        data = locks.json_for_write(path)
+        return data if isinstance(data, dict) else {}
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -214,8 +219,8 @@ def is_project(folder) -> bool:
     return project_file(folder).is_file() or (is_legacy(folder) and folder.is_dir())
 
 
-def read_project(folder) -> dict:
-    return read_json(project_file(folder))
+def read_project(folder, to_write: bool = False) -> dict:
+    return read_json(project_file(folder), to_write)
 
 
 def own_name(folder) -> str:
@@ -860,7 +865,7 @@ def set_list(folder, path) -> dict:
     if not read_list(target):
         raise TraceError(_w("NO_LIST_REFS"))
     with locks.held(lock_path(folder)):
-        data = read_project(folder) or {"name": own_name(folder)}
+        data = read_project(folder, True) or {"name": own_name(folder)}
         data["list"] = {"path": str(target), "relative": from_folder(folder, target), "name": target.name,
                         "added": now_iso()}
         write_atomic(project_file(folder), dumps(data))
@@ -1364,9 +1369,7 @@ def save_pdf(folder, doc, ref_key, data: bytes) -> dict:
         target = base / f"{ref_key}.pdf"
         if target.exists():
             raise TraceError(_w("PDF_THERE"))
-        tmp = base / f".{ref_key}.pdf.tmp"
-        tmp.write_bytes(data)
-        tmp.replace(target)
+        locks.put(target, data)
     return {"saved": True}
 
 

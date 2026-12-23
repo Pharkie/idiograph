@@ -1186,7 +1186,7 @@ def recovery_error(path: Path) -> WorkbookError:
     path = Path(path)
     copy, whole_copy = recovery_candidate(path)
     if copy is None:
-        return WorkbookError(i18n.t("server.could_read_nothing_written", name=path.name))
+        return WorkbookError(i18n.t("errors.could_read_nothing_written", name=path.name))
     relative = copy.relative_to(case_folder(path)).as_posix()
     if whole_copy:
         return WorkbookError(i18n.t("server.workbook_recovery", name=path.name, copy=relative))
@@ -2561,12 +2561,8 @@ def shift_hint(path: Path, sheet: str, write: int | None = None) -> int | None:
     if held.get(sheet) == write:
         return write
     data["shift_pads"] = dict(held, **{sheet: write})
-    tmp = file.with_name(f".{file.name}.shift.tmp")
-    try:
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-        os.replace(tmp, file)
-    except OSError:
-        tmp.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        locks.put(file, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
     return write
 
 
