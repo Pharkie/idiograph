@@ -207,7 +207,7 @@ trim a quote from two passages down to the first, the statement moves up when yo
 and board links go with it. You can reword that statement in the same save. Undo puts both the statement
 and its quote back. Save changes to other statements separately when moving a quote. Idiograph uses the
 first quoted word to place the statement among the destination’s quotes when it can match the words.
-Exploratory notes stay with their passages. If the words could belong in more
+A quote waiting to be paired stays in its passage and does not hold the move up, unless the move would lose a label’s pick or a table’s tick of it: pair it first. Exploratory notes stay with their passages. If the words could belong in more
 than one place, check the highlight and select a more distinctive phrase.
 
 ### Interviewer note
@@ -671,7 +671,7 @@ replaces one of yours. A statement you reworded since you sent the copy shows yo
 
 ### Working together
 
-**Working together is paused. Please contact me for details.** You can write to hello@idiograph.app, or use Send feedback in the app. Until it is back, no one can start, join or sync a shared project, and each computer keeps its own files as they are. The rest of this section says how Working together works when it is on.
+**Working together is paused. Please contact me for details.** You can write to hello@idiograph.app, or use Send feedback in the app. Until it is back, no one can start, join or sync a shared project, and each computer keeps its own files as they are. You can still leave a shared project and carry on alone, with Stop working together in Project settings. Nothing tells the others, so let them know yourself. The rest of this section says how Working together works when it is on.
 
 Working together, in Project settings, lets a small team work on one project from their own
 computers. Each participant has one owner, and only the owner's computer changes that participant. The GETs

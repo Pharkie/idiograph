@@ -4,6 +4,7 @@ what to run instead anywhere else, and `--changed` chooses the areas a change to
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -111,6 +112,63 @@ def test_train_rule(scratch):
           str(picked))
     check("189: a file's own name that more areas carry than COMMON chooses none of them, and is said",
           any(name.startswith("app.js (") for name in too_common) and "a001_kites" not in why, str(too_common))
+
+    # ── the suite's own files, chosen by what reads them (idg-wa22): a driver by the areas naming it
+    # whatever its stem, a module drivers import by all of theirs however many, and a fixture by the areas
+    # naming what support.py makes of its folder
+    (tool / "tests" / "kite_fixture").mkdir()
+    write("tests/areas/guard.mjs", "export const guard = 1;\n")
+    write("tests/areas/a008_overlap_states.mjs", "import { guard } from './guard.mjs';\n")
+    write("tests/areas/a009_return_positions.mjs", "import { guard } from \"./guard.mjs\";\n")
+    write("tests/areas/support.py", "FIXTURE = source('tests/kite_fixture')\n\n\n"
+                                    "def built():\n    return FIXTURE\n")
+    write("tests/kite_fixture/notes.json", "{}\n")
+    for name, names in {"a010_cards": "a008_overlap_states.mjs", "a011_aside": "a009_return_positions.mjs",
+                        "a012_demo": "built"}.items():
+        write(f"tests/areas/{name}.py", f"def test_{name[5:]}():\n    return '{names}'\n")
+    git("checkout", "-q", "-B", "main")
+    git("add", "-A")
+    git("commit", "-q", "-m", "drivers")
+
+    def chosen_for(rel):
+        kept = (tool / rel).read_bytes()
+        (tool / rel).write_bytes(kept + b"\n")
+        got = runner.changed_areas(tool)
+        (tool / rel).write_bytes(kept)
+        return {name for name, _ in got[1]} if got else set()
+
+    common = runner.COMMON
+    runner.COMMON = 1
+    try:
+        for rel, want, what in (
+                ("tests/areas/a008_overlap_states.mjs", {"a010_cards"}, "a driver whose area's name differs"),
+                ("tests/areas/guard.mjs", {"a010_cards", "a011_aside"},
+                 "a module two drivers import, both their areas, past COMMON"),
+                ("tests/kite_fixture/notes.json", {"a012_demo"}, "a fixture support.py builds from")):
+            picked = chosen_for(rel)
+            check(f"189: --changed chooses by what reads a suite file: {what}", picked == want, str(picked))
+    finally:
+        runner.COMMON = common
+
+    # ── and of this suite's own: a change to any file in tests/areas that is not an area chooses one.
+    # __init__.py, the package's path line, is read by no area and left out.
+    tool = scratch / "a189" / "suite"
+    shutil.copytree(TOOL / "tests" / "areas", tool / "tests" / "areas", ignore=shutil.ignore_patterns("__pycache__"))
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-q", "-m", "suite")
+    helpers = [p for p in sorted((tool / "tests" / "areas").iterdir())
+               if not re.match(r"a\d{3}_\w+\.py$|__init__\.py$", p.name)]
+    missed = []
+    for helper in helpers:
+        kept = helper.read_bytes()
+        helper.write_bytes(kept.replace(b"\n", b" \n"))  # every line, so support.py's names are all touched
+        got = runner.changed_areas(tool)
+        helper.write_bytes(kept)
+        # 189 spells some of these names for the invented repository above, so it does not count
+        if not got or not any(area != "a189_train_rule" for area, _ in got[1]):
+            missed.append(helper.name)
+    check("189: every helper in tests/areas is chosen by at least one area", helpers and not missed, str(missed))
 
     # ── where git cannot say, a downloaded copy, it says so rather than choosing nothing. A folder of
     # the system's own for temporary files, since a scratch folder given by hand may sit inside a repo.

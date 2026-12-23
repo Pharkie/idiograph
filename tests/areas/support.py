@@ -504,6 +504,14 @@ def board_file(path) -> dict:
     return data
 
 
+def browser_failure(report: dict) -> str:
+    """What a browser driver's report says went wrong, for a check's detail. A run `guard.mjs` ended for hanging holds
+    `hung`, only True, and `step`, what hung, so the step is what is said."""
+    if report.get("hung"):
+        return f"hung at: {report.get('step')}"
+    return str(report.get("failure") or report.get("errors"))
+
+
 def check(name, condition, detail=""):
     if condition:
         PASSED.append(name)

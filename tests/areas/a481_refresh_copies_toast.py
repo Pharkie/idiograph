@@ -119,6 +119,13 @@ def test_refresh_copies_toast(scratch: Path):
     import server as server_mod
 
     turn_edit_hint(scratch / "refresh-copies-481-edit")
+    # a run the driver's guard ended for hanging is reported by the step that hung, in every area that says it
+    said = getattr(support, "browser_failure", lambda report: "")
+    bare = "report.get(" + '"hung") or'
+    check("481: a browser run that hung is reported by the step that hung, and no area prints the flag alone",
+          said({"hung": True, "step": "evaluate x", "out": {}}) == "hung at: evaluate x" and said({"errors": ["e"]}) == "['e']"
+          and said({"failure": "f", "errors": []}) == "f"
+          and not [p.name for p in (support.HERE / "areas").glob("a*.py") if bare in p.read_text(encoding="utf-8")], "")
     node, chrome = shutil.which("node"), support.browser()
     if not node or not chrome or not support.source("packaging/motion/chrome.mjs").is_file():
         skip("481: the Refresh copies button in a real browser", "no node or Chromium browser on this computer")
@@ -132,7 +139,7 @@ def test_refresh_copies_toast(scratch: Path):
         check("481: the driver reports its results", False, report["unreadable"])
         return
     check("481: the browser finished without errors",
-          report.get("finished") and not report.get("errors"), str(report.get("failure") or report.get("hung") or report.get("errors"))[:1000])
+          report.get("finished") and not report.get("errors"), support.browser_failure(report)[:1000])
     for item in report.get("checks", []):
         check("481: " + item["name"], item["ok"], str(item["seen"])[:700])
     # the route never says the copies are whole while one is blocked on keys the workbook lost, and says what was done

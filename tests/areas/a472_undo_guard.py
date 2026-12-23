@@ -75,6 +75,6 @@ def test_undo_guard(scratch: Path):
         check("472: the driver reports its results", False, report["unreadable"])
         return
     check("472: the browser finished without errors",
-          report.get("finished") and not report.get("errors"), str(report.get("failure") or report.get("hung") or report.get("errors"))[:1000])
+          report.get("finished") and not report.get("errors"), support.browser_failure(report)[:1000])
     for item in report.get("checks", []):
         check("472: " + item["name"], item["ok"], str(item["seen"])[:700])

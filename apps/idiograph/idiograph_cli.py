@@ -8232,17 +8232,22 @@ def turn_write(p: Project, args) -> tuple:
     at = rows.index(turn)
     form = wb_mod.timecodes_for(book)
     spans = []
-    for q in (final_q if places is not None else []) + given_lone:
+    # a statement's quote found in none of these may yet lie in a passage near by, and take its statement there
+    elsewhere: dict[int, str] = {}
+    paired_quotes = final_q if places is not None else []
+    for n, q in enumerate(paired_quotes + given_lone):
         if q and themes.quote_words(q) not in held_words and not quote_in(q, turn["text"]):
             took = quote_rows(rows, at, q, interviewer)
             if took:
                 spans.append({"quote": themes.quoted(q), "rows": [rows[k]["row"] for k in took],
                               "time": wb_mod.time_span(rows[took[0]]["seconds"], rows[took[-1]]["seconds"], form)})
                 continue
-            problems.append(quote_refusal(rows, at, q, interviewer)
-                            or i18n.t("cli.turn_write.the_quote_is_not_in_the", quoted=themes.quoted(q)))
-    if problems:
-        raise cli.Refused(*problems, i18n.t("cli.said.nothing_was_written"))
+            said_no = (quote_refusal(rows, at, q, interviewer)
+                       or i18n.t("cli.turn_write.the_quote_is_not_in_the", quoted=themes.quoted(q)))
+            if n < len(paired_quotes) and pairing and not his:
+                elsewhere[n] = said_no
+            else:
+                problems.append(said_no)
     pairs = [{"es": s, "kq": final_q[i] if i < len(final_q) else ""} for i, s in enumerate(final_s)]
     # a lone quote is a pair with no statement, which `pairs_to_cells` keeps after the statements' places
     pairs += [{"es": "", "kq": q} for q in lone] if pairing else []
@@ -8252,6 +8257,27 @@ def turn_write(p: Project, args) -> tuple:
     wanted = {"es": wb_mod.split_entries(es_cell) if pairing else statements, "en": notes,
               "kq": wb_mod.split_entries(kq_cell) if pairing else None}
     changing = {r: v for r, v in wanted.items() if v is not None and v != before[r]}
+    paired = pairing and ("es" in changing or "kq" in changing)
+    # the move a quote that now ends in a later or an earlier passage takes its statement on, by the app's own rule
+    # (`workbook.transfer_quote`), read first so the dry run says it and a refusal writes nothing
+    moving, move = {}, None
+    if paired and "kq" in changing and not problems and not his and not routes.recoding(book):
+        lines_now = themes.passage_lines(turn["statements"], wb_mod.split_entries(es_cell), named)
+        moving = {"neighbours": {str(t["row"]): t["version"] for t in rows if t["row"] != first},
+                  "lines": lines_now, "identified": bool(named)}
+        try:
+            move = wb_mod.save_turn(book, args.sheet, first, None, "\n".join(changing["en"]) if "en" in changing else None,
+                                    None, pairs=pairs, was=turn["version"], dry=True, **moving)["move"]
+        except wb_mod.StaleTurn:
+            raise cli.Refused(_w("STALE_WRITE")) from None
+        except WorkbookError as exc:
+            said_why = (i18n.t("cli.turn_write.move_needs_its_key") if str(exc) == i18n.t("server.es_move_reference")
+                        else str(exc))
+            raise cli.Refused(said_why, i18n.t("cli.said.nothing_was_written")) from None
+    if move:
+        elsewhere.pop(move["from"], None)
+    if problems or elsewhere:
+        raise cli.Refused(*problems, *elsewhere.values(), i18n.t("cli.said.nothing_was_written"))
     names = {"es": "statements", "en": i18n.t("cli.turn_write.exploratory_notes"), "kq": "quotes"}
     if not changing:
         text = i18n.t("cli.turn_write.nothing_to_write_the_turn_already")
@@ -8275,6 +8301,18 @@ def turn_write(p: Project, args) -> tuple:
     copies_move = moves_lines is not None and (any(j != i for i, j in moves_lines.items())
                                                or bool(gets_mod.passage_added(args.sheet, first, after_s, moves_lines)))
     history = themes_ai.revision_name(request)
+
+    def moved_said(dry: bool) -> str:
+        words = {"ref": move["ref"], "first": first, "row": move["row"], "sheet": args.sheet}
+        return i18n.t("cli.turn_write.would_move", **words) if dry else i18n.t("cli.turn_write.moved_with_its_quote", **words)
+
+    def moved_answer() -> dict:
+        return {"ref": move["ref"], "from_row": first, "to_row": move["row"],
+                "key": themes.card_key(args.sheet, move["row"], move["line"])}
+    # the move's own carry takes the boards and the copies, so none of them is carried a second time below
+    if move:
+        moves_lines = moves_quotes = None
+        copies_move = False
 
     def carry(now: dict, then: dict, dry: bool, changed: dict | None = None) -> tuple[list[dict], list[str]]:
         if moves_lines is None:
@@ -8315,7 +8353,7 @@ def turn_write(p: Project, args) -> tuple:
     # and since cardsync4 every change to the passage's codes, one added or taken off as much as one typed over
     recode = (moves_lines is not None and [themes.words(x) for x in turn["statements"]] != [themes.words(x) for x in after_s]
               and routes.recoding(book))
-    follows = bool(reworded or requoted) and not recode
+    follows = bool(reworded or requoted) and not recode and not move
     copies_move = copies_move and not recode
 
     if args.dry_run:
@@ -8333,7 +8371,8 @@ def turn_write(p: Project, args) -> tuple:
         recoded = routes.recode_take(book, history=history, dry=True, passage=(args.sheet, first, pairs)) if recode else {}
         effects = effects_of(boards)
         text = i18n.t("cli.turn_write.dry_run_nothing_was_written_it", said=said, where=where)
-        lines = ([text] + span_lines(spans, args.sheet, True) + added_lines(added, turn["notes"], True)
+        lines = ([text] + ([moved_said(True)] if move else []) + span_lines(spans, args.sheet, True)
+                 + added_lines(added, turn["notes"], True)
                  + card_lines(boards, True)
                  + effect_lines(kept_lone, written_lone, effects["picks"], True, gone) + history_line(boards, True) + failed
                  + copy_lines(copies, history, True) + followed_copy_lines(followed, True, b["case"])
@@ -8341,6 +8380,7 @@ def turn_write(p: Project, args) -> tuple:
         taken = (recoded or {}).get("gets")
         return {"dry_run": True, "case": b["case"], "before": before, "after": {**before, **changing}, "said": text,
                 "copies": copies, "copies_followed": followed, "spans": spans,
+                **({"moved": moved_answer()} if move else {}),
                 **({"recoded": {"case": taken["taken"], "counts": taken["counts"], "boards": taken["boards"]}}
                    if taken else {}), **effects}, lines
     wb_mod.guard_lock(book)
@@ -8348,8 +8388,22 @@ def turn_write(p: Project, args) -> tuple:
     with locks.root(p.root), wb_mod.case_held(book):
         wb_mod.guard_lock(book)
         copies_were = routes.copies_before(book) if follows else {}
+        # the move read again under the locks: a transcript changed since the first read could move the statement
+        # elsewhere, or leave it where it is, which would write its quote on the wrong passage
+        if move:
+            try:
+                again = wb_mod.save_turn(book, args.sheet, first, None,
+                                         "\n".join(changing["en"]) if "en" in changing else None, None, pairs=pairs,
+                                         was=turn["version"], dry=True, **moving)["move"]
+            except WorkbookError:
+                again = None
+            if again != move:
+                raise cli.Refused(_w("STALE_WRITE"))
         backup = wb_mod.archive_copy(book, "pre-agent")
-        paired = pairing and ("es" in changing or "kq" in changing)
+
+        def transfer(found: dict, save) -> None:
+            routes.transfer_links(book, args.sheet, first, found, save, changed=mark(args, now_iso()), history=history)
+
         try:
             now = themes.read_cards(book) if moves_lines is not None else None
         except (WorkbookError, OSError):
@@ -8357,15 +8411,25 @@ def turn_write(p: Project, args) -> tuple:
         try:
             # the passage as this write read it, so a save made between the read and the lock is
             # never written over
-            wb_mod.save_turn(book, args.sheet, first,
-                             "\n".join(changing["es"]) if "es" in changing and not paired else None,
-                             "\n".join(changing["en"]) if "en" in changing else None, None,
-                             pairs=pairs if paired else None, was=turn["version"], lines=moves_lines)
+            done = wb_mod.save_turn(book, args.sheet, first,
+                                    "\n".join(changing["es"]) if "es" in changing and not paired else None,
+                                    "\n".join(changing["en"]) if "en" in changing else None, None,
+                                    pairs=pairs if paired else None, was=turn["version"],
+                                    **(dict(moving, transfer=transfer) if move else {"lines": moves_lines}))
         except wb_mod.StaleTurn:
             raise cli.Refused(_w("STALE_WRITE")) from None
+        except WorkbookError as exc:
+            if not move:
+                raise
+            raise cli.Refused(str(exc), i18n.t("cli.said.nothing_was_written")) from None
+        if move:
+            move = done["move"]
         progress = rounds_mod.load_progress(book)
         key = rounds_mod.row_key(args.sheet, first)
         has = bool(changing.get("es", before["es"]))
+        if move:
+            has = any(p["es"] for p in done["pairs"])
+            progress["rows"][rounds_mod.row_key(args.sheet, move["row"])] = rounds_mod.HAS_CONTENT
         # the interviewer's turn is never counted, so a removal there leaves its row's state as it was (wbguard)
         if not his:
             progress["rows"][key] = rounds_mod.HAS_CONTENT if has else rounds_mod.REVIEWED_EMPTY
@@ -8375,7 +8439,8 @@ def turn_write(p: Project, args) -> tuple:
             "sheet": args.sheet, "row": first, "by": who["by"], "tool": who["tool"], "request": request,
             **{k: who[k] for k in themes.MEMBER_KEYS if k in who},
             "when": datetime.now().isoformat(timespec="seconds"),
-            "before": {r: before[r] for r in changing}, "after": changing, "backup": backup.name})
+            "before": {r: before[r] for r in changing}, "after": changing, "backup": backup.name,
+            **({"moved": moved_answer()} if move else {})})
         rounds_mod.save_progress(book, progress)
         # every board moves with the passage's lines, the removed statements' cards taken off, and a
         # statement reworded takes its new words on every card that held the old
@@ -8393,7 +8458,8 @@ def turn_write(p: Project, args) -> tuple:
     effects = effects_of(boards)
     carried = [{"board": x["board"], "name": x["name"], "keys": x["reworded"]} for x in boards if x["reworded"]]
     text = (i18n.t("cli.turn_write.wrote_the_on_after_a_copy", said=said, where=where, name=backup.name))
-    lines = ([text] + span_lines(spans, args.sheet, False) + added_lines(added, before["en"], False)
+    lines = ([text] + ([moved_said(False)] if move else []) + span_lines(spans, args.sheet, False)
+             + added_lines(added, before["en"], False)
              + card_lines(boards, False) + effect_lines(kept_lone, written_lone, effects["picks"], False, gone))
     if carried:
         names = [c["name"] for c in carried]
@@ -8405,6 +8471,7 @@ def turn_write(p: Project, args) -> tuple:
     taken = (recoded or {}).get("gets")
     lines += themes_taken_lines({"themes": recoded}, b["case"], history)
     return {"case": b["case"], "sheet": args.sheet, "row": first, "written": changing, "backup": backup.name,
+            **({"moved": moved_answer()} if move else {}),
             "boards_reworded": carried, "copies": copies, "copies_followed": followed, "spans": spans, "said": text,
             **({"recoded": {"case": taken["taken"], "counts": taken["counts"], "boards": taken["boards"]}}
                if taken else {}), **effects}, lines
@@ -10604,9 +10671,10 @@ COMMANDS = {("cases", None): cmd_cases, ("statements", None): cmd_statements,
 
 def unless_paused(run):
     """A `team` command that says the pause's line and does nothing while Working together is paused (idg-luxb, 21
-    December 2026), before it reads its arguments or the project, the MCP server's team tools through it alike."""
+    December 2026), before it reads the project, the MCP server's team tools through it alike. Leaving, `team on
+    --off`, alone goes through (idg-5g02)."""
     def paused_run(p, args) -> tuple:
-        if team_mod.paused():
+        if team_mod.paused() and not (run is cmd_team_on and args.off):
             raise cli.Refused(i18n.t("team.paused"))
         return run(p, args)
     paused_run.__name__, paused_run.__doc__ = run.__name__, run.__doc__

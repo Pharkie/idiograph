@@ -16,7 +16,9 @@ or pushed again, let through on GitHub's own answers kept in tests/outside_check
 User-Agent that names the check and the repository, and a token sent to api.github.com alone; the table's own rules
 (a read, https, a source for each row); the report's last line and its exit; the weekly scan's flags on a stub and,
 where gitleaks is installed, on a real repository; and that this repository's own workflows, tauri key, gitleaks list
-and new workflow pass."""
+and new workflow pass. Since 22 December: a run made before its pull request (refs/pull/N/head), the public PushEvents
+(idg-3l60), the Wayback Machine's captures, an outage of which no run counts (idg-9hyf), and GPS, author and home folder
+metadata in binary files (idg-n5w2)."""
 from __future__ import annotations
 
 import base64
@@ -33,6 +35,8 @@ import tempfile
 import threading
 import urllib.parse
 import tomllib
+import zipfile
+import zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -66,9 +70,12 @@ class FakeFetcher:
 
     def __init__(self, oc, answers):
         self.oc, self.answers, self.count, self.log = oc, answers, 0, []
+        self.timeouts, self.slept = [], []
+        self.sleep = self.slept.append
 
-    def request(self, method, url, check_id, send=None, follow=False, token=""):
+    def request(self, method, url, check_id, send=None, follow=False, token="", timeout=None):
         self.count += 1
+        self.timeouts.append(timeout)
         self.log.append((method, url, check_id, dict(send or {}), token))
         for (m, prefix), response in self.answers.items():
             if m == method and url.startswith(prefix):
@@ -407,7 +414,9 @@ def test_outside_check():
           and closed_prs[0]["head"]["ref"] == closed_run["head_branch"], closed_run)
 
     def pr_fake(runs, compares, lookup):
-        fake = runs_fake(runs, compares)
+        orphans = {r["head_sha"] for r in runs}
+        refs = {f"refs%2Fpull%2F{n}%2Fhead...{s}": "diverged" for n in (1, 2) for s in orphans}
+        fake = runs_fake(runs, {**refs, **compares})
         if lookup is not None:
             fake.answers[("GET", pulls)] = js(oc, 200, lookup) if not isinstance(lookup, int) else resp(oc, lookup, body="{}")
         return fake
@@ -531,6 +540,265 @@ def test_outside_check():
     check("498: a security.txt Expires with no zone is read as UTC and does not crash",
           oc.security_txt_problem(resp(oc, 200, body="Contact: x\nExpires: 2099-01-01T00:00:00\n")) == "")
 
+    # ── idg-499d: a run made before its pull request, and a closed pull request with no closing time ──
+    pr_of = lambda **over: dict(closed_prs[0], head=dict(closed_prs[0]["head"], ref="adams-gone"), **over)
+    before = pr_of(state="closed", created_at="2026-12-17T12:00:00Z", closed_at="2026-12-17T13:00:00Z")
+    early_run = dict(gone, created_at="2026-12-17T02:00:00Z")
+    base_refs = {f"main...{orphan}": "diverged", f"adams-gone...{orphan}": None}
+    fake = pr_fake([early_run], {**base_refs, f"refs%2Fpull%2F1%2Fhead...{orphan}": "behind"}, [before])
+    run = run_of(oc, fake)
+    oc.check_runs(run)
+    check("498: a run made hours before its pull request opened passes when refs/pull/N/head holds its commit",
+          run.out[0].status == "ok", [o.line() for o in run.out])
+    run = run_of(oc, pr_fake([early_run], base_refs, [before]))
+    oc.check_runs(run)
+    check("498: a run made before a pull request that does not hold its commit still fails", run.out[0].status == "FAIL",
+          [o.line() for o in run.out])
+    fake = pr_fake([early_run], base_refs, [before])
+    fake.answers[("GET", f"{oc.GITHUB}/repos/{oc.REPO}/compare/refs%2Fpull%2F1%2Fhead...{orphan}")] = resp(oc, 500, body="{}")
+    run = run_of(oc, fake)
+    oc.check_runs(run)
+    check("498: a pull request's ref that cannot be asked is UNCHECKED, not a failure", run.out[0].status == "UNCHECKED",
+          [o.line() for o in run.out])
+    check("498: a closed pull request with no closing time is UNCHECKED, not open for good",
+          window("2026-12-17T08:00:00Z", None, "2026-12-17T12:00:00Z").status == "UNCHECKED")
+
+    # ── idg-3l60: the public PushEvents, a force push or a deleted branch with no Actions run ──
+    def push(before_, head_, ref="refs/heads/main", at="2026-12-18T01:00:00Z", kind="PushEvent"):
+        return {"type": kind, "created_at": at, "payload": {"ref": ref, "before": before_, "head": head_, "push_id": 1,
+                                                              "repository_id": 1}}
+
+    def pushes_of(events, compares, lookup=(), status=200, headers=None):
+        fake = runs_fake([], compares)
+        fake.answers[("GET", f"{oc.GITHUB}/repos/{oc.REPO}/events")] = js(oc, status, events, headers)
+        fake.answers[("GET", pulls)] = js(oc, 200, list(lookup))
+        run_ = run_of(oc, fake)
+        oc.check_pushes(run_)
+        return run_.out[0], fake
+
+    zero, tip, older = "0" * 40, "e" * 40, "f" * 40
+    on_main = {f"main...{tip}": "identical", f"main...{older}": "behind"}
+    out_, fake = pushes_of([push(older, tip)], on_main)
+    check("498: pushes whose commits main holds are clean", out_.status == "ok" and "2 commits" in out_.detail, out_.line())
+    out_, _ = pushes_of([push(orphan, tip)], {**on_main, f"main...{orphan}": "diverged"})
+    check("498: a force push on main (the commit before is held by no ref) fails, naming the ref and commit",
+          out_.status == "FAIL" and "refs/heads/main" in out_.detail and orphan[:10] in out_.detail, out_.line())
+    out_, _ = pushes_of([push(zero, orphan, "refs/heads/adams-gone")],
+                        {f"main...{orphan}": "diverged", f"adams-gone...{orphan}": None})
+    check("498: a push to a branch since deleted, with no pull request, fails", out_.status == "FAIL", out_.line())
+    out_, _ = pushes_of([push(zero, orphan, "refs/heads/adams-gone")],
+                        {f"main...{orphan}": "diverged", f"adams-gone...{orphan}": None,
+                         f"refs%2Fpull%2F1%2Fhead...{orphan}": "identical"}, [before])
+    check("498: a commit a pull request's head holds is fine", out_.status == "ok", out_.line())
+    out_, fake = pushes_of([push(known, tip)], on_main)
+    check("498: the known commits and a new ref's zeros are not asked about", out_.status == "ok"
+          and not any(known in u or zero in u for _, u, *_ in fake.log), fake.log)
+    out_, fake = pushes_of([push(orphan, tip, at="2026-12-01T00:00:00Z"), push(older, tip),
+                            push(orphan, orphan, kind="CreateEvent")], on_main)
+    check("498: only PushEvents since the last run are looked at", out_.status == "ok" and "1 pushes" in out_.detail, out_.line())
+    for what, answer in (("a rate limit", dict(status=403, headers={"x-ratelimit-remaining": "0"})),
+                         ("an outage", dict(status=502))):
+        out_, _ = pushes_of([], {}, **answer)
+        check(f"498: the event list under {what} is UNCHECKED", out_.status == "UNCHECKED", out_.line())
+    out_, _ = pushes_of([push(older, tip)], {})
+    check("498: a push that cannot be looked up is UNCHECKED", out_.status == "UNCHECKED", out_.line())
+    out_, _ = pushes_of([{"type": "PushEvent", "created_at": "2026-12-18T01:00:00Z", "payload": {}}], {})
+    check("498: a PushEvent with no before or head is UNCHECKED, not ok", out_.status == "UNCHECKED", out_.line())
+    out_, fake = pushes_of([push(older, tip)] * 100, on_main)
+    check("498: more events than three pages is UNCHECKED, and three pages are read",
+          out_.status == "UNCHECKED" and sum("/events?" in u for _, u, *_ in fake.log) == 3, out_.line())
+
+    both = {f"main...{orphan}": "diverged", f"tmp...{orphan}": None, f"feature...{orphan}": "identical"}
+    pair = [push(zero, orphan, "refs/heads/tmp"), push(zero, orphan, "refs/heads/feature")]
+    for order, events in (("the deleted branch first", pair), ("the branch that holds it first", pair[::-1])):
+        out_, _ = pushes_of(events, both)
+        check(f"498: a commit on two branches, one deleted, is held by the other ({order})", out_.status == "ok", out_.line())
+    out_, _ = pushes_of(pair, {**both, f"feature...{orphan}": None})
+    check("498: a commit on two branches that are both gone fails once", out_.status == "FAIL" and out_.detail.count(orphan[:10]) == 1, out_.line())
+    out_, _ = pushes_of(pair, {f"main...{orphan}": "diverged", f"tmp...{orphan}": None})
+    check("498: a commit one branch lacks and the other cannot be asked about is UNCHECKED", out_.status == "UNCHECKED", out_.line())
+    stale = push(older, tip, at="2026-12-01T00:00:00Z")
+
+    class Pages(FakeFetcher):
+        def request(self, method, url, check_id, send=None, follow=False, token="", timeout=None):
+            if "/events?" in url:
+                rows = [stale] + [push(older, tip)] * 99 if url.endswith("page=1") else [push(zero, orphan, "refs/heads/adams-gone")]
+                return js(oc, 200, rows)
+            if f"compare/main...{orphan}" in url:
+                return js(oc, 200, {"status": "diverged"})
+            if "/compare/adams-gone" in url:
+                return resp(oc, 404, body="{}")
+            if "/compare/" in url:
+                return js(oc, 200, {"status": "identical"})
+            return js(oc, 200, [])
+
+    run = run_of(oc, Pages(oc, {}))
+    oc.check_pushes(run)
+    check("498: an old event among new ones does not end the reading: the next page is read",
+          run.out[0].status == "FAIL", run.out[0].line())
+
+    # ── idg-9hyf: what the Wayback Machine captured is still served ──
+    def archive(captured, live=None, status=200, error=""):
+        answers = {("GET", "https://web.archive.org/cdx/"): resp(oc, status, body=captured if isinstance(captured, str)
+                                                             else json.dumps([["original"]] + [[u] for u in captured]), error=error)}
+        for url_, code in (live or {}).items():
+            answers[("HEAD", url_)] = resp(oc, code)
+        answers[("HEAD", "https://idiograph.app/")] = resp(oc, 200)
+        fake = FakeFetcher(oc, answers)
+        run_ = run_of(oc, fake)
+        oc.check_archive(run_)
+        return run_, fake
+
+    captured = ["https://idiograph.app/", "http://idiograph.app:80/style.css?v=2", "https://idiograph.app/api/updates/confirm?t=x",
+                "https://idiograph.app/features/f1-steps.webp", "https://www.idiograph.app/favicon.svg"]
+    run, fake = archive(captured)
+    check("498: captured paths the site still serves are clean; a Worker's route and a removed path are not asked",
+          run.out[0].status == "ok" and "3 captured" in run.out[0].detail
+          and not any("/api/" in u or "f1-steps" in u or "?" in u for m, u, *_ in fake.log if m == "HEAD"), (run.out[0].line(), fake.log))
+    run, _ = archive(["https://idiograph.app/old.html"], {"https://idiograph.app/old.html": 404})
+    check("498: a captured path the site no longer serves fails, naming it", run.out[0].status == "FAIL" and "/old.html (404)" in run.out[0].detail,
+          run.out[0].line())
+    for what, made in (("503", archive([], status=503)), ("no answer", archive([], status=0, error="timeout")),
+                       ("an empty list", archive("[]"))):
+        run = made[0]
+        check(f"498: the archive with {what} is UNCHECKED, and even a Monday run is not failed by it",
+              run.out[0].status == "UNCHECKED" and oc.report(run, io.StringIO(), unchecked_fails=True) == 0, run.out[0].line())
+    for what, made in (("a 400", archive([], status=400)), ("no JSON", archive("<html>"))):
+        run = made[0]
+        check(f"498: the archive with {what} is UNCHECKED and counts on a Monday",
+              run.out[0].status == "UNCHECKED" and oc.report(run, io.StringIO(), unchecked_fails=True) == 1, run.out[0].line())
+    run, fake = archive([], status=503)
+    check("498: the archive is given longer than the estate (60 s or more) and one more try, after a wait",
+          len(fake.timeouts) == 2 and all(t and t >= 60 for t in fake.timeouts) and fake.slept == [getattr(oc, "WAYBACK_RETRY_WAIT", None)],
+          (fake.timeouts, fake.slept))
+    tries = [resp(oc, 503), resp(oc, 200, body=json.dumps([["original"], ["https://idiograph.app/"]]))]
+    fake = FakeFetcher(oc, {("GET", "https://web.archive.org/cdx/"): lambda: tries.pop(0),
+                            ("HEAD", "https://idiograph.app/"): resp(oc, 200)})
+    run = run_of(oc, fake)
+    oc.check_archive(run)
+    check("498: the archive answering on the second try is used", run.out[0].status == "ok", run.out[0].line())
+    given = []
+    saved_opener = oc.urllib.request.build_opener
+
+    class Opener:
+        def open(self, req, timeout=None):
+            given.append(timeout)
+            raise OSError("not asked")
+
+    oc.urllib.request.build_opener = lambda *a_: Opener()
+    try:
+        for deadline in (0, 40):
+            oc.Fetcher(pace=0, relay_pace=0, clock=lambda: 0.0, deadline=deadline).request("GET", "https://x.invalid/", "x", timeout=90)
+    except TypeError as err:
+        given.append(str(err))
+    finally:
+        oc.urllib.request.build_opener = saved_opener
+    check("498: a request's own timeout is used, and cut to what the run's deadline has left", given == [90, 40], given)
+    run, _ = archive(["https://idiograph.app/slow"], {"https://idiograph.app/slow": 500})
+    check("498: a captured path that answers 500 is UNCHECKED", run.out[0].status == "UNCHECKED", run.out[0].line())
+
+    # ── idg-n5w2: GPS, author and home folder metadata in binary files ──
+    def tiff(tag, value=b"Sam\0"):
+        return (b"II*\0" + (8).to_bytes(4, "little") + (1).to_bytes(2, "little") + tag.to_bytes(2, "little")
+                + (2).to_bytes(2, "little") + len(value).to_bytes(4, "little") + value.ljust(4, b"\0")[:4] + bytes(4))
+
+    def png(kind, body):
+        return b"\x89PNG\r\n\x1a\n" + len(body).to_bytes(4, "big") + kind + body + bytes(4)
+
+    def zipped(files):
+        out_ = io.BytesIO()
+        with zipfile.ZipFile(out_, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, text in files.items():
+                z.writestr(name, text)
+        return out_.getvalue()
+
+    core = '<cp:coreProperties><dc:creator>%s</dc:creator></cp:coreProperties>'
+    home = "/Us" + "ers/somebody/Pictures/a.png"
+    for what, data, want in (
+        ("a JPEG with GPS", b"\xff\xd8Exif\0\0" + tiff(0x8825), "GPS"),
+        ("a PNG with an Exif artist", png(b"eXIf", tiff(0x013B)), "author"),
+        ("a WEBP with GPS", b"RIFF\0\0\0\0WEBPEXIF\x20\0\0\0" + tiff(0x8825), "GPS"),
+        ("a PNG with an Author text", png(b"tEXt", b"Author\0Somebody"), "author"),
+        ("a PNG with a compressed home path", png(b"zTXt", b"Source\0\0" + zlib.compress(home.encode())), "home folder"),
+        ("an MP4 with a place", b"\0\0\0\x18ftypmp42\xa9xyz+51-000/", "GPS"),
+        ("an MP4 with an author", b"\0\0\0\x18ftypmp42\0\0\0\x16auth\0\0\0\0\0\0Somebody", "author"),
+        ("a workbook with a creator", zipped({"docProps/core.xml": core % "Somebody"}), "author"),
+        ("a workbook with a home path inside", zipped({"xl/a.xml": home}), "home folder"),
+        ("an XMP creator", b"\0<x:xmpmeta><dc:creator>Somebody</dc:creator>", "author"),
+        ("a Matroska artist tag", b"\x1a\x45\xdf\xa3\x45\xa3\x86ARTIST", "author"),
+        ("a Windows home path", b"\0C:\\Us" + b"ers\\somebody\\a", "home folder"),
+        ("a PNG with a compressed iTXt home path", png(b"iTXt", b"XML:com.adobe.xmp\0\x01\0\0\0" + zlib.compress(home.encode())),
+         "home folder"),
+        ("a PNG with a compressed iTXt home path, language and translation set",
+         png(b"iTXt", b"Comment\0\x01\0en\0Note\0" + zlib.compress(home.encode())), "home folder"),
+        ("an iPhone video's place", b"\0\0\0\x18ftypqt  com.apple.quicktime.location.ISO6709+51-000/", "GPS"),
+        ("an iPhone video's author", b"\0\0\0\x18ftypqt  com.apple.quicktime.author Sam", "author"),
+        ("a home path under file://", b"\0file:///ho" + b"me/somebody/a", "home folder"),
+    ):
+        found = oc.metadata_of(data)
+        check(f"498: {what} is found", any(want in f for f in found), found)
+    check("498: openpyxl as a workbook's creator, made-up homes and a plain picture pass",
+          oc.metadata_of(zipped({"docProps/core.xml": core % "openpyxl"})) == []
+          and oc.metadata_of(b"\0/Users/wren/x /home/runner/work") == [] and oc.metadata_of(png(b"tEXt", b"Software\0x")) == [])
+    picture = b"\0<x:xmpmeta><dc:creator>Somebody</dc:creator>"
+    made = core % "openpyxl"
+    for order, files in (("the picture first", [("xl/media/a.png", picture), ("docProps/core.xml", made)]),
+                         ("core.xml first", [("docProps/core.xml", made), ("xl/media/a.png", picture)])):
+        found = oc.metadata_of(zipped(dict(files)))
+        check(f"498: a picture's author in a workbook is kept, {order}", found == ["author (XMP, PDF or Matroska)"], found)
+    check("498: a URL with /home/ in it is no home folder path",
+          oc.metadata_of(b"\0https://example.org/ho" + b"me/page/") == [])
+    check("498: a blank Exif artist is no author", oc.metadata_of(png(b"eXIf", tiff(0x013B, b" \0"))) == []
+          and oc.metadata_of(png(b"eXIf", tiff(0x013B, b""))) == [])
+    run = run_of(oc, FakeFetcher(oc, {}))
+    by_git = oc.tracked_names
+    if not (run.root / ".git").exists():
+        # the gate runs the suite in a plain copy of the tree, with no git to ask: every file of the copy, then
+        oc.tracked_names = lambda root: [p.relative_to(root).as_posix() for p in sorted(root.rglob("*"))
+                                         if p.is_file() and "__pycache__" not in p.parts]
+    try:
+        oc.check_metadata(run)
+    finally:
+        oc.tracked_names = by_git
+    check("498: this repository's own binary files pass", run.out[0].status == "ok", run.out[0].line())
+    meta = Path(tempfile.mkdtemp(prefix="idiograph-tests-outside-"))
+    try:
+        run = run_of(oc, FakeFetcher(oc, {}), root=meta)
+        oc.check_metadata(run)
+        check("498: a folder git cannot list is UNCHECKED", run.out[0].status == "UNCHECKED", run.out[0].line())
+        subprocess.run(["git", "init", "-q", str(meta)], check=True, capture_output=True)
+        (meta / "p.jpg").write_bytes(b"\xff\xd8\0Exif\0\0" + tiff(0x8825))
+        subprocess.run(["git", "-C", str(meta), "add", "-A"], check=True, capture_output=True)
+        run = run_of(oc, FakeFetcher(oc, {}), root=meta)
+        oc.check_metadata(run)
+        check("498: a tracked picture with GPS fails, naming the file", run.out[0].status == "FAIL" and "p.jpg: GPS" in run.out[0].detail,
+              run.out[0].line())
+    finally:
+        shutil.rmtree(meta, ignore_errors=True)
+    check("498: the weekly checks run with the weekly scan alone, not daily",
+          oc.WEEKLY_ONLY <= oc.classes_for("", True) and not oc.WEEKLY_ONLY & oc.classes_for("")
+          and "repo-pushes" in oc.classes_for("") and oc.WEEKLY_ONLY <= set(oc.CLASSES))
+
+    # ── whatever a server sends, no check stops the run ──
+    def broken(run_):
+        raise KeyError("a shape no one expected")
+
+    saved_mail = oc.check_mail
+    oc.check_mail = broken
+    try:
+        run = run_of(oc, FakeFetcher(oc, {}))
+        oc.run_checks(run, {"mail", "repo-workflows"}, "")
+    except KeyError as err:
+        check("498: a check that raises does not end the run", False, err)
+    finally:
+        oc.check_mail = saved_mail
+    mail = [o for o in run.out if o.cls == "mail"]
+    check("498: a check that raises is UNCHECKED with why, and the checks after it still run",
+          [o.status for o in mail] == ["UNCHECKED"] and "KeyError" in mail[0].detail
+          and any(o.cls == "repo-workflows" for o in run.out), [o.line() for o in run.out][:4])
+    check("498: such an UNCHECKED fails a Monday run and not a daily one",
+          oc.report(run, io.StringIO()) == 0 and oc.report(run, io.StringIO(), unchecked_fails=True) == 1)
+
     # ── the pace, the User-Agent, no credential: through a real Fetcher on a server on this computer ──
     seen = []
 
@@ -547,6 +815,18 @@ def test_outside_check():
                 self.send_header("Content-Length", "3000000")
                 self.end_headers()
                 self.wfile.write(b"x" * 3_000_000)
+                return
+            if self.path.split("?")[0] in ("/cut", "/cut404"):   # a chunked body that ends part-way through a chunk
+                self.send_response(404 if self.path == "/cut404" else 200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"100\r\nhalf")
+                return
+            if self.path == "/short":
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"[")
                 return
             self.send_response(404)
             self.end_headers()
@@ -573,6 +853,24 @@ def test_outside_check():
         f.request("OPTIONS", f"http://127.0.0.1:{port}/relay/v1/x", "web-cors", send={"Origin": "https://evil.example"})
         f.request("GET", f"http://127.0.0.1:{port}/two", "web-paths")
         red = f.request("GET", f"http://127.0.0.1:{port}/redirect", "web-paths")
+        for path, what in (("/cut", "a chunked answer cut off"), ("/cut404", "a chunked error answer cut off"),
+                           ("/short", "an answer shorter than its Content-Length")):
+            try:
+                got = oc.Fetcher(pace=0, relay_pace=0).request("GET", f"http://127.0.0.1:{port}{path}", "x")
+            except Exception as err:   # noqa: BLE001
+                check(f"498: {what} is no answer, not a crash", False, err)
+                continue
+            check(f"498: {what} is no answer, not a crash", got.status == 0 and "IncompleteRead" in got.error, (got.status, got.error))
+        saved_wayback, oc.WAYBACK = oc.WAYBACK, f"http://127.0.0.1:{port}/cut?limit="
+        try:
+            cut = run_of(oc, oc.Fetcher(pace=0, relay_pace=0, sleep=lambda s_: None))
+            oc.check_archive(cut)
+            check("498: the archive cut off is UNCHECKED, and even a Monday run is not failed by it",
+                  cut.out[0].status == "UNCHECKED" and cut.out[0].soft, cut.out[0].line())
+        except Exception as err:   # noqa: BLE001
+            check("498: the archive cut off is UNCHECKED, and even a Monday run is not failed by it", False, err)
+        finally:
+            oc.WAYBACK = saved_wayback
         check("498: a body of 3 MB (a log zip) is read whole",
               len(oc.Fetcher(pace=0, relay_pace=0).request("GET", f"http://127.0.0.1:{port}/big", "x").body) == 3_000_000)
         check("498: the answer is read, a 404 as a status", a.status == 404 and f.count == 5)
@@ -720,6 +1018,27 @@ def test_outside_check():
             ran = subprocess.run([real, "dir", str(logs), "--no-banner", "--config", str(oc.GITLEAKS_CONFIG), "--exit-code", "7",
                                   "--log-level", "error"], capture_output=True, text=True, encoding="utf-8")
             check("498: a made-up key in an Actions log still fails with the allowlist on", ran.returncode == 7, ran.stdout + ran.stderr)
+            # the same value in an Actions log, through the scan itself: a canned run whose log zip holds `text` (idg-499d)
+            def log_scan(text):
+                zipped_log = io.BytesIO()
+                with zipfile.ZipFile(zipped_log, "w") as z:
+                    z.writestr("1_job.txt", text)
+                served = FakeFetcher(oc, {
+                    ("GET", f"{oc.GITHUB}/repos/{oc.REPO}/actions/runs?"): js(oc, 200, {"workflow_runs": [{"id": 12, "status": "completed"}]}),
+                    ("GET", f"{oc.GITHUB}/repos/{oc.REPO}/actions/runs/12/logs"): resp(oc, 200, body=zipped_log.getvalue())})
+                scanned = run_of(oc, served, token="t")
+                oc.check_secrets(scanned, real, source=str(leaky_free))
+                return [o for o in scanned.out if o.what == "the week's Actions logs"][0]
+
+            leaky_free = origin
+            printed = "wrong-key-" + "0123456789abcdef"
+            outcome = log_scan(f'operator_post(url, route, key="{printed}")\n')
+            check("498: the invented wrong operator key in an Actions log passes", outcome.status == "ok", outcome.detail)
+            outcome = log_scan(f'key="{printed}ff"\n')
+            check("498: a longer value that only starts like it still fails in a log", outcome.status == "FAIL", outcome.detail)
+            outcome = log_scan(f'key="{printed}"\nkey = "{made_up}"\n')
+            check("498: a real-looking key beside it still fails in a log, alone", outcome.status == "FAIL" and "1 finding" in outcome.detail,
+                  outcome.detail)
             # the invented wrong operator key of area 459, in a test of the suite: passed by the config alone, with an
             # empty fixture list; the same value elsewhere, a longer one, and a real-looking key in a test still fail (idg-6r18)
             invented_key = "wrong-key-" + "0123456789abcdef"
@@ -835,6 +1154,10 @@ def test_outside_check():
           and re.search(r'cron: "\d+ \d+ \* \* \*"', flow) and re.search(r'cron: "\d+ \d+ \* \* 1"', flow))
     check("498: the workflow's jobs match its two schedules",
           all(re.search(rf"github.event.schedule == '{re.escape(c)}'", flow) for c in re.findall(r'cron: "([^"]+)"', flow)))
+    daily_if = re.search(r"  daily:\n\s+if: (.*)", flow)[1]
+    weekly_if = re.search(r"  weekly:\n\s+if: (.*)", flow)[1]
+    check("498: a manual run of 'all' starts the weekly job alone (which makes the daily checks too): one pass, not two",
+          "inputs.which == 'daily'" in daily_if and "inputs.which != 'daily'" in weekly_if, (daily_if, weekly_if))
     check("498: the workflow reads no secret and has read permissions only",
           "secrets." not in "\n".join(code_lines) and "contents: read" in flow and "actions: read" in flow
           and "write" not in "\n".join(l for l in code_lines if "permissions" in l or l.strip().startswith(("contents", "actions"))))
@@ -858,6 +1181,10 @@ def test_outside_check():
           and len(narrow[0]["paths"]) == 1 and len(narrow[0]["regexes"]) == 1
           and narrow[0]["paths"][0].startswith("^tests/areas/") and narrow[0]["paths"][0].endswith("$")
           and narrow[0]["regexes"][0] == "^wrong-key-0123456789abcdef$", narrow)
+    extra = tomllib.loads(oc.LOG_ALLOWLIST)["allowlists"]
+    check("498: the logs' own allowlist is one exact value and no path (a path rule would skip the whole file in a `dir` scan)",
+          len(extra) == 1 and extra[0]["regexTarget"] == "secret" and extra[0]["regexes"] == ["^wrong-key-0123456789abcdef$"]
+          and "paths" not in extra[0], extra)
     fixtures = [l for l in oc.GITLEAKS_IGNORE.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     check("498: the fixture list is fingerprints of tests only, a commit, a file under tests/areas, a rule and a line",
           fixtures and all(re.fullmatch(r"[0-9a-f]{40}:tests/areas/a\d+_\w+\.py:[\w-]+:\d+", l) for l in fixtures), fixtures)

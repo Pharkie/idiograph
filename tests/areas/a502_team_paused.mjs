@@ -9,8 +9,8 @@ const LINE = 'Working together is paused. Please contact me for details.';
 const CONTACT = 'Use the Feedback button to reach me.';
 const words = { 'team.paused': LINE, 'team.paused_contact': CONTACT };
 
-function load(paused) {
-  const nodes = new Map(), calls = [];
+function load(paused, alone = false) {
+  const nodes = new Map(), calls = [], asked = [];
   const element = () => ({
     hidden: false, value: '', dataset: {}, parentNode: {}, children: [], textContent: '',
     setAttribute() {}, focus() {}, addEventListener() {}, querySelectorAll() { return []; },
@@ -19,7 +19,8 @@ function load(paused) {
   });
   const $ = id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); };
   const api = async (url, body) => {
-    calls.push([url, body && body.op]);
+    calls.push([url, body && body.op, ...(body && body.dry_run ? ['dry'] : [])]);
+    if (body && body.op === 'off') { return { changes: ['off'], alone }; }
     const err = new Error(LINE); err.code = 'paused'; throw err;
   };
   const S = { home: 'A', lib: paused ? { team_paused: true } : {} };
@@ -27,14 +28,14 @@ function load(paused) {
     $, api, S, HOME_PROJECTS: new Map([['A', { id: 'A', name: 'Project A' }]]),
     projectBody: p => ({ root: p.id }), t: key => words[key] || key,
     saidIn: (id, text) => { $(id).textContent = text; }, say() {},
-    needsRestart: () => false, refusedAs: (err, code) => !!err && err.code === code,
+    needsRestart: () => false, askSure: async (ask) => { asked.push(ask); return true; }, refusedAs: (err, code) => !!err && err.code === code,
     show: id => { $(id).hidden = false; }, hide: id => { $(id).hidden = true; },
     document: { createElement: element, hidden: false, addEventListener() {}, querySelectorAll: () => [], querySelector: () => element() },
     window: { addEventListener() {} },
     setInterval() { return 1; }, clearInterval() {}, setTimeout() { return 1; }, clearTimeout() {},
   });
   vm.runInContext(source + '\nthis.WT = WT;', env);
-  return { env, $, calls };
+  return { env, $, calls, asked };
 }
 
 // Home: Join a shared project goes, the line stands in its place, and pressing nothing asks the server anything
@@ -54,16 +55,30 @@ function load(paused) {
   assert.equal($('hj-paused').hidden, true);
 }
 
-// Project settings: the heading and the line, no start rows, no fields, and no call
+// Project settings: the heading and the line, no start rows, no fields, and Stop working together, whose dry run is
+// the one thing asked (idg-5g02); pressed, it leaves and reads nothing else of the team
 {
-  const { env, $, calls } = load(true);
+  const { env, $, calls, asked } = load(true);
   await env.wtOpen({ id: 'A', name: 'Project A' });
   assert.equal($('wt-block').hidden, false);
   assert.equal($('wt-start').hidden, true);
   assert.equal($('wt-fields').hidden, true);
   assert.equal($('wt-said').hidden, false);
   assert.equal($('wt-said').textContent, `${LINE} ${CONTACT}`);
-  assert.deepEqual(calls, [], 'Settings asked the server while paused');
+  assert.deepEqual(calls, [['/api/team', 'off', 'dry']], 'Settings asked the server more than whether to leave');
+  assert.equal($('wt-paused-stop').hidden, false);
+  calls.length = 0;
+  await env.wtStopPaused();
+  assert.deepEqual(calls, [['/api/team', 'off'], ['/api/team', 'off', 'dry']]);
+  assert.deepEqual(asked, ['team.page.stop_ask_paused']);
+}
+
+// a team of one is asked the question that names no others
+{
+  const { env, asked } = load(true, true);
+  await env.wtOpen({ id: 'A', name: 'Project A' });
+  await env.wtStopPaused();
+  assert.deepEqual(asked, ['team.page.stop_ask_paused_alone']);
 }
 
 // a page that has not heard of the pause yet is told by the server's refusal, and says the same
@@ -72,7 +87,8 @@ function load(paused) {
   await env.wtOpen({ id: 'A', name: 'Project A' });
   assert.equal($('wt-block').hidden, false);
   assert.equal($('wt-said').textContent, `${LINE} ${CONTACT}`);
-  assert.deepEqual(calls, [['/api/team', 'show']]);
+  assert.deepEqual(calls, [['/api/team', 'show'], ['/api/team', 'off', 'dry']]);
+  assert.equal($('wt-paused-stop').hidden, false);
 }
 
 // a project kept in a team: the line under its question, no timer, no tags

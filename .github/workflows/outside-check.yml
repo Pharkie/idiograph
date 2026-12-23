@@ -1,6 +1,7 @@
 # The outside check of Idiograph's live estate (outsidecheck, 18 December 2026, idg-sp2w): what a stranger can ask of
-# idiograph.app, its DNS and mail records, and the public repository, asked every day from GitHub's machines, and a
-# secret scan of every ref and the week's Actions logs once a week. packaging/outside_check.py is the whole of it, the
+# idiograph.app, its DNS and mail records, and the public repository, asked every day from GitHub's machines, and once
+# a week a secret scan of every ref and the week's Actions logs, the Wayback Machine's captures and the binary files'
+# metadata. packaging/outside_check.py is the whole of it, the
 # standard library only; docs/internals.md, "The outside check", says what it asks, how a failure reaches Adam and how
 # to add a check.
 #
@@ -36,8 +37,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # a manual run of "all" is the weekly job alone, which makes every daily check too: one pass, not two
   daily:
-    if: github.event_name == 'workflow_dispatch' && inputs.which != 'weekly' || github.event.schedule == '17 5 * * *'
+    if: github.event_name == 'workflow_dispatch' && inputs.which == 'daily' || github.event.schedule == '17 5 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -73,7 +75,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/bin" gitleaks
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: The weekly secret scan, and every daily check once more with an UNCHECKED counted as a failure
+      - name: The weekly secret scan, the Wayback and metadata checks, and every daily check once more with an UNCHECKED counted as a failure
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PROVE_FAILURE: ${{ inputs.prove_failure }}

@@ -38,6 +38,33 @@ function wtPausedDraw(on) {
   if ($('hp-invite') && on) $('hp-invite').hidden = true;
 }
 
+/* Project settings while paused: the line, and under it Stop working together where this project has a team that is
+   on, since leaving still works (idg-5g02). The leave op's dry run says whether there is one, and writes nothing. */
+async function wtPausedSettings(p) {
+  wtSaid(wtPausedLine());
+  try {
+    const got = await api('/api/team', { ...projectBody(p), op: 'off', dry_run: true });
+    if (WT.p === p && (got.changes || []).length) {
+      WT.alone = !!got.alone;
+      $('wt-paused-stop').hidden = false;
+    }
+  } catch (err) { /* nothing to leave, or no answer: the line stands alone */ }
+}
+
+/* Stop working together while paused: on this computer alone, so nothing of the team is read back or drawn */
+async function wtStopPaused() {
+  const p = WT.p;
+  if (!await askSure(WT.alone ? t('team.page.stop_ask_paused_alone') : t('team.page.stop_ask_paused'))) return;
+  try {
+    await api('/api/team', { ...projectBody(p), op: 'off' });
+  } catch (err) {
+    wtSaid(err.message, true);
+    return;
+  }
+  if (wtPageProject()?.id === p.id) wtPageDraw(null);
+  if (WT.p === p) await wtOpen(p);
+}
+
 function wtSaid(text, failed = false) {
   saidIn('wt-said', text || '', failed);
   $('wt-said').hidden = !text;
@@ -62,13 +89,14 @@ async function wtOpen(p) {
   $('wt-start').hidden = true;
   $('wt-fields').hidden = true;
   $('wt-name-row').hidden = true;
-  // paused: the heading and the line, nothing else, and nothing asked of the server (idg-luxb)
-  if (wtPaused()) { wtSaid(wtPausedLine()); return; }
+  $('wt-paused-stop').hidden = true;
+  // paused: the heading and the line, and leaving alone (idg-luxb, idg-5g02)
+  if (wtPaused()) { await wtPausedSettings(p); return; }
   let got;
   try {
     got = await api('/api/team', wtBody({ op: 'show' }));
   } catch (err) {
-    if (refusedAs(err, 'paused')) wtSaid(wtPausedLine());
+    if (refusedAs(err, 'paused')) await wtPausedSettings(p);
     else block.hidden = true;
     return;
   }
@@ -1059,6 +1087,7 @@ function wtWire() {
   $('wt-finish').onclick = wtFinish;
   $('wt-finish-stop').onclick = wtFinishStop;
   $('wt-stop').onclick = wtStopTogether;
+  $('wt-paused-stop').onclick = wtStopPaused;
   $('wt-name-ok').onclick = wtStartInvite;
   $('wt-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); wtStartInvite(); } });
   $('wt-name').addEventListener('change', () => { if ($('wt-name').value.trim()) wtStartInvite(); });

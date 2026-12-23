@@ -5375,8 +5375,10 @@ async function qdMake(names = null) {
   npSaid('');
   const asks = { ...qdAsks(), ...names };
   try {
-    await api('/api/qdpx', { op: 'make', root: add.id, held: q.held, ...asks });
+    const done = await api('/api/qdpx', { op: 'make', root: add.id, held: q.held, ...asks });
     closeNewProject();
+    // a draft refused leaves the import done, and its line is the one thing the closing card has left to say
+    if ((done.notes || []).length) say(done.notes.join(' '), 15000);
     loadLibrary().catch((err) => say(err.message, 9000));
   } catch (err) {
     npSaid(needsRestart(err) ? RESTART_LINE : err.message);
@@ -9981,9 +9983,11 @@ async function commit(row, advance) {
       // words are shown under the card, never dropped
       const now = pairsNow();
       const edited = typed && row === current() && JSON.stringify(now) !== JSON.stringify(pairs);
-      const gone = JSON.stringify(pairs[move.from]);
+      // the server counts the statement that moved among the statements alone, the fields hold the waiting quotes too
+      const sentAt = pairs.map((p, i) => (p.es.trim() ? i : -1)).filter((i) => i >= 0)[move.from];
+      const gone = JSON.stringify(pairs[sentAt]);
       const same = now.map((q, i) => (JSON.stringify(q) === gone ? i : -1)).filter((i) => i >= 0);
-      const at = now.length === pairs.length && same.includes(move.from) ? move.from : (same.length === 1 ? same[0] : -1);
+      const at = now.length === pairs.length && same.includes(sentAt) ? sentAt : (same.length === 1 ? same[0] : -1);
       if (edited && at >= 0) drawPairs(now.filter((q, i) => i !== at));
       else drawPairs(rowPairs(row));
       afterMove = edited || (typed && $('en').value !== notes);
@@ -9992,11 +9996,11 @@ async function commit(row, advance) {
         // With the count changed it is found by its quote, the neighbour's and almost always one, then by its words; when
         // that is not one pair either, the pairs that could be it are shown as such and left out of what is put back, never
         // written here again (savefollow, 16 December 2026)
-        const sentOne = pairs[move.from] || { es: '', kq: '' };
+        const sentOne = pairs[sentAt] || { es: '', kq: '' };
         const only = (key) => (sentOne[key].trim() ? now.map((q, i) => (q[key] === sentOne[key] ? i : -1)).filter((i) => i >= 0) : []);
         let gone = -1;
         let maybe = false;
-        if (now.length === pairs.length) gone = move.from;
+        if (now.length === pairs.length) gone = sentAt;
         else {
           const byKq = only('kq');
           const byEs = only('es');

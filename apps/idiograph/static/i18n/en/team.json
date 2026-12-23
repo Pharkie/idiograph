@@ -72,6 +72,8 @@
   "team.page.stop_ask_member": "Stop working together? You stay on the list until {lead} removes you.",
   "team.page.stop_ask_lead": "Stop working together? Nothing more is sent or taken in here, and the others keep what they have.",
   "team.page.stop_ask_alone": "Stop working together in this project?",
+  "team.page.stop_ask_paused": "Stop working together? The others are not told, and you cannot start again while it is paused.",
+  "team.page.stop_ask_paused_alone": "Stop working together in this project? You cannot start again while it is paused.",
   "team.page.who_works": "Who works on each",
   "team.page.gets_board": "GETs board",
   "team.page.hand_over": "Hand over",

@@ -47,7 +47,8 @@ FACTORIES: dict = {}
 OVERRIDE: Callable | None = None
 # Working together is paused (idg-luxb, 21 December 2026, Adam: "press pause on the whole idea for now"). The one
 # switch: while it is True no route is made, so nothing connects to a relay or a shared folder, nothing syncs and
-# nothing polls, and the page, the command line and the MCP server answer with `team.paused`. Nothing else is
+# nothing polls, and the page, the command line and the MCP server answer with `team.paused`, leaving alone apart
+# (the `off` op, idg-5g02). Nothing else is
 # changed or deleted, not the code, the tests, a computer's own team.json or its _Archive copies. Set it False
 # to bring Working together back; the suite sets it False for the areas that exercise the rest
 # (tests/test_idiograph.py) and True again for area 502, which checks the pause.

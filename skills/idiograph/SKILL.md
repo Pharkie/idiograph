@@ -517,6 +517,16 @@ lines under `imports` in its progress file. MCP's tool is `import_qdpx`, with `f
 list of `{"source", "pseudonym", "number", "timepoint", "interview"}`, `codes`, `comments`, `loose`,
 `memos`, `recordings`, `pets`, `user` and `speakers`.
 
+From Idiograph's own package with `--pets`, the GETs and LGETs drafts hold a participant's PETs or
+LPETs only when the board the import made is the one GETs take (marked complete, else their primary
+board). A participant who joins and has a board of their own keeps it, and so does a new one whose
+import keeps Board 1 as theirs (no `--show`): the import says which board GETs take and that the
+imported PETs are not in a GETs draft. Ask them to make the new board their primary board if they
+want it used. A draft brings into GETs, LPETs, LGETs or Themes only the new statements it needs, so a
+change of yours waiting there keeps waiting (a participant there with no PETs at all takes the board
+the import made, as `gets take` does). Where no draft is made nothing there is written, and where one
+is refused the import still stands, with a line saying what was not drafted and why.
+
 ## Exporting as REFI-QDA
 
 `project export-qdpx` writes the project, or the participants named, as a REFI-QDA project, a
@@ -1899,7 +1909,7 @@ answer names it. Rename, duplicate or delete one only when they ask.
 `board fresh`, `gets fresh`, `gets duplicate`, `gets import` and `qdpx --pets` (and their MCP tools) leave the board the researcher has open on
 the canvas, and their primary board, where they were; add `--show` (MCP `show: true`) only when they ask
 to see the new one, since someone who groups blind must not have your grouping put in front of them
-first. On a participant with no board yet, the empty Board 1 an open offers is made first and stays on the canvas, and your board comes beside it as Board 2. The app's own New board and Duplicate, and its own QDPX import, still open the new board. `canvas` is the one op that puts a
+first. On a participant with no board yet, the empty Board 1 an open offers is made first and stays on the canvas, and your board comes beside it as Board 2. A `qdpx` import (MCP `import_qdpx`) that makes a project's first GETs or LGETs board, or a participant's first LPETs board, also marks the imported board Current, while the empty Board 1 stays on the canvas. The app's own New board and Duplicate, and its own QDPX import, still open the new board. `canvas` is the one op that puts a
 board there, and deleting the board that is on the canvas moves the canvas to the board before it.
 
 A change to a board, as operations:
@@ -2545,6 +2555,17 @@ inverted commas round it set aside, so a quote that gains or loses them keeps it
 change of its words moves a pick or drops it. The dry run lists the lone quotes the write keeps and
 removes, and each pick on a board of the participant it would move or drop.
 
+A quote a write leaves ending in another passage takes its statement there, as the statements screen does when
+it saves (22 December 2026): a quote that runs on into the speaker's next passage moves the statement to that one, and
+one trimmed back to an earlier passage moves it back. It keeps its ES id, and its cards, picks and copies follow. The
+dry run says which statement would move and where, and the answer gives it under `moved` (`ref`, `from_row`,
+`to_row` and its new `key`). Undo the run (`agents undo-run`) to put the whole of it back. One statement moves in a
+write, and the write changes no other statement, or it is refused with nothing written. A statement reworded in the
+same write needs its `key`, as a pair with no key is a new statement. A quote that could stand in more than one passage
+moves nothing. A lone quote stays in its passage, and a destination passage with a lone quote waiting must have it
+paired first. A move that would leave a lone quote on a passage with no statement while a table ticks it, or that would
+take a label's pick of it, is refused.
+
 `remove` takes a statement off by its place too (wbguard, 13 November 2026): its key as `turn show` gave it,
 `{"remove": ["Initial:14:1"]}`, takes that statement off with its own quote, the lines after it moving up and its
 card taken off every board, as leaving it out of the pairs does. A key and the lone quotes' words go in one list,
@@ -2886,7 +2907,8 @@ sent with a copy. You sign as their computer: never read, copy or print either f
   settings, or Start working together again for a team kept from before. The first time it makes this computer's keys
   and the team, with them as its lead, under their name, Settings' Your name when `--name` is left out. `--route
   folder --folder PATH` for a shared folder. `--off` turns it off, as Stop working together does: nothing more sent or taken in, and the team kept for
-  starting again. Through a shared
+  starting again. While Working together is paused, Stop working together still works in the app and the lead is
+  not told; an agent's `--off` is still the app's alone, and its dry run answers. Through a shared
   folder, `team show` says when the folder is not there or a file in it will not open yet (`--json`:
   `folder_state`, `none`, `missing` or `unopened`, with `unopened`, how many). Never read, write or move anything
   in the shared folder's `Idiograph ...` folder yourself: it is sealed, and Idiograph alone writes it.

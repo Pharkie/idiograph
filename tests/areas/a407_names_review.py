@@ -147,11 +147,11 @@ def memos_writes(base: Path):
             raise wb_mod.WorkbookError("This participant is not yours.")
 
     (juno / "Juno - memos.txt").write_text("Nothing to change here.\n", encoding="utf-8")
-    wb_mod.WRITE_GUARD = guard
+    guard_was, wb_mod.WRITE_GUARD = wb_mod.WRITE_GUARD, guard
     try:
         code, _o, err = run("names", "replace", "--note", "Replace the names", "--run", "g1")
     finally:
-        wb_mod.WRITE_GUARD = None
+        wb_mod.WRITE_GUARD = guard_was
     kept = [(rowan / "Rowan - memos.txt").read_text(encoding="utf-8"), (rowan / "Rowan - memos 2.txt").read_text(encoding="utf-8")]
     check("407: a memos file of a participant who is not his is refused by Working together's guard as a line, not an error "
           "in the middle of the run, the files as they were, and a memos file with no find asks no guard",

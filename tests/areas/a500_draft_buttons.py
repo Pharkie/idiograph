@@ -207,7 +207,7 @@ def test_draft_buttons(scratch: Path):
             os.environ[transport.ENV] = env0
     if o.get("hung") or o.get("error"):
         check("500: the page's states in a real browser run to the end", False,
-              {"error": o.get("error"), "hung": o.get("hung"), "diag": o.get("diag")})
+              {"error": o.get("error"), "hung": o.get("hung"), "step": o.get("step"), "diag": o.get("diag")})
         return
 
     check("500: the page stepped to the passage the drafts are on", o.get("landed") is True, o.get("landed"))

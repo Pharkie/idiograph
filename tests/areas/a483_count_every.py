@@ -82,7 +82,7 @@ def test_count_every(scratch: Path):
         check("483: the driver reports its results", False, report["unreadable"])
         return
     check("483: the browser finished without errors",
-          report.get("finished") and not report.get("errors"), str(report.get("failure") or report.get("hung") or report.get("errors"))[:1000])
+          report.get("finished") and not report.get("errors"), support.browser_failure(report)[:1000])
     for item in report.get("checks", []):
         check("483: " + item["name"], item["ok"], str(item["seen"])[:700])
     defaults = server_mod.defaults()

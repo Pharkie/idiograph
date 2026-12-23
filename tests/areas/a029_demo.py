@@ -52,8 +52,9 @@ def test_demo(scratch):
     denied = {m.group(1) for src in (readme, manual, internals, suite_text())
               for m in re.finditer(r"P\d+\s*-?\s*([A-Z][a-z]{2,})", src)}
     # `P<n> <Pseudonym>` is the shape itself, and `P9 - Nobody` is the invented folder the root
-    # guard is tested against. Neither is anybody's pseudonym, and Nobody is an ordinary word.
-    denied -= {"Pseudonym", "Nobody"}
+    # guard is tested against. Neither is anybody's pseudonym, and Nobody is an ordinary word. The participant's
+    # own name is theirs to hear, and the suite already numbers it, P9 - Juno.
+    denied -= {"Pseudonym", "Nobody", make_demo.PARTICIPANT}
     hits = sorted(n for n in denied if re.search(rf"\b{n}\b", text))
     check("no pseudonym from the real cases appears in the demo", not hits,
           f"{len(denied)} names checked" if not hits else f"found {hits}")

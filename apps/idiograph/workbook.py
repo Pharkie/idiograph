@@ -1860,6 +1860,38 @@ def update_references(book, path, sheet, row, before, after, refs=None, lines=No
     return lines
 
 
+def number_added(book, path, rows):
+    """A numbered participant's new statements, at the cells an import has just written, `rows` keyed by
+    `(sheet, row)`, take the next unused ES numbers, in transcript order. Every number there already stands, and a
+    participant not yet numbered is left to be numbered as ever."""
+    import themes
+    if not _uses_references(path):
+        return
+    state = es_index(book)
+    if not state:
+        return
+    placed = es_timepoints(path, state, book.sheetnames)
+    floors = es_reserved(path)
+    order = {name: i for i, name in enumerate(book.sheetnames)}
+    for sheet, row in sorted(rows, key=lambda r: (order[r[0]], r[1])):
+        ws = book[sheet]
+        col = detect_columns(ws).get("es")
+        if not col:
+            continue
+        n = str(placed.get(sheet, 1))
+        scope = state.setdefault(n, {"last": 0, "live": {}, "retired": {}})
+        scope["last"] = max(scope["last"], floors.get(n, 0))
+        for i, text in enumerate(split_entries(ws.cell(row, col).value)):
+            key = themes.card_key(sheet, row, i)
+            # a number left at this place by other words (a sheet deleted in Excel, say) is retired, never passed on
+            if key in scope["live"] and scope["live"][key][2] != es_digest(text):
+                left = scope["live"].pop(key)
+                scope["retired"][f"ES{left[1]}"] = left
+            if key not in scope["live"]:
+                scope["live"][key] = new_reference(scope, es_digest(text))
+    write_es_index(book, state)
+
+
 def reword_references(book, path, rows):
     """Bulk replacement knows which cells changed. Keep each edited line's reference."""
     import themes
@@ -1973,41 +2005,59 @@ def quote_insertion(spoken, home, quote, who, dest, other):
 
 
 def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None, *,
-                   refs=None, current_refs=None, identity_change=False, state=None):
-    """Prepare both rows and their references in one workbook, before any writes."""
+                   refs=None, current_refs=None, identity_change=False, state=None,
+                   lines=None, identified=False, dry=False):
+    """Prepare both rows and their references in one workbook, before any writes. `lines` is each old statement's
+    new place among the new ones, or None, from a caller that has no ES references (an agent's `turn write`), and
+    `identified` that it says which statement is which, so a reword may go with the move. Such a caller sends every
+    quote back in inverted commas, so its quotes are compared by their words. A quote waiting to be paired stays in
+    its row, and is no statement's. With `dry` no archive copy is made, for a preview.
+
+    The answer's `map` moves the statements' keys, and `qmap` the quotes' keys, which also moves a waiting quote
+    that takes a new place in its row."""
     import themes
     sheet = ws.title
     def read(r):
         return turn_now(*(ws.cell(r, cols[k]).value if k in cols else None for k in ("es", "en", "kq")))
     source = read(row)
-    old = source["pairs"]
+    old = [p for p in source["pairs"] if p["es"]]
+    new = [p for p in pairs if p["es"]]
+    said = themes.quote_words if lines is not None else (lambda q: q)
+    lone_same = ([said(p["kq"]) for p in source["pairs"] if not p["es"]] == [said(p["kq"]) for p in pairs if not p["es"]])
+    places = lambda r: quote_entries(ws.cell(r, cols["kq"]).value) if "kq" in cols else []
     spoken = themes.sheet_cells(ws, cols, saved=True)[0]
     who = interviewer_name(path)
     # Transfers require an unchanged order of ES identities. Still identify a cross-row quote
     # in an unsupported combination, so the whole save can be refused before any write.
     old_by_ref = dict(zip(current_refs or [], old))
-    same_order = not identity_change and len(old) == len(pairs) and all(p["es"] for p in old + pairs)
+    same_order = not identity_change and len(old) == len(new)
+    by_new = {}
+    if lines is not None:
+        by_new = {j: i for i, j in lines.items() if j is not None}
+        same_order = len(old) == len(new) and all(lines.get(i) == i for i in range(len(old)))
     changed = []
-    for i, pair in enumerate(pairs):
-        if same_order:
+    for i, pair in enumerate(new):
+        if lines is not None:
+            prior = old[by_new[i]] if i in by_new else None
+        elif same_order:
             prior = old[i]
         elif refs is not None and i < len(refs):
             prior = old_by_ref.get(refs[i])
         else:
             matches = [p for p in old if p["es"] and p["es"] == pair["es"]]
             prior = matches[0] if len(matches) == 1 else None
-        if prior is not None and prior["kq"] != pair["kq"]:
+        if prior is not None and said(prior["kq"]) != said(pair["kq"]):
             changed.append(i)
     destinations = {i: dest for i in changed
-                    if (dest := quote_owner(spoken, row - 2, pairs[i]["kq"], who)) not in (None, row)}
+                    if (dest := quote_owner(spoken, row - 2, new[i]["kq"], who)) not in (None, row)}
     if not destinations and not restore:
         return None
-    if not same_order or len(changed) != 1:
+    if not same_order or len(changed) != 1 or not lone_same:
         raise WorkbookError(i18n.t("server.es_move_separate"))
     i = changed[0]
-    if any(a != b for j, (a, b) in enumerate(zip(old, pairs)) if j != i):
+    if any(a["es"] != b["es"] or said(a["kq"]) != said(b["kq"]) for j, (a, b) in enumerate(zip(old, new)) if j != i):
         raise WorkbookError(i18n.t("server.es_move_separate"))
-    if old[i]["es"] != pairs[i]["es"] and refs is None and not restore:
+    if old[i]["es"] != new[i]["es"] and refs is None and not restore and not identified:
         raise WorkbookError(i18n.t("server.es_move_reference"))
     dest = destinations.get(i)
     if restore:
@@ -2023,11 +2073,16 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None, *,
     seen = versions.get(str(dest))
     if (seen.get("v") if isinstance(seen, dict) else seen) != target["v"]:
         raise WorkbookError("The destination passage has changed. Reload before moving the statement.")
-    other = target["pairs"]
-    if any(not p["es"] for p in other):
+    other = [p for p in target["pairs"] if p["es"]]
+    waiting = [p for p in target["pairs"] if not p["es"]]
+    # a move's Undo or Redo puts the statement back in a passage whose waiting quotes it left there
+    if waiting and not restore:
         raise WorkbookError(i18n.t("server.es_move_pair"))
+    # where each waiting quote stands among its row's quotes, before any cell is written
+    held_waiting = {r: [n for n, q in enumerate(places(r)) if n >= count and q]
+                    for r, count in ((row, len(old)), (dest, len(other)))}
     j = (int(restore["line"]) if restore else
-         quote_insertion(spoken, row - 2, pairs[i]["kq"], who, dest, other))
+         quote_insertion(spoken, row - 2, new[i]["kq"], who, dest, other))
     if not 0 <= j <= len(other):
         raise WorkbookError("The destination statement order has changed.")
     initial = not any(prop.name.startswith(_REF_PREFIX) for prop in book.custom_doc_props)
@@ -2048,29 +2103,34 @@ def transfer_quote(book, path, ws, cols, row, pairs, versions, restore=None, *,
     ref = f"ES{scope['live'][moved][1]}"
     if (restore and restore["ref"] != ref) or (refs is not None and refs[i] != ref):
         raise WorkbookError("The statement reference has changed.")
-    scope["live"][moved][2] = es_digest(pairs[i]["es"])
+    scope["live"][moved][2] = es_digest(new[i]["es"])
     mapping = {k: key(r, n) for r, keys in [(row, origin), (dest, receiving)]
                for n, k in enumerate(keys) if k != key(r, n)}
     remapped = {to: scope["live"].pop(k) for k, to in mapping.items()}
     scope["live"].update(remapped)
-    if initial:
+    if initial and not dry:
         archive_copy(path, "pre-ES-references")
     write_es_index(book, state)
-    left = list(pairs)
+    left = list(new)
     other.insert(j, left.pop(i))
+    left += [p for p in pairs if not p["es"]]
+    other += waiting
+    qmap = dict(mapping)
+    for r, count in ((row, len(new) - 1), (dest, len(other) - len(waiting))):
+        qmap.update({key(r, n): key(r, count + k) for k, n in enumerate(held_waiting[r]) if n != count + k})
     for r, ps in ((row, left), (dest, other)):
         es, kq = pairs_to_cells(ps)
         for role, value in (("es", es), ("kq", kq)):
             if len(value or "") > 32767:
                 raise WorkbookError("Moving the statement would exceed Excel's cell limit.")
             ws.cell(r, cols[role]).value = value
-    return {"map": mapping, "row": dest, "line": j, "from": i, "ref": ref,
-            "before": old[i]["kq"], "after": pairs[i]["kq"],
-            "beforeEs": old[i]["es"], "afterEs": pairs[i]["es"], "target": read(dest)}
+    return {"map": mapping, "qmap": qmap, "row": dest, "line": j, "from": i, "ref": ref,
+            "before": old[i]["kq"], "after": new[i]["kq"],
+            "beforeEs": old[i]["es"], "afterEs": new[i]["es"], "target": read(dest)}
 
 
 def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs=None,
-              was: str | None = None, outline: bool = False, refs=None, lines=None, neighbours=None, restore=None, transfer=None, seed=False, expected_refs=None, remap=None) -> dict:
+              was: str | None = None, outline: bool = False, refs=None, lines=None, neighbours=None, restore=None, transfer=None, seed=False, expected_refs=None, remap=None, identified=False, dry=False) -> dict:
     """Write the three annotation cells of one row. Nothing else in the workbook is touched.
 
     With `pairs`, each a statement and its key quote, the statements and the quotes are written
@@ -2084,9 +2144,14 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     is answered as ever.
 
     With `outline` the answer carries the workbook's sheets as the counts read them, `outline`, taken
-    from the workbook as saved (see `outline_of`), for the page's counts without a second read."""
+    from the workbook as saved (see `outline_of`), for the page's counts without a second read.
+
+    With `neighbours`, the versions of the passages near by, a quote that now ends in one of them takes its
+    statement there (see `transfer_quote`). With `dry` nothing is written and the answer is that move alone,
+    `{"move": ...}` or `{"move": None}`, refused as the save itself would be."""
     path = Path(path)
-    guard_lock(path)
+    if not dry:
+        guard_lock(path)
     wb = openpyxl.load_workbook(checked(path), rich_text=True)
     if sheet not in wb.sheetnames:
         wb.close()
@@ -2147,9 +2212,13 @@ def save_turn(path: Path, sheet: str, row: int, es: str, en: str, kq: str, pairs
     move = None
     # A retained ES can acquire a different quote even when the quote cell
     # stays the same, if its identity moves to another place in the row.
-    if neighbours and was and pairs and ("kq" in todo or (identity_change and held("kq"))) and transfer:
+    if neighbours and was and pairs and ("kq" in todo or (identity_change and held("kq"))) and (transfer or dry):
         move = transfer_quote(wb, path, ws, cols, row, pairs_of(cells["es"], cells["kq"]), neighbours, restore,
-                              refs=refs, current_refs=current_refs, identity_change=identity_change, state=ref_state)
+                              refs=refs, current_refs=current_refs, identity_change=identity_change, state=ref_state,
+                              lines=lines if refs is None else None, identified=identified, dry=dry)
+    if dry:
+        wb.close()
+        return {"move": move}
     if not move and es_was is not None and not seed:
         lines = update_references(wb, path, sheet, row, es_was, split_entries(cells["es"]), refs, lines, state=ref_state)
     if restore and not move:

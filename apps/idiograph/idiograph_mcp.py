@@ -431,7 +431,8 @@ TOOLS = [
          "app or by another write, is refused with nothing written. A quote must be the participant's words exactly as the passage "
          "has them, pieces joined by an ellipsis in order. It may run on into the same speaker's passages next to it, with "
          "nothing but the interviewer's turns between, and is still one quote, which print gives a range of "
-         "timecodes. The write is refused while Excel has the workbook open, and the workbook is copied into the participant's "
+         "timecodes. A statement whose quote a write leaves ending in a later or an earlier one of those passages "
+         "moves there with it, as in the app, one statement to a write, and the answer says so under moved. The write is refused while Excel has the workbook open, and the workbook is copied into the participant's "
          "_Archive first.",
          {"case": mcp.CASE, "sheet": dict(mcp.TEXT, description="The sheet, Initial."),
           "row": {"type": ["string", "integer"], "description": "The passage's row."},

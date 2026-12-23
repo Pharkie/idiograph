@@ -1761,6 +1761,7 @@ button.ghost.es-arrow:disabled { opacity: .4; cursor: default; background: none;
 .wt-asked { margin: 6px 0 0; }
 .wt-asked .fineprint { margin: 2px 0 0; }
 .wt-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+.wt-sec #wt-paused-stop { margin: 10px 0 0; }
 .wt-h { display: block; font-size: 13px; color: var(--ink-soft); margin: 16px 0 0; }
 .wt-h.wt-first { margin-top: 0; }
 .wt-card .wt-box { margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--rule-firm); border-radius: var(--r-box);

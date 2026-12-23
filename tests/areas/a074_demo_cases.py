@@ -105,13 +105,15 @@ def test_demo_cases(scratch):
     denied = {m.group(1) for src in (readme, manual, internals, suite_text())
               for m in re.finditer(r"P\d+\s*-?\s*([A-Z][a-z]{2,})", src)} - {"Pseudonym", "Nobody"}
     sources = {}
+    # a person's own name is theirs to hear ("Thank you, Rowan"), even where the suite or the docs number them as a
+    # project does, P3 - Rowan or P2 - Mabel, which this comment does itself so that the exception stays tried
     for name in written:
         csv_path, notes_path = make_demo.written_sources(name)
         rows = make_demo.read_turns(csv_path)
         notes = make_demo.read_annotations(notes_path)
         sources[name] = (rows, notes)
         text = " ".join(r["Transcript"] for r in rows)
-        said = sorted(n for n in denied if re.search(rf"\b{n}\b", text))
+        said = sorted(n for n in denied - {name} if re.search(rf"\b{n}\b", text))
         check(f"74: {name}'s interview is on Juno's topic, with hesitations, in nobody's words",
               "dog" in text and re.search(r"\b(Erm|Well)\.", text) and len(text.split()) > 1500 and not said,
               f"{len(text.split())} words, names the docs and the suite use that the interview says: {said}")

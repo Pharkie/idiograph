@@ -12,7 +12,7 @@ Statement numbers stay with their statements through edits, moves, Undo and shar
 Idiograph protects the previous workbook during a save, and warns you when a damaged workbook needs attention or a search could not read everything.
 Your AI agent can read and change sticky notes, a GET or LGET table's row notes and key quotes, and set groups of cards aside or bring them back.
 When an AI agent replaces an exported file, the old file goes to the Bin so you can retrieve it.
-Working together keeps incoming changes together and protects unsent work when ownership changes.
+Working together is paused. Please contact me for details. You can still leave a shared project and carry on alone.
 
 ## 0.9.40, 16 December 2026
 

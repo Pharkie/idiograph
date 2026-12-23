@@ -5,7 +5,8 @@ of 17 December, idg-cuph).
     python3 packaging/outside_check.py                 # every check
     python3 packaging/outside_check.py --only web,dns  # some classes
     python3 packaging/outside_check.py --list          # the table: what each asks and what answer it expects
-    python3 packaging/outside_check.py --weekly-scan   # the weekly secret scan (needs gitleaks)
+    python3 packaging/outside_check.py --weekly-scan   # the weekly checks too: the secret scan (needs gitleaks), the
+                                                       # Wayback Machine's captures and the binary files' metadata
 
 It runs on a schedule from GitHub's runners (.github/workflows/outside-check.yml), never from the maintainer's address,
 and exits 1 with one line per check that failed: its class, the URL and what came back. GitHub then emails the failure
@@ -14,7 +15,8 @@ or an OPTIONS, no credential, nothing written. The estate (idiograph.app, www, t
 second, one request at a time, each with a User-Agent that names the check and the repository. The one relay request,
 the operator route with no key, waits two seconds. A 429, a Cloudflare challenge or a block ends the rest of its class
 and fails the run as BLOCKED, since a monitor that is turned away sees nothing; an answer the check expects, a 401, a
-403 or a 404, is an answer and not a block. A third party that does not answer (DNS over HTTPS, the certificate log, the
+403 or a 404, is an answer and not a block. The Monday run also asks the Wayback Machine which pages it captured, and
+reads the checkout's binary files for metadata. A third party that does not answer (DNS over HTTPS, the certificate log, the
 GitHub API) leaves its check UNCHECKED, printed and counted, and does not fail the run.
 
 The standard library only. The expectations were read from the live answers on 18 December 2026 before they were written.
@@ -27,6 +29,8 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime
+import http.client
+import io
 import ipaddress
 import json
 import os
@@ -39,6 +43,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -49,6 +55,8 @@ WWW = "https://www.idiograph.app"
 PACE = 1.0            # seconds between two requests, any host
 PACE_RELAY = 2.0      # the relay's own, a Worker with per-address limits (idg-cuph, Adam, 16 December)
 TIMEOUT = 20
+WAYBACK_TIMEOUT = 90     # the archive's list has taken 25 s to answer when it answers at all
+WAYBACK_RETRY_WAIT = 30  # seconds before the one more try the archive gets
 MAX_BODY = 400_000_000   # a log zip is read whole; no answer of the estate is near it
 GITHUB = "https://api.github.com"
 DOH = "https://cloudflare-dns.com/dns-query"
@@ -56,7 +64,18 @@ CT = "https://api.certspotter.com/v1/issuances"
 GITLEAKS_VERSION = "8.30.1"
 GITLEAKS_IGNORE = ROOT / "packaging" / "outside_check.gitleaksignore"
 GITLEAKS_CONFIG = ROOT / "packaging" / "outside_check.gitleaks.toml"
+# Added to the config for the scan of the Actions logs alone: the invented wrong operator key of area 459, as the whole
+# secret (idg-499d). It takes no path rule, because gitleaks' `dir` mode skips a whole file that a global allowlist's path
+# matches, even with condition = "AND". The history scan keeps the tighter rule in the config (tests/areas only).
+LOG_ALLOWLIST = '''
+[[allowlists]]
+description = "The invented wrong operator key of area 459, as it prints in an Actions log"
+regexTarget = "secret"
+regexes = ["""^wrong-key-0123456789abcdef$"""]
+'''
 RUN_WINDOW_HOURS = 26   # the daily run looks at the Actions runs made since the last one, with two hours to spare
+EVENT_WINDOW_HOURS = 32  # pushes looked at: a day, two hours to spare and the events API's lag, up to six hours
+EVENT_PAGES = 3          # GitHub gives at most 300 events
 PR_SLACK_MINUTES = 10   # a run and its pull request are made seconds apart, in either order, and closed the same way
 DEADLINE_DAILY = 720    # seconds: the daily job's timeout-minutes is 15, and one request can still take TIMEOUT after this
 DEADLINE_WEEKLY = 2400  # seconds: the weekly job's timeout-minutes is 45
@@ -73,11 +92,15 @@ CLASSES = {
     "repo-workflows": "every workflow action pinned to a commit, no pull_request_target, read-only permissions",
     "repo-key": "each release's latest.json is signed by the key the app trusts",
     "repo-runs": "no Actions run on a commit that no public ref holds",
+    "repo-pushes": "no push whose commit no public ref holds (a force push or a deleted branch)",
     "secrets": "the weekly secret scan: every ref and the week's Actions logs",
+    "site-archive": "weekly: each page the Wayback Machine captured is still served",
+    "repo-metadata": "weekly: no GPS, author or home folder path in the repository's binary files",
 }
+WEEKLY_ONLY = {"secrets", "site-archive", "repo-metadata"}
 GROUPS = {   # --only takes a class or one of these
     "web": ("web-paths", "web-auth", "web-cors", "web-robots", "web-headers"),
-    "repo": ("repo-workflows", "repo-key", "repo-runs"),
+    "repo": ("repo-workflows", "repo-key", "repo-runs", "repo-pushes"),
 }
 
 HOLDING_HEADERS = {   # name: what its value must hold (idg-1zh3)
@@ -115,6 +138,18 @@ CT_OK = {"idiograph.app", "*.idiograph.app", "www.idiograph.app", "*.www.idiogra
 # Actions runs on a commit that no public ref holds, and that were looked at and found harmless (a branch pushed and
 # deleted on 17 November, redteam-public INFO 1). A prefix of the sha each.
 KNOWN_ORPHANS = ("316694757f", "fc9af08455")
+
+# Pages the Wayback Machine may have captured that the site dropped on purpose, each with why. A path is added here in
+# the commit that removes it. Matched whole.
+REMOVED_PATHS = (
+    "/email/idiograph-lockup@2x.png", "/email/idiograph-lockup-dark@2x.png",   # renamed to -2x, 23 November (train 362)
+    *(f"/features/{n}{d}.webp" for n in ("f1-steps", "f3-import", "f4-tables", "f5-coding", "f6-trajectories")
+      for d in ("", "-dark")),                                                 # the Features page's pictures, 11 November
+)
+NOT_PAGES = ("/api/", "/relay/", "/cdn-cgi/")   # Workers' routes and Cloudflare's own, not files of the site
+WAYBACK = ("https://web.archive.org/cdx/search/cdx?url=idiograph.app%2F*&output=json&fl=original"
+           "&filter=statuscode%3A200&collapse=urlkey&limit=")
+WAYBACK_LIMIT = 500
 
 WORKFLOWS = ".github/workflows"
 
@@ -288,7 +323,8 @@ class Fetcher:
             if late > 0:
                 self.sleep(late)
 
-    def request(self, method: str, url: str, check_id: str, send=None, follow=False, token: str = "") -> Response:
+    def request(self, method: str, url: str, check_id: str, send=None, follow=False, token: str = "",
+                timeout: float = TIMEOUT) -> Response:
         if self.remaining() <= 0:
             return Response(error=TIME_UP, url=url)   # nothing is asked after the deadline; each check says UNCHECKED
         self._wait(url)
@@ -300,11 +336,14 @@ class Fetcher:
         opener = urllib.request.build_opener(_FollowWithoutCredential if follow else _NoRedirect)
         self.count += 1
         try:
-            raw = opener.open(req, timeout=TIMEOUT)
-            out = Response(raw.status, dict(raw.headers), raw.read(MAX_BODY), url=url)
-        except urllib.error.HTTPError as err:
-            out = Response(err.code, dict(err.headers), err.read(MAX_BODY), url=url)
-        except (urllib.error.URLError, OSError, ValueError) as err:
+            try:
+                raw = opener.open(req, timeout=max(1.0, min(timeout, self.remaining())))
+                out = Response(raw.status, dict(raw.headers), raw.read(MAX_BODY), url=url)
+                if getattr(raw, "length", 0):   # closed short of its Content-Length, which a bounded read does not raise
+                    raise http.client.IncompleteRead(out.body, raw.length)
+            except urllib.error.HTTPError as err:
+                out = Response(err.code, dict(err.headers), err.read(MAX_BODY), url=url)
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as err:
             out = Response(error=f"{type(err).__name__}: {err}", url=url)
         self.last = self.clock()
         self.log.append((method, url, out.status))
@@ -319,6 +358,7 @@ class Outcome:
     status: str          # "ok", "FAIL", "UNCHECKED", "BLOCKED"
     detail: str = ""
     url: str = ""
+    soft: bool = False   # an UNCHECKED that no run counts as a failure (a third party that is often down)
 
     def line(self) -> str:
         return f"{self.status} [{self.cls}] {self.url or self.what}: {self.detail or self.what}"
@@ -331,8 +371,8 @@ class Run:
         self.out: list[Outcome] = []
         self.stopped: dict = {}   # class: why
 
-    def add(self, cls, what, status, detail="", url=""):
-        self.out.append(Outcome(cls, what, status, detail, url))
+    def add(self, cls, what, status, detail="", url="", soft=False):
+        self.out.append(Outcome(cls, what, status, detail, url, soft))
 
     def remaining(self) -> float:
         return getattr(self.f, "remaining", lambda: float("inf"))()
@@ -735,11 +775,45 @@ def pull_covers(pulls, created_at) -> bool | None:
     for pr in pulls:
         born = when(pr.get("created_at"))
         ended = None if pr.get("closed_at") is None else when(pr.get("closed_at"))
-        if born is None or (pr.get("closed_at") is not None and ended is None):
+        # a closed pull request with no closing time cannot be read; only an open one has none
+        if born is None or (ended is None and (pr.get("closed_at") is not None or pr.get("state") == "closed")):
             unreadable = True
         elif born - slack <= at and (ended is None or at <= ended + slack):
             return True
     return None if unreadable else False
+
+
+def pull_holds(run: Run, prs: dict, branch: str, sha: str, at) -> bool | None:
+    """Whether a pull request from `branch` offered `sha` in public: its own ref (refs/pull/N/head) still holds it,
+    whenever it was made, or one was alive at `at` (the commit has since been pushed past). None when that cannot be
+    said. `prs` keeps each branch's lookup, asked once."""
+    if branch not in prs:
+        prs[branch] = pulls_from(run, branch)
+    if prs[branch] is None:
+        return None
+    unsure = False
+    for pr in prs[branch]:
+        if isinstance(pr.get("number"), int):
+            held = reachable(run, sha, [f"refs/pull/{pr['number']}/head"])
+            if held:
+                return True
+            unsure = unsure or held is None
+    covered = pull_covers(prs[branch], at)
+    return None if covered is False and unsure else covered
+
+
+def held_publicly(run: Run, prs: dict, branch: str, sha: str, at, default: str = "main") -> bool | None:
+    """True when `sha` is, or was at `at`, offered in public: held by main, by its branch or by a pull request of that
+    branch. False when nothing holds it, None when GitHub could not say."""
+    held = reachable(run, sha, [default] + ([branch] if branch and branch != default else []))
+    if not held and branch and branch != default:
+        # a pull request's branch, merged, closed or pushed again (a Dependabot rebase): offered in public
+        covered = pull_holds(run, prs, branch, sha, at)
+        if covered:
+            return True
+        if covered is None:
+            return None
+    return held
 
 
 def check_runs(run: Run, hours: int = RUN_WINDOW_HOURS) -> None:
@@ -772,17 +846,7 @@ def check_runs(run: Run, hours: int = RUN_WINDOW_HOURS) -> None:
             continue   # a pull request from a fork since deleted: GitHub no longer names it, and it was never ours
         if (head_repo or {}).get("full_name", REPO) != REPO:
             continue   # a stranger's fork: the fork holds the commit, and a pull request is theirs to open
-        branch = r.get("head_branch") or ""
-        held = reachable(run, sha, [default] + ([branch] if branch and branch != default else []))
-        if not held and branch and branch != default:
-            # a pull request's branch, merged, closed or pushed again (a Dependabot rebase): offered in public
-            if branch not in prs:
-                prs[branch] = pulls_from(run, branch)
-            covered = pull_covers(prs[branch], r.get("created_at"))
-            if covered:
-                continue
-            if covered is None:
-                held = None
+        held = held_publicly(run, prs, r.get("head_branch") or "", sha, r.get("created_at"), default)
         if held is None:
             unsure += 1
         elif not held:
@@ -798,6 +862,245 @@ def check_runs(run: Run, hours: int = RUN_WINDOW_HOURS) -> None:
         run.add(cls, "no run on a commit no ref holds", "UNCHECKED", f"only {len(runs)} of {total} runs since {since} were read", "repo-runs")
     else:
         run.add(cls, "no run on a commit no ref holds", "ok", f"{len(shas)} commits in {len(runs)} runs since {since}", "repo-runs")
+
+
+def recent_pushes(run: Run, since: datetime.datetime):
+    """(the PushEvents since `since`, why the list is not whole or ''). The list is None where GitHub gave no answer."""
+    pushes = []
+    for page in range(1, EVENT_PAGES + 1):
+        got, problem = github(run, f"/repos/{REPO}/events?per_page=100&page={page}", "repo-pushes")
+        if problem:
+            return None, problem
+        try:
+            events = got.json()
+            times = [when(e.get("created_at")) for e in events]
+            if None in times:
+                return None, "an event has no readable time"
+            pushes += [e for e, at in zip(events, times) if at >= since and e.get("type") == "PushEvent"]
+        except (ValueError, AttributeError, TypeError):
+            return None, "the event list was not the JSON expected"
+        if len(events) < 100 or all(at < since for at in times):   # the list is not wholly in time order
+            return pushes, ""
+    return pushes, f"more than {EVENT_PAGES * 100} events since {since:%Y-%m-%d %H:%M}"
+
+
+def check_pushes(run: Run, hours: int = EVENT_WINDOW_HOURS) -> None:
+    """A force push or a deleted branch leaves a commit no ref holds, with or without an Actions run: the repository's
+    public PushEvents say the commit before and after each push (all they have carried since 2025)."""
+    cls, what = "repo-pushes", "no push of a commit no ref holds"
+    url = f"{GITHUB}/repos/{REPO}/events"
+    pushes, partial = recent_pushes(run, run.now - datetime.timedelta(hours=hours))
+    if pushes is None:
+        run.add(cls, what, "UNCHECKED", partial, url)
+        return
+    bad, unsure, seen, prs = [], 0, {}, {}   # seen: sha -> each push that named it
+    for event in pushes:
+        payload = event.get("payload") or {}
+        ref = str(payload.get("ref") or "")
+        for key in ("before", "head"):
+            sha = str(payload.get(key) or "")
+            if not SHA40.match(sha):
+                unsure += 1
+            elif sha.strip("0") and not sha.startswith(KNOWN_ORPHANS):   # all zeros: a new ref, no commit before
+                seen.setdefault(sha, []).append((ref, event.get("created_at"), key))
+    for sha, named in seen.items():
+        unknown = False
+        for ref, at, key in named:   # one commit may be on two branches: any one that holds it will do
+            branch = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else ""
+            held = held_publicly(run, prs, branch, sha, at)
+            if held:
+                break
+            unknown = unknown or held is None
+        else:
+            if unknown:
+                unsure += 1
+            else:
+                ref, at, key = named[0]
+                bad.append(f"the push to {ref!r} at {at} has a `{key}` commit {sha[:10]} that no public ref and no pull "
+                           "request holds (force-pushed away, or its branch deleted)")
+    if bad:
+        run.add(cls, what, "FAIL", "; ".join(bad[:5]) + ("" if len(bad) <= 5 else f"; and {len(bad) - 5} more"), url)
+    elif unsure or partial:
+        run.add(cls, what, "UNCHECKED", partial or f"{unsure} commit(s) of {len(pushes)} pushes could not be looked up", url)
+    else:
+        run.add(cls, what, "ok", f"{len(seen)} commits in {len(pushes)} pushes", url)
+
+
+# ───────────────────────────────────────────────────────────────── what the Wayback Machine kept (weekly) ──
+def check_archive(run: Run) -> None:
+    """Each page of the site the archive captured is still served. The archive is often down, so its silence is a soft
+    UNCHECKED, which the Monday run does not count: a captured page stays captured, and the next Monday looks again. An
+    answer that is wrong in another way (a 400, not JSON) counts, so that a changed API is heard of."""
+    cls, what = "site-archive", "the captured pages are still served"
+    url = f"{WAYBACK}{WAYBACK_LIMIT}"
+    for last in (False, True):
+        got = run.f.request("GET", url, cls, follow=True, timeout=WAYBACK_TIMEOUT)
+        down = not got.status or got.status == 429 or got.status >= 500
+        if last or not down or run.remaining() <= WAYBACK_RETRY_WAIT:
+            break
+        run.f.sleep(WAYBACK_RETRY_WAIT)
+    if got.status != 200:
+        run.add(cls, what, "UNCHECKED", f"the archive answered {got.status or got.error}", url, soft=down)
+        return
+    try:
+        rows = got.json()
+        paths = sorted({urllib.parse.unquote(urllib.parse.urlsplit(row[0]).path) or "/" for row in rows[1:]})
+    except (ValueError, TypeError, IndexError, KeyError, AttributeError):
+        run.add(cls, what, "UNCHECKED", "the archive's list was not the JSON expected", url)
+        return
+    if not paths:
+        run.add(cls, what, "UNCHECKED", "the archive listed no capture at all", url, soft=True)
+        return
+    gone, unsure, asked = [], [], 0
+    for path in paths:
+        if path in REMOVED_PATHS or path.startswith(NOT_PAGES):
+            continue
+        page = SITE + urllib.parse.quote(path, safe="/:@!$&'()*+,;=-._~")
+        response = run.f.request("HEAD", page, cls, follow=True)
+        why = response.blocked()
+        if why:
+            run.stopped[cls] = why
+            run.add(cls, what, "BLOCKED", f"{why} (status {response.status}); the class stops here", page)
+            return
+        asked += 1
+        if 400 <= response.status < 500:
+            gone.append(f"{path} ({response.status})")
+        elif response.status != 200:
+            unsure.append(f"{path} ({response.status or response.error})")
+    if gone:
+        run.add(cls, what, "FAIL", f"{len(gone)} captured path(s) no longer served: " + ", ".join(gone[:8]) +
+                " (one removed on purpose goes in REMOVED_PATHS, packaging/outside_check.py)", url)
+    elif unsure:
+        run.add(cls, what, "UNCHECKED", f"{len(unsure)} captured path(s) not answered: " + ", ".join(unsure[:5]), url)
+    elif len(rows) > WAYBACK_LIMIT:
+        run.add(cls, what, "UNCHECKED", f"more than {WAYBACK_LIMIT} captures: the list was cut", url)
+    else:
+        run.add(cls, what, "ok", f"{asked} captured paths served", url)
+
+
+# ───────────────────────────────────────────────────────────────── metadata in binary files (weekly) ──
+HOME_PATH = re.compile(rb"(?:/Users/|(?<!\.org)(?<!\.com)(?<!\.net)(?<!\.app)(?<!\.dev)/home/|[A-Za-z]:\\{1,2}Users\\{1,2})([A-Za-z0-9._ -]{1,32})[/\\]")
+MADE_UP_HOMES = {b"him", b"wren", b"ada", b"runner", b"runneradmin", b"Shared"}   # fictional, or GitHub's own machines
+XMP = ((re.compile(rb"GPSLatitude|GPSPosition"), "GPS"), (re.compile(rb"<(?:dc:creator|pdf:Author|xmp:Author)\b"), "author"),
+       (re.compile(rb"/Author\s*\(\s*[^)\s]"), "author"), (re.compile(rb"\x45\xa3.(?:ARTIST|AUTHOR|LOCATION)", re.S), "author or place tag"))
+EXIF_TAGS = {0x8825: "GPS", 0x013B: "author", 0x9C9D: "author", 0xA430: "author"}   # Artist, XPAuthor, CameraOwnerName
+MADE_UP_AUTHORS = {"openpyxl"}   # what the library writes in every workbook it saves, the suite's and the demo's
+# Metadata a file holds on purpose: (the tracked file, the finding), each with why. Empty on 22 December 2026.
+METADATA_OK: set = set()
+
+
+def exif_findings(tiff: bytes) -> list:
+    """GPS and author tags in a TIFF block (Exif's own form): the first directory and the Exif directory it points to."""
+    order = {b"II": "little", b"MM": "big"}.get(tiff[:2])
+    if not order:
+        return []
+    number = lambda at, size: int.from_bytes(tiff[at:at + size], order)
+    out, todo, done = [], [number(4, 4)], set()
+    while todo:
+        at = todo.pop()
+        if at in done or at + 2 > len(tiff):
+            continue
+        done.add(at)
+        for entry in range(at + 2, min(at + 2 + 12 * number(at, 2), len(tiff) - 11), 12):
+            tag = number(entry, 2)
+            size = number(entry + 4, 4)
+            where = entry + 8 if size <= 4 else number(entry + 8, 4)
+            if tag in EXIF_TAGS and (tag == 0x8825 or tiff[where:where + size].strip(b" \0")):   # a blank author is none
+                out.append(EXIF_TAGS[tag] + " (Exif)")
+            elif tag == 0x8769:
+                todo.append(number(entry + 8, 4))
+    return out
+
+
+def metadata_of(data: bytes, depth: int = 0) -> list:
+    """The GPS, author and home folder path metadata in one binary file's bytes, those inside a zip (a workbook) and a
+    PNG's compressed text too."""
+    out = [f"home folder path ({m[0].decode('utf-8', 'replace')})" for m in HOME_PATH.finditer(data)
+           if m[1] not in MADE_UP_HOMES]
+    out += [f"{kind} (XMP, PDF or Matroska)" for pattern, kind in XMP if pattern.search(data)]
+    for found in re.finditer(rb"Exif\x00\x00", data):
+        out += exif_findings(data[found.end():found.end() + 65536])
+    if data.startswith(b"\x89PNG"):
+        at = 8
+        while at + 8 <= len(data):
+            size, kind = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8]
+            body = data[at + 8:at + 8 + size]
+            at += 12 + size
+            if kind == b"eXIf":
+                out += exif_findings(body)
+            elif kind in (b"tEXt", b"zTXt", b"iTXt"):
+                key, _, rest = body.partition(b"\0")
+                if key.lower() in (b"author", b"artist"):
+                    out.append(f"author (PNG {key.decode('ascii', 'replace')})")
+                # iTXt: a compressed flag and a method byte, then the language and translated keyword, each ended by a 0
+                packed = rest[1:] if kind == b"zTXt" else rest[2:].split(b"\0", 2)[-1] if rest[:1] == b"\x01" else b""
+                if packed and depth < 2:
+                    try:
+                        out += metadata_of(zlib.decompressobj().decompress(packed, 10_000_000), depth + 1)
+                    except zlib.error:
+                        pass
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        for found in re.finditer(rb"EXIF", data):
+            out += exif_findings(data[found.end() + 4:found.end() + 4 + 65536])
+    elif data[4:8] == b"ftyp":   # MP4 and M4A: the QuickTime user data atoms
+        out += [f"{kind} (MP4 atom)" for atom, kind in ((b"\xa9xyz", "GPS"), (b"loci\0\0\0\0", "GPS"),
+                                                       (b"auth\0\0\0\0", "author"), (b"\xa9aut", "author"), (b"\xa9ART", "author"),
+                                                       (b"com.apple.quicktime.location.ISO6709", "GPS"),
+                                                       (b"com.apple.quicktime.author", "author"))
+                if atom in data]
+    elif data[:4] == b"PK\x03\x04" and depth < 2:
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for name in z.namelist():
+                    inner = z.read(name)
+                    inside = metadata_of(inner, depth + 1)
+                    if name == "docProps/core.xml":
+                        inside = [f for f in inside if f != "author (XMP, PDF or Matroska)"]   # its dc:creator, judged here
+                        for who in re.findall(rb"<(?:dc:creator|cp:lastModifiedBy)[^>]*>([^<]+)<", inner):
+                            if who.decode("utf-8", "replace") not in MADE_UP_AUTHORS:
+                                out.append("author (workbook properties)")
+                    out += inside
+        except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, zlib.error):
+            out.append("a zip that cannot be read")
+    return sorted(set(out))
+
+
+def tracked_names(root: Path) -> list[str]:
+    """The files git tracks in the checkout at `root`. Raises when git cannot say."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, timeout=60, check=True)
+    return [n for n in listed.stdout.decode("utf-8", "surrogateescape").split("\0") if n]
+
+
+def check_metadata(run: Run) -> None:
+    """Every binary file git tracks in the checkout (one with a NUL byte near its start), read for GPS, author and home
+    folder metadata. History is not read."""
+    cls, what = "repo-metadata", "the binary files carry no GPS, author or home folder path"
+    try:
+        names = tracked_names(run.root)
+    except (OSError, subprocess.SubprocessError):
+        run.add(cls, what, "UNCHECKED", "git could not list the tracked files", REPO)
+        return
+    bad, unread, scanned = [], [], 0
+    for name in names:
+        path = run.root / name
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            unread.append(name)
+            continue
+        if b"\0" not in data[:8000]:
+            continue
+        scanned += 1
+        bad += [f"{name}: {found}" for found in metadata_of(data) if (name, found) not in METADATA_OK]
+    if bad:
+        run.add(cls, what, "FAIL", "; ".join(bad[:8]) + ("" if len(bad) <= 8 else f"; and {len(bad) - 8} more") +
+                " (one kept on purpose goes in METADATA_OK, packaging/outside_check.py)", REPO)
+    elif unread or not scanned:
+        run.add(cls, what, "UNCHECKED", f"could not read {unread[:5]}" if unread else "no binary file was found", REPO)
+    else:
+        run.add(cls, what, "ok", f"{scanned} binary files", REPO)
 
 
 # ───────────────────────────────────────────────────────────────── the weekly secret scan ──
@@ -845,7 +1148,11 @@ def check_secrets(run: Run, gitleaks: str = "gitleaks", logs: bool = True, sourc
                 run.add(cls, what, "UNCHECKED", f"not scanned: {TIME_UP}", "gitleaks")
                 continue
             report = work / "report.json"
-            ran = subprocess.run([gitleaks, args[0], *args[1:], "--no-banner", "--redact", "--config", str(GITLEAKS_CONFIG),
+            config = GITLEAKS_CONFIG
+            if args[0] == "dir":
+                config = work / "logs.gitleaks.toml"
+                config.write_text(GITLEAKS_CONFIG.read_text(encoding="utf-8") + LOG_ALLOWLIST, encoding="utf-8")
+            ran = subprocess.run([gitleaks, args[0], *args[1:], "--no-banner", "--redact", "--config", str(config),
                                   "--gitleaks-ignore-path", str(GITLEAKS_IGNORE), "--report-format", "json",
                                   "--report-path", str(report), "--exit-code", "7", "--log-level", "error"],
                                  capture_output=True, text=True, encoding="utf-8", timeout=max(1, min(900, run.remaining())))
@@ -872,8 +1179,6 @@ def check_secrets(run: Run, gitleaks: str = "gitleaks", logs: bool = True, sourc
 
 def fetch_logs(run: Run, folder: Path, days: int = 7) -> str:
     """The last week's Actions logs, unzipped into `folder`, or why not (the logs need the workflow's token, actions: read)."""
-    import io
-    import zipfile
     since = (run.now - datetime.timedelta(days=days)).strftime("%Y-%m-%d")
     listed, problem = github(run, f"/repos/{REPO}/actions/runs?per_page=100&created=%3E%3D{since}", "secrets")
     if problem:
@@ -908,27 +1213,31 @@ def fetch_logs(run: Run, folder: Path, days: int = 7) -> str:
 
 # ───────────────────────────────────────────────────────────────── the whole run ──
 def classes_for(only: str, weekly: bool = False) -> set:
-    names = {c.strip() for c in only.split(",") if c.strip()} if only else set(CLASSES) - {"secrets"}
+    names = {c.strip() for c in only.split(",") if c.strip()} if only else set(CLASSES) - WEEKLY_ONLY
     out = set()
     for n in names:
         out.update(GROUPS.get(n, (n,)))
-    return out | ({"secrets"} if weekly else set())
+    return out | (WEEKLY_ONLY if weekly else set())
+
+
+def guarded(run: Run, cls: str, what: str, check, *args) -> None:
+    """Calls one check. Whatever an outside server sends, a check that raises is UNCHECKED (which a Monday run counts),
+    and the checks after it still run."""
+    try:
+        check(run, *args)
+    except Exception as err:   # noqa: BLE001
+        run.add(cls, what, "UNCHECKED", f"the check stopped: {type(err).__name__}: {str(err)[:200]}")
 
 
 def run_checks(run: Run, classes: set, feedback: str, fix_runs: int = RUN_WINDOW_HOURS) -> None:
-    run_asks(run, asks(feedback), classes)
-    if "dns" in classes:
-        check_dns(run)
-    if "mail" in classes:
-        check_mail(run)
-    if "repo-workflows" in classes:
-        check_workflows(run)
-    if "repo-key" in classes:
-        check_release_keys(run)
-    if "repo-runs" in classes:
-        check_runs(run, fix_runs)
-    if "secrets" in classes:
-        check_secrets(run)
+    for ask in asks(feedback):
+        guarded(run, ask.cls, ask.asks, run_asks, [ask], classes)
+    for cls, check, *args in (("dns", check_dns), ("mail", check_mail), ("repo-workflows", check_workflows),
+                              ("repo-key", check_release_keys), ("repo-runs", check_runs, fix_runs),
+                              ("repo-pushes", check_pushes), ("site-archive", check_archive),
+                              ("repo-metadata", check_metadata), ("secrets", check_secrets)):
+        if cls in classes:
+            guarded(run, cls, CLASSES[cls], check, *args)
 
 
 def report(run: Run, out=sys.stdout, verbose: bool = False, unchecked_fails: bool = False) -> int:
@@ -943,7 +1252,7 @@ def report(run: Run, out=sys.stdout, verbose: bool = False, unchecked_fails: boo
     for o in run.out:
         counts[o.cls] = counts.get(o.cls, 0) + 1
     print("by class: " + ", ".join(f"{c} {n}" for c, n in sorted(counts.items())), file=out)
-    fails = bool(failed) or (unchecked_fails and bool(unchecked))
+    fails = bool(failed) or (unchecked_fails and any(not o.soft for o in unchecked))
     verdict = "FAILED" if fails else "CLEAN"
     counted = " (unchecked counts as failed on this run)" if unchecked_fails else ""
     print(f"OUTSIDE CHECK: {verdict} checks={len(run.out)} failed={len(failed)} unchecked={len(unchecked)} "
@@ -953,13 +1262,13 @@ def report(run: Run, out=sys.stdout, verbose: bool = False, unchecked_fails: boo
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--only", default="", help="classes or groups (web, repo), comma-separated; default all but secrets")
+    ap.add_argument("--only", default="", help="classes or groups (web, repo), comma-separated; default all but the weekly ones")
     ap.add_argument("--list", action="store_true", help="print the table of checks and exit")
     ap.add_argument("--weekly-scan", action="store_true", help="also run the weekly secret scan (gitleaks)")
     ap.add_argument("--secrets-only", action="store_true", help="the weekly scan alone")
     ap.add_argument("-v", "--verbose", action="store_true", help="print every check, not only the ones that did not pass")
     ap.add_argument("--unchecked-fails", action="store_true",
-                    help="count a check that stayed UNCHECKED as a failure (the weekly run, so that a class unseen for a week is heard of)")
+                    help="count a check that stayed UNCHECKED as a failure (the Monday run, so that a class unseen that day is heard of)")
     ap.add_argument("--deadline", type=float, default=0.0,
                     help="seconds the whole run may take, after which what is left is UNCHECKED "
                          f"(default {DEADLINE_DAILY}, or {DEADLINE_WEEKLY} with the weekly scan)")

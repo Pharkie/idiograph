@@ -390,5 +390,236 @@ def test_qdpx(scratch):
         check("244: the MCP tool import_qdpx brings a project in through the same function, codes as notes when asked",
               got["isError"] is False and rows and rows[2][4].split("\n\n")[-1] == "Forgiving crops" and rows[2][2] is None,
               str(got)[:400])
+
+        # -- H. a participant who joins with --pets: the GETs, LPETs and Themes drafts read the new interview, and
+        # never give a participant's primary board's PETs for the imported board's (idg-x9vr)
+        import make_demo
+
+        def demo_project(name, demo):
+            """A demo's participants, as it ships, in a project of its own, exported as one .qdpx."""
+            src = scratch / name
+            shutil.rmtree(src, ignore_errors=True)
+            src.mkdir(parents=True)
+            shipped_held = demo / "idiograph-project.json"
+            held = json.loads(shipped_held.read_text(encoding="utf-8")) if shipped_held.is_file() else {
+                "name": "Dogs at home", "research_question": support.DEMO_QUESTION}
+            held["agents"] = {"allowed": True, "at": "2026-12-22T09:00:00+00:00"}
+            (src / server_mod.PROJECT_FILE).write_text(json.dumps(held), encoding="utf-8")
+            make_demo.fill(demo / "pristine" if (demo / "pristine").is_dir() else demo, src)
+            for extra in ("idiograph-gets.json", "idiograph-codes.json", "idiograph-lgets.json"):
+                if (demo / "pristine" / extra).is_file():
+                    shutil.copy2(demo / "pristine" / extra, src / extra)
+            back = scratch / f"{name}-back"
+            shutil.rmtree(back, ignore_errors=True)
+            (back / "Imports").mkdir(parents=True)
+            target = {"name": "Back again", "agents": held["agents"], **{k: held[k] for k in ("method", "timepoints") if k in held}}
+            (back / server_mod.PROJECT_FILE).write_text(json.dumps(target), encoding="utf-8")
+            code_, _, err = run("project", "export-qdpx", "--to", str(back / "Imports" / "trip.qdpx"), at_=src)
+            assert code_ == 0, err
+            code_, dry, err = run("qdpx", "Imports/trip.qdpx", "--dry-run", "--json", at_=back)
+            spec = ",".join(f"{x['source']}={x['name'].split(' - ')[0]}" for x in dry["sources"])
+            code_, _, err = run("qdpx", "Imports/trip.qdpx", "--sources", spec, "--pets", "--show", "--note", "First", at_=back)
+            assert code_ == 0, err
+            return back, dry["sources"]
+
+        def held_in(path):
+            return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+        def laid(data):
+            return [(b["id"], [(g["label"], sorted(g["members"])) for g in b["groups"]]) for b in data.get("boards") or []]
+
+        def groups_of(data, bid):
+            return [(g["label"], set(g["members"])) for b in data["boards"] if b["id"] == bid for g in b["groups"]]
+
+        def on_board(board):
+            return [m for g in board["groups"] for m in g["members"]]
+
+        # IPA: GETs
+        gets_mod = idiograph_routes.gets_mod
+        back, sources = demo_project("a244-join-ipa", support.DEMO_SHIPPED.parent)
+        rowan = next(back.glob("P* - Rowan/*.xlsx"))
+        gets_file, side = back / "idiograph-gets.json", themes.themes_path(rowan)
+        case = rowan.parent.name
+        n = next(x["source"] for x in sources if x["name"].startswith("Rowan"))
+        kestrel = next(x["source"] for x in sources if not x["name"].startswith("Rowan"))
+
+        def join(*extra, at_=None):
+            return run("qdpx", "Imports/trip.qdpx", "--sources", f"{n}=Rowan:::Second", "--pets", "--note", "Again",
+                       *extra, at_=at_ or back)
+
+        # an agent's retitle waiting on the primary board, which GETs take only when asked
+        data = held_in(side)
+        primary = gets_mod.source_board(data)[0]
+        primary["groups"][0]["label"] = "A retitle waiting"
+        side.write_text(json.dumps(data), encoding="utf-8")
+        was_gets, was_pets = gets_file.read_bytes(), held_in(side)
+        snapshot_of = scratch / "a244-join-ipa-held"
+        shutil.rmtree(snapshot_of, ignore_errors=True)
+        shutil.copytree(back, snapshot_of)
+
+        def refuse(_root):
+            raise wb_mod.WorkbookError("That board is another's.")
+
+        def again():
+            shutil.rmtree(back)
+            shutil.copytree(snapshot_of, back)
+
+        code_, dry, err = run("qdpx", "Imports/trip.qdpx", "--sources", f"{n}=Rowan:::Second", "--pets", "--dry-run",
+                              "--json", at_=back)
+        code_, out, err = join()
+        pets_now = held_in(side)
+        check("244: a participant with a board of their own who joins with --pets leaves the GETs file as it was, an "
+              "agent's retitle still waiting", code_ == 0 and gets_file.read_bytes() == was_gets, f"{err}")
+        check("244: and their primary board and PETs stay, the imported board beside them",
+              pets_now.get("chosen") == was_pets.get("chosen")
+              and laid(pets_now)[:len(was_pets["boards"])] == laid(was_pets)
+              and len(pets_now["boards"]) == len(was_pets["boards"]) + 1, str(laid(pets_now))[:400])
+        said = f"The GETs take Rowan's PETs from {primary['name']},"
+        check("244: the import says, before Add and after, that their imported PETs are not in a GETs draft, naming "
+              "them and the board GETs take", any(said in x for x in dry["lines"]) and said in str(out), f"{dry['lines']} {out}")
+
+        # a member who does not own GETs still joins, where no GETs draft would result
+        again()
+        gets_mod.WRITE_GUARD, kept_guard = refuse, gets_mod.WRITE_GUARD
+        try:
+            code_, out, err = join()
+        finally:
+            gets_mod.WRITE_GUARD = kept_guard
+        check("244: a member who does not own GETs can still join an interview with --pets",
+              code_ == 0 and gets_file.read_bytes() == was_gets and "another's" not in str(out), f"{err} {out}")
+
+        # a draft that is due and refused leaves the import done, with a line saying so
+        again()
+        gets_mod.WRITE_GUARD = refuse
+        try:
+            code_, out, err = run("qdpx", "Imports/trip.qdpx", "--sources", f"{kestrel}=Newcomer", "--pets", "--show",
+                                  "--note", "Again", at_=back)
+        finally:
+            gets_mod.WRITE_GUARD = kept_guard
+        check("244: a refused GETs draft leaves the import done, with a line saying what was not drafted and why",
+              code_ == 0 and list(back.glob("P* - Newcomer/*.xlsx")) and gets_file.read_bytes() == was_gets
+              and "The GETs draft was not made. That board is another's." in str(out), f"{err} {out}")
+
+        # an agent's new participant is left out, since the Board 1 their import keeps is the one GETs take
+        again()
+        code_, out, err = run("qdpx", "Imports/trip.qdpx", "--sources", f"{kestrel}=Newcomer", "--pets",
+                              "--note", "Again", at_=back)
+        new_book = next(back.glob("P* - Newcomer/*.xlsx"))
+        source = gets_mod.source_board(held_in(themes.themes_path(new_book)))[0]
+        check("244: an agent's import of a new participant says GETs take their Board 1, which they do",
+              code_ == 0 and source["name"] == "Board 1" and not source["groups"]
+              and "The GETs take Newcomer's PETs from Board 1," in str(out), f"{err} {out}")
+
+        # a participant in GETs with no PETs yet: the draft takes the board the import made, where that is theirs
+        again()
+        data = held_in(side)
+        side.unlink()
+        rec = held_in(gets_file)
+        rec["cases"][case].update(board=None, name=None, pets=[], state="none", complete=False)
+        for line in rec["cases"][case]["lines"].values():
+            line["pet"], line["discarded"] = None, False
+        gets_file.write_text(json.dumps(rec), encoding="utf-8")
+        ids_before = {b["id"] for b in rec["boards"]}
+        code_, out, err = join("--show")
+        now = held_in(gets_file)
+        drafted = [m for b in now["boards"] if b["id"] not in ids_before for g in b["groups"] for m in g["members"]]
+        check("244: a participant in GETs with no PETs who joins has the imported PETs in the GETs draft",
+              code_ == 0 and any(m.startswith(f"{case}/g") for m in drafted) and "The GETs take" not in str(out),
+              f"{err} {out} {drafted[:5]}")
+
+        # with a statement's edit waiting there the take is not made, and the line says so
+        again()
+        side.unlink()
+        waiting = json.loads(json.dumps(rec))
+        next(iter(waiting["cases"][case]["lines"].values()))["text"] = "Words from before"
+        gets_file.write_text(json.dumps(waiting), encoding="utf-8")
+        code_, out, err = join("--show")
+        check("244: a participant in GETs with no PETs and an edit waiting is said to be left out of the GETs draft",
+              code_ == 0 and "changes to their statements are waiting there" in str(out)
+              and "Words from before" in gets_file.read_text(encoding="utf-8"), f"{err} {out}")
+
+        # a take refused there leaves the import done, with a line
+        again()
+        side.unlink()
+        gets_file.write_text(json.dumps(rec), encoding="utf-8")
+
+        def refused_take(*_a, **_k):
+            raise wb_mod.WorkbookError("That would change a board.")
+
+        gets_mod.take_into, kept_take = refused_take, gets_mod.take_into
+        try:
+            code_, out, err = join("--show")
+        finally:
+            gets_mod.take_into = kept_take
+        check("244: a refused take leaves the import done, with a plain line saying what was not drafted",
+              code_ == 0 and held_in(side).get("boards") and "That would change a board." in str(out), f"{err} {out}")
+
+        # thematic analysis: Themes
+        back, sources = demo_project("a244-join-ta", support.source("demo/ta"))
+        before = held_in(back / "idiograph-gets.json")
+        n = next(x["source"] for x in sources if x["name"].startswith("Rowan"))
+        srv = mcp_server.Server(str(back), config=str(config))
+        srv.receive(json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                                "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-code"}}}))
+        got = srv.receive(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "import_qdpx", "arguments": {"file": "Imports/trip.qdpx", "request": "Rowan again", "pets": True,
+                                                 "sources": [{"source": n, "pseudonym": "Rowan", "interview": "Second"}]}}}))["result"]
+        after = held_in(back / "idiograph-gets.json")
+        new = [b for b in after.get("boards") or [] if b["id"] not in {x["id"] for x in before.get("boards") or []}]
+        check("244: in a thematic analysis project the Themes draft of a participant who joins holds the new "
+              "interview's extracts, each theme before it keeping what it held (MCP)",
+              got["isError"] is False and len(new) == 1 and any("/es/Second:" in m for m in on_board(new[0]))
+              and all(label in (now := dict(groups_of(after, b["id"]))) and set(members) <= now[label]
+                      for b in before["boards"] for label, members in groups_of(before, b["id"])),
+              str(got)[:200] + str(laid(after))[-300:])
+
+        # a Themes draft refused leaves the code list's new descriptions written
+        gets_mod = idiograph_routes.gets_mod
+        codes_file = back / "idiograph-codes.json"
+
+        def described():
+            return sum(1 for c in held_in(codes_file).get("codes") or [] if c.get("description"))
+
+        had = described()
+        data = held_in(codes_file)
+        for c in data["codes"]:
+            c["description"] = ""
+        codes_file.write_text(json.dumps(data), encoding="utf-8")
+
+        def refuse_themes(_root):
+            raise wb_mod.WorkbookError("That board is another's.")
+
+        gets_mod.WRITE_GUARD, kept_guard = refuse_themes, gets_mod.WRITE_GUARD
+        try:
+            code_, out, err = run("qdpx", "Imports/trip.qdpx", "--sources", f"{n}=Rowan:::Third", "--pets", "--note",
+                                  "Again", at_=back)
+        finally:
+            gets_mod.WRITE_GUARD = kept_guard
+        check("244: a refused Themes draft leaves the code list with the package's descriptions, and says so of the "
+              "draft alone", code_ == 0 and had and described() == had
+              and "The Themes draft was not made." in str(out) and "code list was not" not in str(out),
+              f"{err} {had} {described()} {out}")
+
+        # timepoints: LPETs, and no LGETs draft of the primary board's LPETs
+        back, sources = demo_project("a244-join-lipa", support.source("demo/lipa"))
+        arlo = next(back.glob("P* - Arlo/*.xlsx"))
+        lpets_file = arlo.parent / "Working" / f"{arlo.stem}.lpets.json"
+        data = held_in(themes.themes_path(arlo))
+        gets_mod.source_board(data)[0]["groups"][0]["label"] = "A retitle waiting"
+        themes.themes_path(arlo).write_text(json.dumps(data), encoding="utf-8")
+        before = held_in(lpets_file)
+        lgets_before = held_in(back / "idiograph-lgets.json")
+        n = next(x["source"] for x in sources if x["name"].startswith("Arlo"))
+        code_, _, err = run("qdpx", "Imports/trip.qdpx", "--sources", f"{n}=Arlo::T1:Second", "--pets", "--note", "Again", at_=back)
+        after = held_in(lpets_file)
+        new = [b for b in after.get("boards") or [] if b["id"] not in {x["id"] for x in before.get("boards") or []}]
+        check("244: in a project of timepoints the LPETs draft of a participant who joins holds the new interview's "
+              "statements, the LPETs boards before it as they were and no LGETs draft of the primary board's LPETs",
+              code_ == 0 and len(new) == 1 and any("/es/Second:" in m for m in on_board(new[0]))
+              and laid(after)[:len(before["boards"])] == laid(before)
+              and laid(held_in(back / "idiograph-lgets.json")) == laid(lgets_before),
+              f"{err} {str(laid(after))[-300:]}")
+        check("244: and only the new statements come into their LPETs copy, a change waiting there still waiting",
+              "A retitle waiting" not in lpets_file.read_text(encoding="utf-8"), "")
     finally:
         server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY, server_mod.STATE_PATH = kept

@@ -10,10 +10,15 @@ What is checked: the ids `short_ids` gives and the passage-by-passage numbers th
 order; a deletion retires its number across saves and opens; the command line
 names a statement by ES12 in any case and takes no S12; and in node, on distil.js's own `stmtStop`, `drawStep` and `drawPills`, the
 arrows' targets past empty passages and other speakers' turns, their ends disabled, and each box's own pill, none
-on an empty or an unsaved statement."""
+on an empty or an unsaved statement.
+
+And (22 December 2026, idg-iai, idg-12x) that a move keeps each copy's timepoint label, that an agent's `turn write`
+moves a statement as the app does, undone whole, and that a QDPX import numbers what it adds to a numbered
+participant."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 
@@ -85,6 +90,44 @@ out.pending = (() => {
 })();
 out.noStatements = (() => { mk([['a:2', []], ['a:3', []]]); return at(0); })();
 console.log(JSON.stringify(out));
+"""
+
+
+COMMIT = r"""
+const sent = [{ es: '', kq: 'waiting' }, { es: 'moving', kq: 'q' }];
+let boxes = sent.map((p) => ({ ...p }));
+const drawn = [];
+const row = { key: 'a:17', sheet: 'a', row: 17, v: '1', pairs: sent, i: 1 };
+const other = { key: 'a:15', sheet: 'a', row: 15, i: 0 };
+const S = { data: { path: 'p', numbers: {} }, flat: [other, row], dirty: true };
+const el = { value: '', textContent: '', classList: { add() {}, remove() {} } };
+const $ = () => el;
+const pairsNow = () => boxes.map((p) => ({ ...p }));
+const pairEls = () => [];
+const current = () => row;
+const stmtIds = () => [];
+const pairsToCells = () => ({});
+const rowPairs = (r) => r.pairs;
+const holdsWords = () => false;
+const quoteRun = () => ({ rows: [] });
+const cxOn = () => true;
+const t = (k) => k;
+let pendingRefresh = null;
+const moveVersion = () => '';
+const drawPairs = (p) => drawn.push(p);
+const api = async () => {
+  // a statement typed in a new box while the save is on its way
+  boxes.push({ es: 'new', kq: '' });
+  return { pairs: [{ es: '', kq: 'waiting' }], move: { from: 0, row: 15, line: 0, ref: 'ES1', target: {} }, v: '2' };
+};
+function drive() {
+  const nothing = () => {};
+  Object.assign(globalThis, { awayReset: nothing, awayTally: () => 0, hideStale: nothing, heldIn: () => false,
+    repaintRow: nothing, markKeyQuotes: nothing, undoPush: nothing, clearPending: nothing, say: nothing,
+    drawTurn: nothing, drawProgress: nothing, pairOrdinals: nothing, staleMineDraw: nothing, tMethodNow: () => 'ipa',
+    setTimeout: nothing, refreshCopies: nothing });
+  commit(row).then(() => console.log(JSON.stringify(drawn)));
+}
 """
 
 
@@ -504,6 +547,450 @@ def _check_external_timepoints(root):
         project_file.write_bytes(project_bytes)
 
 
+def _check_timepoint_cite(scratch):
+    """A statement moved with its quote at T2 keeps "T2, " on every copy that cites its timepoint (idg-iai)."""
+    import server as server_mod
+    import themes as themes_mod
+
+    root = scratch / "es-ids-lipa"
+    shutil.rmtree(root, ignore_errors=True)
+    source = support.source("demo/lipa/pristine")
+    root.mkdir(parents=True)
+    shutil.copy2(support.source("demo/lipa/idiograph-project.json"), root / "idiograph-project.json")
+    for name in source.glob("idiograph-*.json"):
+        shutil.copy2(name, root / name.name)
+    for who in ("Arlo", "Hollis", "Nell"):
+        (root / who / "Working").mkdir(parents=True)
+        shutil.copy2(source / f"{who} - EN & ES.xlsx", root / who / f"{who} - EN & ES.xlsx")
+        for side in (source / "Working").glob(f"{who}*"):
+            shutil.copy2(side, root / who / "Working" / side.name)
+    config = scratch / "es-ids-lipa-config.json"
+    config.write_text(json.dumps({"root": str(root), "interviewer": "Adam"}), encoding="utf-8")
+    kept = (server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY)
+    try:
+        server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE = config, str(root)
+        server_mod.STATE_MEMORY = {"recent": []}
+        book = root / "Nell" / "Nell - EN & ES.xlsx"
+        lgets = root / "idiograph-lgets.json"
+        lpets = next((root / "Nell" / "Working").glob("*.lpets.json"))
+        sheets = {sheet["name"]: sheet["rows"] for sheet in wb_mod.read_case(book)["sheets"]}
+        placed = themes_mod.placed_sheets(book)
+        found = None
+        for key in json.loads(lgets.read_text(encoding="utf-8"))["cases"]["Nell"]["lines"]:
+            sheet, row, line = themes_mod.split_card_key(key)
+            if placed.get(sheet, 1) != 2:
+                continue
+            rows = sheets[sheet]
+            at = next(n for n, r in enumerate(rows) if r["row"] == row)
+            back = at - 1
+            while back >= 0 and rows[back]["name"].strip() == "Adam":
+                back -= 1
+            if back < 0 or rows[back]["name"].strip() != rows[at]["name"].strip() or not rows[at]["pairs"]:
+                continue
+            if any(not pair["es"] for pair in rows[back]["pairs"] + rows[at]["pairs"]):
+                continue
+            found = (sheet, rows[back], rows[at], line)
+            break
+        if not found:
+            skip("453: a move at T2 keeps each copy's timepoint label", "the longitudinal demo has no such passage")
+            return
+        sheet, before, after, line = found
+        pairs = [dict(pair) for pair in after["pairs"]]
+        pairs[line]["kq"] = " ".join(before.get("text", before.get("turn", "")).split()[:7])
+        answer = idiograph_routes.api_commit({"path": str(book), "sheet": sheet, "row": after["row"], "v": after["v"],
+                                              "pairs": pairs, "neighbours": {str(before["row"]): before["v"]}})
+        move = answer.get("move") or {}
+        key = themes_mod.card_key(sheet, move.get("row", 0), move.get("line", 0))
+        line_of = json.loads(lgets.read_text(encoding="utf-8"))["cases"]["Nell"]["lines"].get(key) or {}
+        copy = json.loads(lpets.read_text(encoding="utf-8"))["cases"]["T2"]["lines"].get(key) or {}
+        check("453: the LGETs' and LPETs' lines of a statement moved at T2 keep its timepoint in their time",
+              bool(move) and all(str(x.get("time", "")).startswith("T2, ") for x in (line_of, copy)),
+              f"{line_of.get('time')} {copy.get('time')}")
+    finally:
+        server_mod.CONFIG_PATH, server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = kept
+
+
+def _check_agent_move_and_import(scratch):
+    """An agent's `turn write` moves a statement as the app does, and a QDPX import that joins a numbered participant
+    numbers what it adds (idg-iai, idg-12x)."""
+    import agent_changes
+    import agent_log
+    import cli
+    import make_demo
+    import openpyxl
+    import server as server_mod
+    import themes as themes_mod
+    from .a244_qdpx import atlas
+    from .a465_archive import make_project
+
+    base = scratch / "es-ids-agent"
+    shutil.rmtree(base, ignore_errors=True)
+    root, cfg = make_project(base, server_mod)
+    held = json.loads((root / server_mod.PROJECT_FILE).read_text(encoding="utf-8"))
+    held["timepoints"] = [{"label": "T1", "description": "Before"}, {"label": "T2", "description": "Later"}]
+    (root / server_mod.PROJECT_FILE).write_text(json.dumps(held), encoding="utf-8")
+    book = root / "Juno" / "Juno - EN & ES.xlsx"
+    pet_file = themes_mod.themes_path(book)
+    get_file = root / "idiograph-gets.json"
+    kept = (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY, agent_changes.ALL_OPS,
+            os.environ.get(agent_log.PLACE))
+    server_mod.ROOT_OVERRIDE, server_mod.STATE_MEMORY = None, {"recent": []}
+    agent_changes.ALL_OPS = None
+    os.environ[agent_log.PLACE] = str(base / "agent-log.json")
+
+    def run(*args):
+        code, out, err = cli.run(["--config", str(cfg), "--json", *args])
+        return code, (support.plain(json.loads(out)) if out.strip() else {}), err + (out if code else "")
+
+    spec = base / "spec.json"
+
+    def write(row, pairs, *flags):
+        spec.write_text(json.dumps({"pairs": pairs, "request": "trim"}), encoding="utf-8")
+        return run("turn", "write", "Juno", DEMO_SHEET, str(row), "--from", str(spec), *flags)
+
+    def passage(n):
+        return next(r for sh in wb_mod.read_case(book)["sheets"] if sh["name"] == DEMO_SHEET
+                    for r in sh["rows"] if r["row"] == n)
+
+    def heads():
+        return book.read_bytes(), pet_file.read_bytes(), get_file.read_bytes()
+
+    try:
+        wb = openpyxl.load_workbook(book)
+        ws = wb[DEMO_SHEET]
+        cols = wb_mod.detect_columns(ws)
+        for r, text, es, kq in ((15, "The early words live here", "statement 15", "early words"),
+                                (17, "These later words come last", "statement 17", "later words")):
+            for name, value in (("name", "Juno"), ("transcript", text), ("en", f"note {r}"), ("es", es), ("kq", kq)):
+                ws.cell(r, cols[name]).value = value
+        ws.cell(16, cols["name"]).value = "Ada"
+        state = wb_mod.indexed_statements(wb, book)
+        wb_mod.write_es_index(wb, state)
+        wb.save(book)
+        wb.close()
+        number = lambda: idiograph_routes.statement_numbers(book)
+        ref = number()[f"{DEMO_SHEET}:17"][0]
+        start = heads()
+        trimmed = [{"statement": "statement 17", "quote": "early words", "key": f"{DEMO_SHEET}:17:0"}]
+
+        code, out, err = write(17, trimmed, "--dry-run")
+        check("453: a turn write's dry run says the statement would move with its quote, and writes nothing",
+              code == 0 and (out.get("moved") or {}).get("ref") == ref and out["moved"]["to_row"] == 15
+              and heads() == start, err + json.dumps(out)[:300])
+        code, out, err = write(17, [{"statement": "reworded", "quote": "early words"}])
+        check("453: a reword without the statement's key that would move it is refused whole",
+              code != 0 and "key" in err and heads() == start, err[-300:])
+        code, out, err = write(17, trimmed)
+        moved = out.get("moved") or {}
+        record = agent_changes.read(root)
+        run_id = record[-1].get("run") if record else None
+        check("453: an agent's turn write moves a statement whose quote lies in the earlier passage, keeping its ES "
+              "id, and says so",
+              code == 0 and moved.get("ref") == ref and moved.get("key") == f"{DEMO_SHEET}:15:1"
+              and [p["es"] for p in passage(15)["pairs"]] == ["statement 15", "statement 17"]
+              and not passage(17)["pairs"] and number()[f"{DEMO_SHEET}:15"][-1] == ref
+              and passage(17)["en"] == "note 17", err + json.dumps(out)[:300])
+        board = json.loads(pet_file.read_text(encoding="utf-8"))["boards"][0]
+        copy = json.loads(get_file.read_text(encoding="utf-8"))["cases"]["Juno"]["lines"]
+        check("453: its card and its GETs copy follow, the board marked changed in a conversation",
+              f"{DEMO_SHEET}:15:1" in board["cards"] and f"{DEMO_SHEET}:17:0" not in board["cards"]
+              and board.get("changed", {}).get("by") == "agent" and copy[f"{DEMO_SHEET}:15:1"]["row"] == 15)
+        code, out, err = run("agents", "undo-run", run_id or "none")
+        check("453: one undo-run puts the workbook, the board and the copy back whole",
+              code == 0 and heads() == start, err[-300:])
+
+        code, out, err = write(15, [{"statement": "statement 15", "quote": "early words … later words",
+                                     "key": f"{DEMO_SHEET}:15:0"}])
+        check("453: a quote that now ends in the later passage takes its statement on to it",
+              code == 0 and (out.get("moved") or {}).get("to_row") == 17 and not passage(15)["pairs"]
+              and [p["es"] for p in passage(17)["pairs"]] == ["statement 15", "statement 17"],
+              err + json.dumps(out)[:300])
+        run("agents", "undo-run", agent_changes.read(root)[-1].get("run") or "none")
+
+        code, out, err = write(17, [{"statement": "statement 17", "quote": "later words", "key": f"{DEMO_SHEET}:17:0"},
+                                    {"statement": "", "quote": "These later"}])
+        code, out, err = write(17, trimmed + [{"statement": "", "quote": "These later"}])
+        check("453: a passage with a quote waiting to be paired still moves its other statement, the quote staying",
+              code == 0 and (out.get("moved") or {}).get("to_row") == 15
+              and passage(17)["pairs"] == [{"es": "", "kq": '"These later"'}], err + json.dumps(out)[:300])
+        both = [{"statement": "statement 15", "quote": "later words"}, {"statement": "statement 17", "quote": "later words"}]
+        now = heads()
+        code, out, err = write(15, both)
+        check("453: two statements moving in one write are refused with nothing written",
+              code != 0 and "one statement at a time" in err and heads() == now,
+              err[-300:])
+
+        # a QDPX import joining a numbered participant numbers what it adds at once
+        # a numbered folder, so the package's participant of that name joins them; the name is taken from the demo's
+        # own order, never written out, so area 74's names check never reads it as one (as area 487 does)
+        who = make_demo.WRITTEN[0]
+        (root / who).rename(root / f"P3 - {who}")
+        rowan = root / f"P3 - {who}" / f"{who}{make_demo.EN_ES}"
+        wb = openpyxl.load_workbook(rowan, rich_text=True)
+        state = wb_mod.indexed_statements(wb, rowan)
+        # a number left where the import will write, by a sheet of the same name since deleted in Excel
+        state["2"] = {"last": 9, "live": {"Interview:3:0": ["a" * 32, 5, wb_mod.es_digest("an old statement")]},
+                      "retired": {}}
+        wb_mod.write_es_index(wb, state)
+        wb_mod._atomic_save(wb, rowan)
+        wb.close()
+        was = idiograph_routes.statement_numbers(rowan)
+        (root / "Imports").mkdir()
+        (root / "Imports" / "atlas.qdpx").write_bytes(atlas())
+        code, out, err = run("qdpx", str(root / "Imports" / "atlas.qdpx"), "--sources", f"1={who}::T2",
+                             "--note", "their T2")
+        read = themes_mod.read_cards(rowan)
+        with themes_mod.scoped(2):
+            later = themes_mod.read_cards(rowan)["cards"]
+        now_numbers = idiograph_routes.statement_numbers(rowan)
+        check("453: a QDPX import that joins a numbered participant gives its new statements ES numbers at once, the "
+              "others' unchanged",
+              code == 0 and later and all(c.get("sid") and not c.get("sid_pending") for c in later)
+              and all(now_numbers[k] == v for k, v in was.items()),
+              err[-300:] + json.dumps([(c["key"], c.get("sid")) for c in later])[:300] + str(len(read["cards"])))
+        wb = openpyxl.load_workbook(rowan)
+        scope = wb_mod.es_index(wb).get("2") or {"live": {}, "retired": {}}
+        wb.close()
+        new = (scope["live"].get("Interview:3:0") or [None, 0])[1]
+        check("453: an import over a number left by other words retires it, never to be reused, and numbers the new "
+              "statement",
+              code == 0 and "ES5" in scope["retired"] and new > 9
+              and [c.get("sid") for c in later if c["key"] == "Interview:3:0"] == [f"ES{new}"],
+              err[-300:] + str(scope)[:300])
+    finally:
+        (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY, agent_changes.ALL_OPS) = kept[:4]
+        if kept[4] is None:
+            os.environ.pop(agent_log.PLACE, None)
+        else:
+            os.environ[agent_log.PLACE] = kept[4]
+
+
+def _check_move_review(scratch):
+    """The review of the round above (22 December 2026): Undo past a waiting quote, a bare quote sent back unchanged,
+    the copies' boards kept, marked and their bold carried, and the page's place for the statement that moved."""
+    import agent_changes
+    import agent_log
+    import cli
+    import gets as gets_mod
+    import openpyxl
+    import server as server_mod
+    import themes as themes_mod
+    from .a465_archive import make_project
+
+    kept = (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY, agent_changes.ALL_OPS,
+            os.environ.get(agent_log.PLACE))
+    sheet = DEMO_SHEET
+    base = scratch / "es-ids-review"
+    early, later = ("The early words live here", "These later words come last")
+
+    def setup(name, first=("statement 15", "early words"), last=("statement 17", "later words")):
+        place = base / name
+        shutil.rmtree(place, ignore_errors=True)
+        root, cfg = make_project(place, server_mod)
+        server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY = None, cfg, {"recent": []}
+        os.environ[agent_log.PLACE] = str(place / "agent-log.json")
+        book = root / "Juno" / "Juno - EN & ES.xlsx"
+        wb = openpyxl.load_workbook(book)
+        ws = wb[sheet]
+        cols = wb_mod.detect_columns(ws)
+        for r, text, (es, kq) in ((15, early, first), (17, later, last)):
+            for col, value in (("name", "Juno"), ("transcript", text), ("en", f"note {r}"), ("es", es), ("kq", kq)):
+                ws.cell(r, cols[col]).value = value
+        ws.cell(16, cols["name"]).value = "Ada"
+        wb_mod.write_es_index(wb, wb_mod.indexed_statements(wb, book))
+        wb.save(book)
+        wb.close()
+        # the GETs' copy of the two passages as the workbook now reads
+        get_file = root / "idiograph-gets.json"
+        data = json.loads(get_file.read_text(encoding="utf-8"))
+        lines = data["cases"]["Juno"]["lines"]
+        for r in (15, 17):
+            for key in [k for k in lines if k.startswith(f"{sheet}:{r}:")]:
+                del lines[key]
+            lines.update(gets_mod.row_lines(book, sheet, r))
+        get_file.write_text(json.dumps(data), encoding="utf-8")
+        return root, cfg, book
+
+    def passage(book, n):
+        return next(r for sh in wb_mod.read_case(book)["sheets"] if sh["name"] == sheet
+                    for r in sh["rows"] if r["row"] == n)
+
+    def pairs(book, n):
+        return [dict(p) for p in passage(book, n)["pairs"]]
+
+    def change(book, row, ps, **extra):
+        nums = idiograph_routes.statement_numbers(book)
+        refs = lambda r: nums.get(f"{sheet}:{r}", [])
+        other = 15 if row == 17 else 17
+        restore = extra.pop("restore", None)
+        seen = passage(book, other)["v"]
+        body = {"path": str(book), "sheet": sheet, "row": row, "v": passage(book, row)["v"], "pairs": ps,
+                "refs": refs(row), "expectedRefs": refs(row),
+                "neighbours": {str(other): seen if restore else {"v": seen, "expectedRefs": refs(other)}}}
+        if restore:
+            body["restoreMove"] = dict(restore, expectedRefs=refs(restore["row"]))
+        try:
+            return idiograph_routes.api_commit(body)
+        except wb_mod.WorkbookError as exc:
+            return {"error": str(exc)}
+
+    def write(cfg, row, spec, *flags):
+        place = cfg.parent / "spec.json"
+        place.write_text(json.dumps({"pairs": spec, "request": "trim"}), encoding="utf-8")
+        code, out, err = cli.run(["--config", str(cfg), "--json", "turn", "write", "Juno", sheet, str(row), "--from",
+                                  str(place), *flags])
+        return code, (support.plain(json.loads(out)) if out.strip() else {}), err + (out if code else "")
+
+    load = lambda path: json.loads(path.read_text(encoding="utf-8"))
+    move17 = [{"statement": "statement 17", "quote": "early words", "key": f"{sheet}:17:0"}]
+    try:
+        agent_changes.ALL_OPS = None
+        # Undo, and Redo, of a move out of a passage with a quote waiting to be paired, a pick of that quote following it
+        root, cfg, book = setup("lone", last=("statement 17\n\nsecond", "later words\n\ncome\n\nlast"))
+        pet_file = themes_mod.themes_path(book)
+
+        def pick(path, cards, quote):
+            """The first label of the board holding `cards`, `quote` picked for it."""
+            data = load(path)
+            board = data["boards"][0]
+            for g in board["groups"]:
+                g["members"] = [m for m in g.get("members") or [] if m not in cards]
+            board["groups"][0]["members"] += cards
+            board.setdefault("picks", {})[board["groups"][0]["id"]] = [quote]
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return board["groups"][0]["id"]
+
+        group = pick(pet_file, [f"{sheet}:17:0", f"{sheet}:17:1"], f"{sheet}:17:2")
+        was = (pairs(book, 15), pairs(book, 17), idiograph_routes.statement_numbers(book))
+        moved = pairs(book, 17)
+        moved[0]["kq"] = "early words"
+        answer = change(book, 17, moved)
+        move = answer.get("move") or {}
+        check("453: a pick of a waiting quote follows it when the statement above it moves away",
+              load(pet_file)["boards"][0]["picks"].get(group) == [f"{sheet}:17:1"],
+              str(load(pet_file)["boards"][0]["picks"].get(group)))
+        back = pairs(book, 15)
+        back[move.get("line", 1)] = {"es": move.get("beforeEs"), "kq": move.get("before")}
+        undone = change(book, 15, back, restore={"row": 17, "line": move.get("from"), "ref": move.get("ref")})
+        check("453: Undo of a move puts the statement back above the quote waiting in the passage it left",
+              (pairs(book, 15), pairs(book, 17), idiograph_routes.statement_numbers(book)) == was
+              and load(pet_file)["boards"][0]["picks"].get(group) == [f"{sheet}:17:2"],
+              str(undone.get("error") or (pairs(book, 17))))
+        again = pairs(book, 17)
+        again[0]["kq"] = move.get("after")
+        redone = change(book, 17, again, restore={"row": 15, "line": move.get("line"), "ref": move.get("ref")})
+        check("453: Redo moves it again, the waiting quote staying",
+              bool(redone.get("move")) and [p["es"] for p in pairs(book, 17)] == ["second", ""], str(redone.get("error")))
+
+        # a label's pick of a waiting quote, with no other card of the passage under the label, would be lost
+        root, cfg, book = setup("lonepick", last=("statement 17", "later words\n\ncome last"))
+        pet_file = themes_mod.themes_path(book)
+        pick(pet_file, [f"{sheet}:17:0"], f"{sheet}:17:1")
+        before = (book.read_bytes(), pet_file.read_bytes())
+        answer = change(book, 17, [dict(pairs(book, 17)[0], kq="early words"), pairs(book, 17)[1]])
+        check("453: a move that would lose a label's pick of a waiting quote is refused whole",
+              "waiting" in str(answer.get("error")) and (book.read_bytes(), pet_file.read_bytes()) == before,
+              str(answer)[:200])
+
+        # a destination with a quote waiting is refused
+        root, cfg, book = setup("lonedest", first=("statement 15", "early words\n\nlive here"))
+        before = book.read_bytes()
+        answer = change(book, 17, [dict(pairs(book, 17)[0], kq="early words")])
+        check("453: a move into a passage with a quote waiting to be paired is refused, nothing written",
+              bool(answer.get("error")) and book.read_bytes() == before, str(answer)[:200])
+
+        # an agent's write: a quote held without inverted commas and sent back unchanged is unchanged
+        root, cfg, book = setup("bare", first=("statement 15", "early words … later words"))
+        code, out, err = write(cfg, 15, [{"statement": "reworded", "quote": "early words … later words",
+                                          "key": f"{sheet}:15:0"}])
+        check("453: an agent rewording a statement moves nothing when its bare quote comes back unchanged",
+              code == 0 and not out.get("moved") and [p["es"] for p in pairs(book, 15)] == ["reworded"],
+              err[-200:] + json.dumps(out.get("moved")))
+        root, cfg, book = setup("sibling", last=("statement 17\n\nsecond", "later words\n\ncome last"))
+        code, out, err = write(cfg, 17, move17 + [{"statement": "second", "quote": "come last",
+                                                   "key": f"{sheet}:17:1"}])
+        check("453: an agent moves a statement beside another whose bare quote is unchanged",
+              code == 0 and bool(out.get("moved")) and [p["es"] for p in pairs(book, 17)] == ["second"], err[-200:])
+
+        # every copy's board a move touches: kept in History first, marked changed last, the table's tick and bold
+        root, cfg, book = setup("boards", first=("statement 15", "early words"), last=("statement 17", "later words"))
+        get_file = root / "idiograph-gets.json"
+        pet_file = themes_mod.themes_path(book)
+        data = load(get_file)
+        ticked = data["boards"][0]
+        gid = ticked["groups"][0]["id"]
+        key = f"{sheet}:15:0"
+        ticked.setdefault("rows", {}).setdefault(gid, {})["Juno"] = {"quote": key, "note": "", "bold": [[0, 11]]}
+        bare = dict(json.loads(json.dumps(ticked)), id="bare-board", name="Table alone")
+        bare["cards"], bare["picks"], bare["discarded"] = {}, {}, []
+        bare.pop("stacks", None)
+        for g in bare["groups"]:
+            g["members"] = []
+        data["boards"].append(bare)
+        get_file.write_text(json.dumps(data), encoding="utf-8")
+        boards = lambda path: {str(b["id"]): b for b in load(path)["boards"]}
+        count = lambda b: len(gets_mod.themes.history_known(b))
+        kept_boards = lambda: {str(b["id"]): b for b in gets_mod.boards_of(gets_mod.load(root))}
+        had = {i: count(b) for i, b in kept_boards().items()}
+        # the PETs board's card holds the statement's words, so the reword lands on it
+        data = load(pet_file)
+        cards = data["boards"][0]["cards"]
+        cards[key] = dict(next(iter(cards.values())), text="statement 15", x=4000, y=4000)
+        pet_file.write_text(json.dumps(data), encoding="utf-8")
+        code, out, err = write(cfg, 15, [{"statement": "statement 15 reworded",
+                                          "quote": "The early words … later words", "key": key}])
+        after = load(get_file)
+        new_key = f"{sheet}:17:0"
+        now = boards(get_file)
+        check("453: an agent's move keeps each GETs board it touches in History first, one ticking the quote alone too",
+              code == 0 and all(count(kept_boards()[i]) > had[i] for i in (str(ticked["id"]), "bare-board")),
+              err[-200:] + str({i: (had[i], count(kept_boards()[i])) for i in had}))
+
+        def unedited(board, state):
+            return (board.get("changed") or {}).get("hash") == themes_mod.state_hash(themes_mod.made_state(state))
+
+        check("453: each is marked changed in a conversation, its hash that of the board as the write left it",
+              all(unedited(now[i], gets_mod.normal(now[i], after, hide=False)) for i in (str(ticked["id"]), "bare-board")))
+        pet = load(pet_file)["boards"][0]
+        check("453: and so is the PETs board, after the new words are on it",
+              unedited(pet, themes_mod.normalise(pet)), str(pet.get("changed")))
+        row = now["bare-board"]["rows"][gid]["Juno"]
+        quote = after["cases"]["Juno"]["lines"].get(new_key, {}).get("quotes", [""])[0]
+        check("453: the bold in a key quote stays on the same words through an agent's move",
+              row.get("quote") == new_key and [quote[a:b] for a, b in row.get("bold") or []] == ["early words"],
+              f"{row} {quote}")
+
+        # a tick of a waiting quote on a passage the move would leave with no statement to keep it
+        root, cfg, book = setup("tick", last=("statement 17", "later words\n\ncome last"))
+        get_file = root / "idiograph-gets.json"
+        data = load(get_file)
+        gid = data["boards"][0]["groups"][0]["id"]
+        data["boards"][0].setdefault("rows", {}).setdefault(gid, {})["Juno"] = {"quote": f"{sheet}:17:1", "note": ""}
+        get_file.write_text(json.dumps(data), encoding="utf-8")
+        heads = lambda: (book.read_bytes(), themes_mod.themes_path(book).read_bytes(), get_file.read_bytes())
+        before = heads()
+        code, out, err = write(cfg, 17, move17)
+        check("453: a move that would lose the table's tick of a waiting quote is refused whole",
+              code != 0 and "waiting" in err and heads() == before, err[-200:])
+    finally:
+        (server_mod.ROOT_OVERRIDE, server_mod.CONFIG_PATH, server_mod.STATE_MEMORY, agent_changes.ALL_OPS) = kept[:4]
+        if kept[4] is None:
+            os.environ.pop(agent_log.PLACE, None)
+        else:
+            os.environ[agent_log.PLACE] = kept[4]
+
+    # the page: the server counts the statement that moved among the statements, the page finds it among its boxes
+    if not shutil.which("node"):
+        skip("453: the page's place for a moved statement, under node", "node is not on this machine")
+        return
+    js = support.text("apps/idiograph/static/distil.js")
+    at = js.index("async function commit(row, advance) {")
+    run = support.run_node("\n".join([COMMIT, js[at:js.index("\n}\n", at) + 3], "drive();"]), scratch,
+                           "es-ids-commit.js")
+    check("453: typing during a save that moves a statement below a waiting quote keeps the waiting quote's box",
+          run.stdout.strip() == '[[{"es":"","kq":"waiting"},{"es":"new","kq":""}]]', run.stdout[-200:] + run.stderr[-400:])
+
+
 def test_es_ids(scratch):
     print("\n453. A statement's number is its ES id, and the card steps from statement to statement")
     import locks
@@ -543,6 +1030,11 @@ def test_es_ids(scratch):
               sorted(listed, key=lambda s: int(s[2:])) == flat and idiograph_routes.case_payload(book)["numbers"] == got
               and all(re.fullmatch(r"[^:]+:\d+", k) for k in got))
 
+        _check_timepoint_cite(scratch)
+        _check_agent_move_and_import(scratch)
+        _check_move_review(scratch)
+        server_mod.CONFIG_PATH = config_file
+        server_mod.ROOT_OVERRIDE = str(root)
         _check_restore(book, numbers)
         _check_external_rows(root)
         _check_external_timepoints(root)

@@ -592,10 +592,11 @@ def api_team(body: dict) -> dict:
     stands, `none`, `waiting`, `approved` or `declined`. Neither writes to a project, and a dry run checks the fields
     and sends nothing."""
     import team as team_mod
-    if team_mod.paused():
-        # Working together is paused (idg-luxb, 21 December 2026): every op says so and changes nothing
-        raise WorkbookError(i18n.t("team.paused"), code="paused")
     op = str(body.get("op") or "show")
+    if team_mod.paused() and op != "off":
+        # Working together is paused (idg-luxb, 21 December 2026): every op but leaving (idg-5g02) says so and changes
+        # nothing
+        raise WorkbookError(i18n.t("team.paused"), code="paused")
     if op not in TEAM_WRITES + TEAM_READS + TEAM_ASKS:
         raise WorkbookError(i18n.t("team.refused.no_op"))
     if op in TEAM_ASKS:
@@ -710,6 +711,11 @@ def api_team(body: dict) -> dict:
             # the relay starts a project only for a computer its operator has approved: the page asks for the request
             raise WorkbookError(str(exc), code="relay_needs_approval") from None
         raise WorkbookError(str(exc), code="replace_team" if exc.code == "replace_team" else "") from None
+    if dry and team_mod.paused():
+        # leaving alone gets here: the team is not read out, so no shared folder is looked at, only whether anyone else
+        # is on its list, for the page's question
+        roster = (team_mod.read_team(root) or {}).get("roster") or {}
+        return dict(done, alone=len(team_mod.roster_members(roster)) <= 1)
     return dict(done, team=team_mod.view(root, team_participants(root)))
 
 
@@ -6781,6 +6787,7 @@ def put_pairs(book: Path, rows: dict, described: str = "") -> None:
             ws.cell(row, cols["es"]).value = es
             if "kq" in cols:
                 ws.cell(row, cols["kq"]).value = kq
+        wb_mod.number_added(wb, book, rows)
         if described:
             wb.properties.description = described
         wb_mod._atomic_save(wb, book)
@@ -7000,11 +7007,17 @@ def qdpx_import_in(root: Path, path: Path, body: dict, make: bool = False, made:
                 answer["lines"] = lines = lines + demo_mod.package_lines(cats, values, differ)
             except WorkbookError as exc:
                 answer["lines"] = lines = lines + [i18n.t("demographics.qdpx.left_out", why=str(exc))]
+    # a participant whose imported PETs a GETs draft will not hold (idg-qjve), said on the card before Add too
+    left_out = qdpx_left_out(root, pkg, asks, cases, readable, source_of)
+    answer["lines"] = answer["lines"] + left_out
     if not make:
         return answer
     if said:
         raise WorkbookError(said)
-    made_list = qdpx_write(root, path, pkg, asks, cases, entries, readable, lines, made)
+    notes: list[str] = []
+    made_list = qdpx_write(root, path, pkg, asks, cases, entries, readable, lines, made, notes)
+    answer["lines"] = answer["lines"] + notes
+    answer["notes"] = notes
     pseudo_reviewed(root, run, body)
     if demo_plan is not None:
         qdpx_demographics(root, *demo_plan, who={"by": "agent", "tool": made, "request": ""} if made else None)
@@ -7046,11 +7059,12 @@ def qdpx_demographics(root: Path, cats: list[dict], values: dict, dry: bool = Fa
 
 
 def qdpx_write(root: Path, path: Path, pkg: dict, asks: dict, cases: list[dict], entries: list[dict],
-               readable: dict, lines: list[str], made_by: str) -> list[str]:
+               readable: dict, lines: list[str], made_by: str, notes: list[str]) -> list[str]:
     """The import written, as Add writes its rows, then each participant's statements and quotes, its
     History line in its progress file, the memos, the recordings and the PET draft, all under the
     project's lock and each participant's. A failure puts back what it changed and takes away what
-    it made, and says one line. Answers each participant's label."""
+    it made, and says one line, save a draft that is refused, which leaves the import done and adds a
+    line to `notes` (`qdpx_draft`). Answers each participant's label."""
     as_name = interviewer_for(root) or convert_mod.INTERVIEWER
     books = [c["raw"] or c["path"] / "Source" / f"P{c['number']} {c['pseudonym']} - transcript.xlsx"
              for c in cases if c["joins"]]
@@ -7082,14 +7096,26 @@ def qdpx_write(root: Path, path: Path, pkg: dict, asks: dict, cases: list[dict],
                         write_case(root, case, as_name, made)
                         folder = root / case["folder"]
                         book = wb_mod.suggested_output(folder / "Source" / f"P{case['number']} {case['pseudonym']} - transcript.xlsx")
-                    done.append(qdpx_case(path, pkg, asks, case, entries, readable, book, folder, back, record, made_by))
+                    done.append(qdpx_case(path, pkg, asks, case, entries, readable, book, folder, back, record, made_by, notes))
                 if asks["pets"] and asks["codes"] == "statements" and done:
                     if i18n.method_now() == "ta":
-                        qdpx_themes(root, path, pkg, done, back)
+                        # the code list first and on its own, so a refused Themes draft leaves it written
+                        qdpx_draft([codes_mod.path_of(root), gets_mod.gets_path(root)], notes,
+                                   lambda why: i18n.t("server.qdpx_codes_not_made", why=why),
+                                   lambda: qdpx_code_list(root, path, pkg, back))
+                        qdpx_draft([gets_mod.gets_path(root)], notes,
+                                   lambda why: i18n.t("server.qdpx_draft_not_made", draft="Themes", why=why),
+                                   lambda: qdpx_themes(root, path, pkg, done, back, notes))
                     elif not longitudinal(timepoints_of(project_file(root))):
-                        qdpx_gets(root, path, pkg, done, back)
+                        qdpx_draft([gets_mod.gets_path(root)], notes,
+                                   lambda why: i18n.t("server.qdpx_draft_not_made", draft="GETs", why=why),
+                                   lambda: qdpx_gets(root, path, pkg, done, back, notes))
                     else:
-                        qdpx_lgets(root, path, pkg, done, back)
+                        with lgets_scope(root):
+                            sides = [gets_mod.gets_path(root)]
+                        qdpx_draft(sides, notes,
+                                   lambda why: i18n.t("server.qdpx_draft_not_made", draft="LGETs", why=why),
+                                   lambda: qdpx_lgets(root, path, pkg, done, back, notes))
             except Exception:
                 unadd(made, back)
                 team_sync.unadding(root, ours)
@@ -7108,7 +7134,7 @@ def qdpx_write(root: Path, path: Path, pkg: dict, asks: dict, cases: list[dict],
 
 
 def qdpx_case(path: Path, pkg: dict, asks: dict, case: dict, entries: list[dict], readable: dict, book: Path,
-              folder: Path, back: list, record: dict, made_by: str) -> None:
+              folder: Path, back: list, record: dict, made_by: str, notes: list) -> None:
     """One participant's part of an import once its sheets stand: the statements and quotes, the
     History line, the memos, the recordings and the PET draft, each step in `back` as it is taken."""
     rows: dict = {}
@@ -7165,6 +7191,9 @@ def qdpx_case(path: Path, pkg: dict, asks: dict, case: dict, entries: list[dict]
     ids: dict[str, str] = {}
     lpet_ids: dict[str, str] = {}
     cards: dict[str, list[tuple[str, str]]] = {}
+    # the PETs board at each timepoint and the LPETs board this import made, by id, for the drafts to know their own
+    boards: dict[str, str] = {}
+    lpet_board = None
     # a thematic analysis project's themes are the project's, one board for every participant (qdpx_themes)
     if asks["pets"] and asks["codes"] == "statements" and i18n.method_now() != "ta":
         groups = qdpx_mod.code_groups(pkg)
@@ -7174,13 +7203,25 @@ def qdpx_case(path: Path, pkg: dict, asks: dict, case: dict, entries: list[dict]
             with themes_mod.scoped(board_timepoint(book, tp)):
                 side = themes_mod.themes_path(book)
             back.append(("progress", side, side.read_bytes() if side.exists() else None))
-            qdpx_board(book, [s for s in statements if s["timepoint"] == tp], groups, i18n.t("server.qdpx_board_name", package=pkg["package"]), note, tp,
-                       aside, ids if tp == 1 else None)
-        if longitudinal(project_timepoints(book)):
+            made = qdpx_board(book, [s for s in statements if s["timepoint"] == tp], groups, i18n.t("server.qdpx_board_name", package=pkg["package"]), note, tp,
+                              aside, ids if tp == 1 else None)
+            if made is not None:
+                with themes_mod.scoped(board_timepoint(book, tp)):
+                    boards[tp_label(tp)] = str(themes_mod.boards_of(themes_mod.load(book))[-1]["id"])
+    if asks["pets"] and asks["codes"] == "statements" and statements:
+        cards = statement_cards(book, statements)
+        if i18n.method_now() != "ta" and longitudinal(project_timepoints(book)):
             # their LPETs, from the boards just made, and each statement's card for the LGETs (qdpxlpets)
-            cards = statement_cards(book, statements)
-            qdpx_lpets(path, pkg, book, cards, back, lpet_ids)
-    return {"book": book, "statements": statements, "ids": ids, "lpets": lpet_ids, "cards": cards}
+            def draft() -> dict | None:
+                return qdpx_lpets(path, pkg, book, cards, boards, back, lpet_ids, notes)
+            with lpets_scope(book):
+                sides = [gets_mod.gets_path(book)]
+            if qdpx_draft(sides, notes, lambda why: i18n.t("server.qdpx_lpets_not_made", who=case["pseudonym"], why=why),
+                          draft) is not None:
+                with lpets_scope(book):
+                    lpet_board = str(themes_mod.boards_of(gets_mod.load(book))[-1]["id"])
+    return {"book": book, "statements": statements, "ids": ids, "lpets": lpet_ids, "cards": cards,
+            "boards": boards, "lpet_board": lpet_board}
 
 
 def qdpx_note(path: Path, pkg: dict) -> dict:
@@ -7220,7 +7261,151 @@ def label_order(items: list[dict]) -> list[dict]:
     return order
 
 
-def qdpx_lpets(path: Path, pkg: dict, book: Path, cards: dict, back: list, ids: dict) -> dict | None:
+def qdpx_draft(sides: list[Path], notes: list[str], said, make):
+    """A draft made by `make`, its files `sides` put back and a line added to `notes` where a write of it is refused
+    (a teammate's board, a board a take would change), so the import itself stands (idg-x9vr). `said` gives the line
+    from why it was refused."""
+    before = [(side, side.read_bytes() if side.exists() else None) for side in sides]
+    try:
+        return make()
+    except WorkbookError as exc:
+        for side, was in before:
+            now = side.read_bytes() if side.exists() else None
+            if now != was:
+                if was is None:
+                    side.unlink()
+                else:
+                    side.write_bytes(was)
+        notes.append(said(str(exc)))
+        return None
+
+
+def qdpx_keys(one: dict) -> dict[str, list[str]]:
+    """The keys of the statements an import made for a participant, by their timepoint's key (`statement_cards`)."""
+    out: dict[str, list[str]] = {}
+    for at in (one.get("cards") or {}).values():
+        for tkey, key in at:
+            if key not in out.setdefault(tkey, []):
+                out[tkey].append(key)
+    return out
+
+
+def qdpx_wanted(books: list[dict], done: list[dict]) -> dict[str, tuple]:
+    """What a draft across participants wants of each one the import wrote to: their workbook, the keys of their new
+    statements and the PETs board made at the first timepoint, by the participant's case."""
+    case_of = {str(Path(b["workbook"]).resolve()): b["case"] for b in books}
+    out = {}
+    for one in done:
+        case = case_of.get(str(Path(one["book"]).resolve()))
+        if case:
+            out[case] = (one["book"], [k for keys in qdpx_keys(one).values() for k in keys], one["boards"].get(tp_label(1)))
+    return out
+
+
+def qdpx_preview(root: Path, books: list[dict], wanted: dict[str, tuple], when: str,
+                 draft: str) -> tuple[dict, dict]:
+    """The file a draft goes in as it would be with the import's new statements in the copy of each participant who is
+    in it already, in memory and nothing written, and how each would be brought in (`qdpx_commit`). A participant who
+    joins has a copy there from before the import, so the draft would find none of their new statements (idg-x9vr).
+    Only those lines are added, so a change waiting there (an agent's) keeps waiting. A copy holding no PETs at all
+    takes the board the import made, where that is the one it reads and nothing else waits (`gets.take`). One not in
+    the file yet comes in whole with the draft. `wanted` is by case: the workbook, the new keys and the PETs board made
+    (`qdpx_wanted`). Each in `how` is the workbook, the keys to add (None for a take) and a line to say if the draft
+    is made, or None."""
+    data, cases, disk, _taken = gets_mod.assemble(root, books, when)
+    how: dict[str, tuple] = {}
+    for entry in cases:
+        case = entry["case"]
+        want = wanted.get(case)
+        old = ((disk or {}).get("cases") or {}).get(case)
+        fresh = entry["fresh"]
+        if want is None or old is None or fresh is None:
+            continue
+        book, keys, board = want
+        was = old.get("lines") or {}
+        new = [k for k in keys if k in fresh["lines"] and k not in was]
+        if not new:
+            continue
+        if set(was) - set(fresh["lines"]):
+            how[case] = (book, [], i18n.t("server.qdpx_copy_behind", who=gets_mod.who(case), draft=draft))
+            continue
+        kept = lambda line: (line.get("text"), line.get("quotes"), line.get("notes"))  # noqa: E731
+        said = None
+        takes = old.get("board") is None and board is not None and fresh.get("board") == board
+        if takes and any(kept(was[k]) != kept(fresh["lines"][k]) for k in was):
+            said = i18n.t("server.qdpx_changes_waiting", who=gets_mod.who(case), draft=draft)
+        elif takes:
+            tried = json.loads(json.dumps(data))
+            try:
+                gets_mod.take_into(tried, case, old, fresh, entry["workbook"], when)
+            except WorkbookError as exc:
+                said = i18n.t("server.qdpx_draft_not_made", draft=draft, why=str(exc))
+            else:
+                data = tried
+                how[case] = (book, None, None)
+                continue
+        lines = dict(data["cases"][case].get("lines") or {})
+        for k in new:
+            lines[k] = dict(fresh["lines"][k], pet=None, discarded=False)
+            lines[k].pop("stacked", None)
+        data["cases"][case]["lines"] = lines
+        how[case] = (book, new, said)
+    return data, how
+
+
+def qdpx_commit(root: Path, books: list[dict], how: dict[str, tuple], members: list[str], back: list,
+                notes: list[str]) -> None:
+    """What a draft needs written into the copies first: each participant whose cards `members` holds, as
+    `qdpx_preview` said, and nobody else, and the lines it kept for a draft that is made."""
+    notes.extend(said for _book, _keys, said in how.values() if said)
+    used = [case for case in how if case in {gets_mod.split_key(m)["case"] for m in members}]
+    side = gets_mod.gets_path(root)
+    back.append(("progress", side, side.read_bytes() if side.exists() else None))
+    for case in used:
+        book, keys, _said = how[case]
+        if keys is None:
+            gets_mod.take(root, books, case)
+        else:
+            gets_mod.copies_added(root, Path(book), books, keys=keys)
+
+
+def qdpx_members(laid: dict) -> list[str]:
+    return [m for g in laid["groups"] for m in g["members"]]
+
+
+def qdpx_left_out(root: Path, pkg: dict, asks: dict, cases: list[dict], readable: dict, source_of: dict) -> list[str]:
+    """One line for each participant whose imported PETs (LPETs where there are timepoints) will not be in a GETs
+    (LGETs) draft because another board of theirs, or Board 1 an agent's import keeps as theirs, is the one GETs
+    take (idg-qjve). Said before anything is written, and the same after."""
+    if not (asks["pets"] and asks["codes"] == "statements") or i18n.method_now() == "ta":
+        return []
+    long = longitudinal(timepoints_of(project_file(root)))
+    if long and not qdpx_mod.lpet_trees(pkg):
+        return []
+    out = []
+    for case in cases:
+        if not any(qdpx_codes(pkg, readable[source_of[i["name"]]], asks) for i in case["interviews"]
+                   if i["name"] in source_of):
+            continue
+        book = case["book"] if case["joins"] else None
+        board = None
+        # a file that cannot be read says so where the import writes it, and a read writes nothing (`move`)
+        with contextlib.suppress(WorkbookError):
+            if long and book is not None and longitudinal(project_timepoints(book)):
+                with lpets_scope(book):
+                    board = gets_mod.source_board(gets_mod.load(book, move=False))[0]
+            elif not long and book is not None:
+                board = gets_mod.source_board(themes_mod.load(book, move=False))[0]
+        name = (board or {}).get("name") or (themes_mod.FIRST_NAME if board is not None
+                                              or (not long and QDPX_KEEP.get()) else None)
+        if name:
+            out.append(i18n.t("server.qdpx_lgets_left_out", who=case["pseudonym"], board=name) if long
+                       else i18n.t("server.qdpx_gets_left_out", who=case["pseudonym"], board=name))
+    return out
+
+
+def qdpx_lpets(path: Path, pkg: dict, book: Path, cards: dict, boards: dict, back: list, ids: dict,
+               notes: list) -> dict | None:
     """A participant's LPETs draft (qdpxlpets, 12 November 2026): a new board on their LPETs canvas, each LPET of the
     package that holds a statement this import made for them (`qdpx.lpet_trees`) an LPET, its sub-LPETs inside it,
     with its description, note and domain. An LPET holds each timepoint's PET, or sub-PET, whose every statement it
@@ -7234,7 +7419,8 @@ def qdpx_lpets(path: Path, pkg: dict, book: Path, cards: dict, back: list, ids: 
     with lpets_scope(book):
         books = gets_books(book)
         when = themes_mod.now_iso()
-        data, _cases, _disk, _taken = gets_mod.assemble(book, books, when)
+        wanted = {tkey: (book, keys, boards.get(tkey)) for tkey, keys in qdpx_keys({"cards": cards}).items()}
+        data, how = qdpx_preview(book, books, wanted, when, "LPETs")
         held = data.get("cases") or {}
         pile = gets_mod.blank_board(data, "draft", "", when)["cards"]
         texts = {gets_mod.card_of(case, "group", p["id"]): gets_mod.layout_text(p["title"], themes_mod.description_of(p))
@@ -7294,12 +7480,11 @@ def qdpx_lpets(path: Path, pkg: dict, book: Path, cards: dict, back: list, ids: 
                 if value:
                     g[key] = value
             ids[item["code"]] = g["id"]
-        side = gets_mod.gets_path(book)
-        back.append(("progress", side, side.read_bytes() if side.exists() else None))
+        qdpx_commit(book, books, how, qdpx_members(laid), back, notes)
         return gets_mod.propose(book, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_lpets", **qdpx_note(path, pkg)), QDPX_KEEP.get())
 
 
-def qdpx_lgets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -> dict | None:
+def qdpx_lgets(root: Path, path: Path, pkg: dict, done: list[dict], back: list, notes: list) -> dict | None:
     """The LGETs draft (qdpxlpets, 12 November 2026): a new board on the project's LGETs canvas, each LGET of the
     package (`qdpx.lpet_sets`) an LGET holding the LPETs this import made that it names, and the statements it
     holds under none of them each on a card of its own, with its description and note, laid out as a new board is
@@ -7319,7 +7504,7 @@ def qdpx_lgets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) 
     with lgets_scope(root):
         books = gets_books(root)
         when = themes_mod.now_iso()
-        data, _cases, _disk, _taken = gets_mod.assemble(root, books, when)
+        data, how = qdpx_preview(root, books, qdpx_wanted(books, done), when, "LGETs")
         held = data.get("cases") or {}
         case_of = {str(Path(b["workbook"]).resolve()): b["case"] for b in books}
         keys: dict[str, str] = {}
@@ -7328,7 +7513,8 @@ def qdpx_lgets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) 
         for one in done:
             case = case_of.get(str(Path(one["book"]).resolve()))
             rec = held.get(case) or {}
-            known = {p["id"] for p in rec.get("pets") or []}
+            # the ids are the imported LPETs board's: another board's (the primary one) reuses them for other LPETs
+            known = {p["id"] for p in rec.get("pets") or []} if rec.get("board") == one.get("lpet_board") else set()
             for code, gid in (one.get("lpets") or {}).items():
                 if gid in known:
                     keys[code] = gets_mod.card_of(case, "group", gid)
@@ -7367,12 +7553,11 @@ def qdpx_lgets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) 
                     g[themes_mod.DESCRIPTION] = item["description"]
                 if item["note"]:
                     g["note"] = item["note"]
-        side = gets_mod.gets_path(root)
-        back.append(("progress", side, side.read_bytes() if side.exists() else None))
+        qdpx_commit(root, books, how, qdpx_members(laid), back, notes)
         return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_lgets", **qdpx_note(path, pkg)), QDPX_KEEP.get())
 
 
-def qdpx_gets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -> dict | None:
+def qdpx_gets(root: Path, path: Path, pkg: dict, done: list[dict], back: list, notes: list) -> dict | None:
     """The GETs draft (qdpxround, 9 November 2026): a new board on the project's GETs canvas, each set of PETs in
     the package (`qdpx.upper_groups`, as Idiograph writes each GET) a GET holding the PETs and sub-PETs it names
     that this import brought in, laid out as a new board is and added through the GETs' own op
@@ -7383,13 +7568,15 @@ def qdpx_gets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -
         return None
     books = gets_books(root)
     when = themes_mod.now_iso()
-    data, _cases, _disk, _taken = gets_mod.assemble(root, books, when)
+    data, how = qdpx_preview(root, books, qdpx_wanted(books, done), when, "GETs")
     case_of = {str(Path(b["workbook"]).resolve()): b["case"] for b in books}
     keys: dict[str, str] = {}
     for one in done:
         case = case_of.get(str(Path(one["book"]).resolve()))
         rec = (data.get("cases") or {}).get(case) or {}
-        known = {p["id"] for p in rec.get("pets") or []}
+        # GETs hold the PETs of the participant's primary board (or the one marked complete), whose ids g1 on say nothing
+        # about the imported board's, so a participant whose board is another one has none here (idg-x9vr)
+        known = {p["id"] for p in rec.get("pets") or []} if rec.get("board") == one["boards"].get(tp_label(1)) else set()
         for code, gid in one["ids"].items():
             if gid in known:
                 keys[code] = gets_mod.card_of(case, "group", gid)
@@ -7400,6 +7587,9 @@ def qdpx_gets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -
             groups.append({"label": themes_ai.clean_label(g["name"]) or i18n.t("server.qdpx_code_group"), "members": members, "groups": [],
                            "description": g["description"], "note": g["note"]})
     if not groups:
+        # GETs hold PETs alone, so a participant kept out may be all a set names, and why is still said
+        named = {one["book"] for one in done if any(c in one["ids"] for g in uppers for c in g["codes"])}
+        notes.extend(said for book, _keys, said in how.values() if said and book in named)
         return None
     pile = gets_mod.blank_board(data, "draft", "", when)["cards"]
     said = {gets_mod.card_of(case, "group", p["id"]): gets_mod.layout_text(p["title"], themes_mod.description_of(p))
@@ -7411,24 +7601,17 @@ def qdpx_gets(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -
             g[themes_mod.DESCRIPTION] = item["description"]
         if item["note"]:
             g["note"] = item["note"]
-    side = gets_mod.gets_path(root)
-    back.append(("progress", side, side.read_bytes() if side.exists() else None))
+    qdpx_commit(root, books, how, qdpx_members(laid), back, notes)
     return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_gets", **qdpx_note(path, pkg)), QDPX_KEEP.get())
 
 
-def qdpx_themes(root: Path, path: Path, pkg: dict, done: list[dict], back: list) -> dict | None:
-    """A thematic analysis project's part of an import once every participant's rows stand (qdpxround, 9 November
-    2026): each code's description from the package into the code list where the list has none, through the
-    list's own op (`codes.change`, describe), and the Themes draft, a new board on the Themes canvas, each set of
-    codes a theme holding the extracts of its codes this import brought in, its sub-themes inside it, each theme's
-    description and note, added through the board's own op (`gets.propose`) and made current. `done` is each
-    participant's workbook and its statements with their codes (`qdpx_case`)."""
+def qdpx_code_list(root: Path, path: Path, pkg: dict, back: list) -> None:
+    """Each code's description from a package into a thematic analysis project's code list where the list has none,
+    through the list's own op (`codes.change`, describe)."""
     books = gets_books(root)
     when = themes_mod.now_iso()
-    side = codes_mod.path_of(root)
-    back.append(("progress", side, side.read_bytes() if side.exists() else None))
-    gets_side = gets_mod.gets_path(root)
-    back.append(("progress", gets_side, gets_side.read_bytes() if gets_side.exists() else None))
+    for side in (codes_mod.path_of(root), gets_mod.gets_path(root)):
+        back.append(("progress", side, side.read_bytes() if side.exists() else None))
     listed = codes_mod.ensure(root, books, when, tool="qdpx")
     have = codes_mod.by_norm(listed)
     ops, seen = [], set()
@@ -7439,10 +7622,22 @@ def qdpx_themes(root: Path, path: Path, pkg: dict, done: list[dict], back: list)
             ops.append({"op": "describe", "code": held["id"], "description": c["description"][:codes_mod.DESCRIPTION_MAX]})
     if ops:
         codes_mod.change(root, books, ops, when, note=i18n.t("server.qdpx_codes_note", file=path.name, package=pkg["package"]), tool="qdpx")
+
+
+def qdpx_themes(root: Path, path: Path, pkg: dict, done: list[dict], back: list, notes: list) -> dict | None:
+    """A thematic analysis project's part of an import once every participant's rows stand (qdpxround, 9 November
+    2026): the Themes draft, a new board on the Themes canvas, each set of
+    codes a theme holding the extracts of its codes this import brought in, its sub-themes inside it, each theme's
+    description and note, added through the board's own op (`gets.propose`) and made current. `done` is each
+    participant's workbook and its statements with their codes (`qdpx_case`)."""
+    books = gets_books(root)
+    when = themes_mod.now_iso()
+    gets_side = gets_mod.gets_path(root)
+    back.append(("progress", gets_side, gets_side.read_bytes() if gets_side.exists() else None))
     groups_in = qdpx_mod.code_groups(pkg)
     if not groups_in:
         return None
-    data, _cases, _disk, _taken = gets_mod.assemble(root, books, when)
+    data, how = qdpx_preview(root, books, qdpx_wanted(books, done), when, "Themes")
     case_of = {str(Path(b["workbook"]).resolve()): b["case"] for b in books}
     by_code: dict[str, list[str]] = {}
     for one in done:
@@ -7500,6 +7695,7 @@ def qdpx_themes(root: Path, path: Path, pkg: dict, done: list[dict], back: list)
             g["note"] = item["note"]
     # each code's extracts in one place, as the Themes canvas keeps a code one card
     codes_mod.gather(laid, data)
+    qdpx_commit(root, books, how, qdpx_members(laid), back, notes)
     return gets_mod.propose(root, books, dict(laid, picks={}, rows={}), i18n.t("server.qdpx_note_themes", **qdpx_note(path, pkg)), QDPX_KEEP.get())
 
 
@@ -9234,10 +9430,13 @@ def commit_pairs(body: dict) -> list[dict] | None:
     return [{"es": str(p.get("es") or ""), "kq": str(p.get("kq") or "")} for p in pairs]
 
 
-def transfer_links(path, sheet, source, move, save):
+def transfer_links(path, sheet, source, move, save, changed=None, history=""):
     """Called with project and workbook locks held. Remap keys simultaneously,
-    including revisions. Restore the original heads on a failed write."""
-    mapping = move["map"]
+    including revisions. Restore the original heads on a failed write. With `changed`, an agent's mark, each PETs
+    board and each board of the copies that the move touches, its cards, picks or table, keeps itself first in its
+    History under `history` and, once the new words are on it, is marked changed in a conversation, so an open screen
+    never saves the old keys back."""
+    mapping, qmap = move["map"], move["qmap"]
     root, kinds = statement_copies(path)
     when = themes_mod.now_iso()
     tp = themes_mod.placed_sheets(path).get(sheet, 1)
@@ -9254,16 +9453,27 @@ def transfer_links(path, sheet, source, move, save):
             save()
             if themes_mod.themes_path(path) in before:
                 data = themes_mod.load(path)
+                marked = set()
                 for board in themes_mod.boards_of(data):
+                    was, now = (themes_mod.keys_renamed(board, {}, {}), themes_mod.keys_renamed(board, mapping, qmap))
+                    # a label picks quotes of the passages its cards are on, so a waiting quote's pick can go with
+                    # the card that moves away
+                    for key_waiting in set(qmap) - set(mapping):
+                        if any(key_waiting in chosen and qmap[key_waiting] not in now["picks"].get(g, [])
+                               for g, chosen in was["picks"].items()):
+                            raise WorkbookError(i18n.t("server.es_move_ticked"))
+                    if changed and was != now:
+                        themes_mod.kept_revision(board, name=history, at=when)
+                        marked.add(str(board.get("id")))
                     revisions = board_history.attached(board)
                     if revisions is None and themes_mod.history_away(board):
                         raise WorkbookError("Download the board history before moving this statement.")
                     for revision in revisions or []:
                         if isinstance(revision.get("state"), dict):
                             held = themes_mod.rewords_replayed(revision["state"], board, board_history.number_of(revision))
-                            revision["state"] = themes_mod.state_of(themes_mod.keys_renamed(held, mapping, mapping))
+                            revision["state"] = themes_mod.state_of(themes_mod.keys_renamed(held, mapping, qmap))
                     board.pop(themes_mod.REWORDS, None)
-                    state = themes_mod.state_of(themes_mod.keys_renamed(board, mapping, mapping))
+                    state = themes_mod.state_of(themes_mod.keys_renamed(board, mapping, qmap))
                     for key in themes_mod.STATE_OPTIONAL:
                         board.pop(key, None)
                     board.update(state, updated=when)
@@ -9275,6 +9485,15 @@ def transfer_links(path, sheet, source, move, save):
                 if reword:
                     themes_mod.statement_edited(path, sheet, move["row"], move["line"],
                                                 *reword[key_after], said=said[key_after])
+                # the mark last, its hash that of the board as the move leaves it, the new words on it
+                if marked:
+                    data = themes_mod.load(path)
+                    for board in themes_mod.boards_of(data):
+                        if str(board.get("id")) in marked:
+                            board["changed"] = dict(changed, at=when)
+                            board["changed"]["hash"] = themes_mod.state_hash(
+                                themes_mod.made_state(themes_mod.normalise(board)))
+                    themes_mod.write(path, data)
             for kind in kinds:
                 with copy_scope(kind, path, root):
                     books = ([b for b in timepoint_sheets_of(path) if b["timepoint"] == tp]
@@ -9282,6 +9501,7 @@ def transfer_links(path, sheet, source, move, save):
                     data, entries = gets_mod.held_of(root, path, books)
                     if not entries:
                         continue
+                    marked = set()
                     for entry in entries:
                         case = entry["case"]
                         rec = data["cases"][case]
@@ -9289,16 +9509,49 @@ def transfer_links(path, sheet, source, move, save):
                         lines = rec.get("lines") or {}
                         if any(to in lines and to not in mapping and lines[to].get("sid") for to in mapping.values()):
                             raise WorkbookError(i18n.t("server.es_move_refresh"))
-                        gets_mod.remap_case(data, case, mapping, mapping)
+                        quotes_of = lambda: {q["key"]: q["text"] for line in (rec.get("lines") or {}).values()
+                                             for q in gets_mod.line_quotes(line)}
+                        held_quotes = quotes_of()
+                        for board in gets_mod.boards_of(data) if changed else ():
+                            was = {k: v for k, v in board.items() if k != "history"}
+                            probe = json.loads(json.dumps(was))
+                            gets_mod.board_remapped(probe, case, mapping, qmap)
+                            if probe != was and str(board.get("id")) not in marked:
+                                gets_mod.table_kept(themes_mod.kept_revision(board, name=history, at=when), data)
+                                marked.add(str(board.get("id")))
+                        gets_mod.remap_case(data, case, mapping, qmap)
                         for r in (source, move["row"]):
-                            fresh = gets_mod.row_lines(path, sheet, r, rec.get("cite") or "")
+                            fresh = gets_mod.row_lines(path, sheet, r)
                             for key, details in fresh.items():
                                 line = rec.get("lines", {}).get(key)
                                 if line is not None:
                                     if gets_mod.changed_reference(line, dict(details, at=f"T{tp}")):
                                         raise WorkbookError(i18n.t("server.es_move_refresh"))
                                     line.pop("span", None)
-                                    line.update({k: v for k, v in details.items() if k not in ("text", "pet", "discarded", "sid")})
+                                    # a copy's time is cited with its timepoint, each line's on the LGETs, the copy's on
+                                    # the LPETs
+                                    cite = line.get("cite") or rec.get("cite") or ""
+                                    took = {k: v for k, v in details.items() if k not in ("text", "pet", "discarded", "sid")}
+                                    if cite:
+                                        took["time"] = f"{cite}, {took['time']}" if took["time"] else cite
+                                    line.update(took)
+                        # a copy holds a passage's quotes on its statements' lines, so one waiting to be paired goes
+                        # from the copy with the passage's last statement, and a tick of it would go too
+                        now_quotes = quotes_of()
+                        ticked = {row.get("quote") for board in gets_mod.boards_of(data)
+                                  for cases in (board.get("rows") or {}).values()
+                                  for who, row in cases.items() if who == case and isinstance(row, dict)}
+                        ticked |= {k for pet in rec.get("pets") or [] for k in pet.get("picks") or []}
+                        carried = {}
+                        for old_key, words in held_quotes.items():
+                            new_key = qmap.get(old_key, old_key)
+                            if new_key not in now_quotes:
+                                if new_key in ticked:
+                                    raise WorkbookError(i18n.t("server.es_move_ticked"))
+                            elif now_quotes[new_key] != words:
+                                carried[new_key] = (words, now_quotes[new_key])
+                        # the bold in a key quote kept on the same words of the quote as it now reads
+                        gets_mod.bold_set(data, gets_mod.bold_changes(data, case, carried))
                         rec["hash"] = gets_mod.snap_hash(rec)
                     for board in gets_mod.boards_of(data):
                         board["updated"] = when
@@ -9306,6 +9559,14 @@ def transfer_links(path, sheet, source, move, save):
                     gets_mod.write(root, data)
                     if reword:
                         gets_mod.statements_followed(root, path, reword, {}, books, said=said)
+                    if marked:
+                        data = gets_mod.load(root)
+                        for board in gets_mod.boards_of(data):
+                            if str(board.get("id")) in marked:
+                                board["changed"] = dict(changed, at=when)
+                                board["changed"]["hash"] = themes_mod.state_hash(themes_mod.made_state(
+                                    gets_mod.normal(board, data, hide=False)))
+                        gets_mod.write(root, data)
         except Exception:
             for file, original in before.items():
                 # a put-back that fails never stops the others, nor replaces the error that sent us here (idg-ect)
@@ -9414,7 +9675,7 @@ def api_commit(body: dict) -> dict:
         has = (any(p["es"].strip() for p in pairs) if pairs is not None
                else bool((body.get("es") or "").strip()))
         if result.get("move"):
-            has = bool(result["pairs"])
+            has = any(p["es"] for p in result["pairs"])
             progress["rows"][rounds_mod.row_key(body["sheet"], result["move"]["row"])] = rounds_mod.HAS_CONTENT
         progress["rows"][key] = rounds_mod.HAS_CONTENT if has else rounds_mod.REVIEWED_EMPTY
         progress["last"] = {"sheet": body["sheet"], "row": int(body["row"])}

@@ -641,6 +641,8 @@ def run_all(scratch: Path, only=None):
     kept_pause = transport_mod.PAUSED
     transport_mod.PAUSED = False
     areas = AREAS if only is None else only
+    import gets as gets_mod
+    import workbook as wb_mod
     progress = os.environ.get("IDIOGRAPH_PROGRESS") == "1"
     last_report = 0
     for index, name in enumerate(areas, 1):
@@ -649,7 +651,17 @@ def run_all(scratch: Path, only=None):
             last_report = time.monotonic()
         failures_before = len(FAILED)
         began, counted = time.monotonic(), len(PASSED) + len(FAILED) + len(SKIPPED)
+        guards, routed = (wb_mod.WRITE_GUARD, gets_mod.WRITE_GUARD), "idiograph_routes" in sys.modules
         area(name, scratch)
+        if not routed and "idiograph_routes" in sys.modules:
+            # the routes install Working together's guards as they are first loaded, so those are what should stand
+            import team_sync
+            guards = (team_sync.guard, team_sync.gets_guard)
+        for module, kept in zip((wb_mod, gets_mod), guards):
+            if module.WRITE_GUARD is not kept:
+                # as for the settings below: the areas after would run without the guard, or with a check's own
+                print(f"  note  {name} left {module.__name__}.WRITE_GUARD changed; put back")
+                module.WRITE_GUARD = kept
         if progress and len(FAILED) > failures_before:
             print(f"[areas] FAILED {name} ({len(FAILED) - failures_before} checks)", file=sys.stderr, flush=True)
         if not isinstance(server_mod.CONFIG_PATH, Path):
@@ -724,6 +736,8 @@ def train_reason(train: bool = False, env=None):
 # the lines that changed. Every new area and every area whose own file changed is chosen too, and
 # the suite's own checks run after them as after every run. A name more than COMMON areas carry,
 # app.js or a class called card, is a word in common use there, not a pointer, and chooses nothing.
+# A browser driver or a folder of fixtures is chosen by what reads it, however many areas that is
+# (see `helper_areas`).
 
 COMMON = 20
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -733,6 +747,7 @@ TOP_LEVEL = {
 }
 HEX_COLOUR = re.compile(r"^[0-9a-fA-F]{3,8}$")
 NAMED_SUFFIXES = (".js", ".py", ".css", ".html", ".htm")
+AREA_FILE = re.compile(r"tests/areas/a\d{3}_\w+\.py")
 
 
 def git_text(tool: Path, *args: str):
@@ -819,16 +834,54 @@ def naming(name: str):
     return re.compile(r"(?<![\w$-])" + re.escape(name) + r"(?![\w$-])")
 
 
-def choose_changed(changes, sources: dict, own_areas: dict):
+def helper_areas(path: str, sources: dict, helpers: dict) -> list:
+    """The areas that read the suite's own file `path`, (area, the name it reads) each. `helpers` holds
+    the name and text of each file in tests/areas that is not an area. A browser driver is read by the
+    areas that name it or share its stem, and by those of every driver that imports it. A fixture in a
+    folder support.py names is read by the areas naming what support.py makes of that folder. Empty
+    for any other file, which is chosen by its names like the rest of the app."""
+    parts = Path(path).parts
+    if parts[0] != "tests" or len(parts) < 3:
+        return []
+    names = []
+    if parts[1] == "areas" and parts[-1].endswith((".mjs", ".js")):
+        names = [parts[-1]]
+        for name in names:  # the list grows as importers are found, and they are looked up in turn
+            imported = re.compile(r"""['"]\./""" + re.escape(name) + r"""['"]""")
+            names += [n for n, text in helpers.items() if n not in names and imported.search(text)]
+    elif parts[1] != "areas":
+        text = re.sub(r"(?m)#.*$", "", helpers.get("support.py", ""))
+        lines = text.splitlines()
+        defined = {n: "\n".join(lines[a - 1:b]) for n, a, b in top_level(text, TOP_LEVEL[".py"])}
+        words = [parts[1]]
+        for word in words:  # as above: what holds the folder, then what holds that
+            words += [n for n, body in defined.items() if n not in words and naming(word).search(body)]
+        names = words if len(words) > 1 else []
+    read = {}
+    for name in names:
+        rx, stem = naming(name), Path(name).stem
+        for area, source in sources.items():
+            if area == stem or rx.search(source):
+                read.setdefault(area, name)
+    return list(read.items())
+
+
+def choose_changed(changes, sources: dict, own_areas: dict, helpers: dict | None = None):
     """The areas a change touches, in the suite's order where it has them: (area, why) each, and the
     names too common to choose by. `changes` holds (path, old text, new text, diff) for each changed
     file of the app, `sources` each area's name and source, and `own_areas` each area whose own file
-    changed, with the word for how ("a new area", "its own file changed")."""
+    changed, with the word for how ("a new area", "its own file changed"). `helpers` is what
+    `helper_areas` reads."""
     why = dict(own_areas)
     common = []
     words = {a: set(re.findall(r"[\w$-]+", source)) for a, source in sources.items()}
     for path, old, new, diff in changes:
-        if path.startswith("tests/areas/a"):
+        if AREA_FILE.fullmatch(path):
+            continue
+        read = helper_areas(path, sources, helpers or {})
+        if read:
+            for a, name in read:
+                why.setdefault(a, f"reads {name} ({path})")
             continue
         old_lines, new_lines = touched_lines(diff)
         # a file's own name, by which the areas name it by its path as it is now (the family codebase's sixth
@@ -869,11 +922,13 @@ def changed_areas(tool: Path = TOOL, base: str = "main"):
     areas_dir = tool / "tests" / "areas"
     sources = {p.stem: p.read_text(encoding="utf-8", errors="replace")
                for p in sorted(areas_dir.glob("a[0-9][0-9][0-9]_*.py"))}
+    helpers = {p.name: p.read_text(encoding="utf-8", errors="replace") for p in sorted(areas_dir.glob("*"))
+               if p.is_file() and not AREA_FILE.fullmatch(f"tests/areas/{p.name}")}
     at_base = {Path(p).stem for p in (git_text(tool, "ls-tree", "--name-only", fork, "tests/areas/") or "").splitlines()}
     own_areas, changes = {}, []
     for path in paths:
         stem = Path(path).stem
-        if path.startswith("tests/areas/a") and stem in sources:
+        if AREA_FILE.fullmatch(path) and stem in sources:
             own_areas[stem] = "a new area" if stem not in at_base else "its own file changed"
             continue
         file = tool / path
@@ -887,7 +942,7 @@ def changed_areas(tool: Path = TOOL, base: str = "main"):
             old = git_text(tool, "show", f"{fork}:./{path}") or ""
             diff = git_text(tool, "diff", "--no-ext-diff", "--no-renames", "-U0", "--relative", fork, "--", path) or ""
         changes.append((path, old, new, diff))
-    chosen_, common = choose_changed(changes, sources, own_areas)
+    chosen_, common = choose_changed(changes, sources, own_areas, helpers)
     return fork, chosen_, common
 
 

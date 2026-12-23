@@ -47,8 +47,8 @@ def kind_of(name: str) -> str:
 
 
 def canvases_check(label: str, before: dict, after: dict, kinds: set, show: bool, err: str = ""):
-    """Every kind named gained a board, and with `show` it is the board on the canvas of each file that gained one;
-    without it every file keeps the board that was on its canvas and its Current board (a new file opens on its own
+    """Every kind named gained a board, and with `show` it is the board on the canvas of each file that gained one,
+    every file that was there keeping its Current board; without it every file keeps the board that was on its canvas and its Current board (a new file opens on its own
     empty Board 1, never the imported board)."""
     grew, wrong = set(), []
     for name, (current, chosen, ids) in after.items():
@@ -64,6 +64,8 @@ def canvases_check(label: str, before: dict, after: dict, kinds: set, show: bool
         if show:
             if current != new[-1]:
                 wrong.append(f"{name} has {current} on the canvas, not the imported {new[-1]}")
+            if name in before and chosen != was_chosen:
+                wrong.append(f"{name} had Current {was_chosen} and has {chosen}")
         elif current in new or (name in before and (current != was_current or chosen != was_chosen)):
             wrong.append(f"{name} was on {was_current} and is on {current}, Current {was_chosen} now {chosen}")
     check(label, grew >= kinds and not wrong and not [n for n in before if n not in after],
@@ -95,9 +97,12 @@ def imports_leave_canvas(base: Path, config_file: Path):
     # are not numbered, so an import cannot join them). IPA makes PETs and GETs, brought in again as a second
     # interview of the same participants, who have PETs open. The longitudinal demo makes PETs, LPETs and LGETs and
     # thematic analysis Themes, brought in again as other participants, the project's LGETs or Themes board open
-    # (a joining interview makes no LPETs, LGETs or Themes draft, idg-x9vr).
+    # (a joining interview makes no LPETs, LGETs or Themes draft, idg-x9vr). IPA's second interview makes no GETs
+    # either, those participants' own PETs board being the one GETs take, so it also comes in as other participants:
+    # with --show the imported board is their only one and a GETs draft is made, and without it the Board 1 their
+    # import keeps is what GETs take, so the open GETs board must still be the one on the canvas.
     demo = support.source("demo")
-    for label, source, kinds in (("IPA", demo, {"PETs", "GETs"}), ("longitudinal", demo / "lipa", {"PETs", "LPETs", "LGETs"}),
+    for label, source, kinds in (("IPA", demo, {"PETs"}), ("longitudinal", demo / "lipa", {"PETs", "LPETs", "LGETs"}),
                                  ("thematic analysis", demo / "ta", {"GETs"})):
         package = base / f"{label}.qdpx"
         code, _, err = run(project(f"{label} out", source), "project", "export-qdpx", "--to", str(package))
@@ -111,7 +116,7 @@ def imports_leave_canvas(base: Path, config_file: Path):
         shutil.copy2(package, opened / "Imports" / "trip.qdpx")
         code, dry, err = run(opened, "qdpx", "Imports/trip.qdpx", "--dry-run")
 
-        def rows(again: bool) -> list[dict]:
+        def rows(again: bool, renamed: bool = False) -> list[dict]:
             out, others = [], {}
             for s in dry.get("sources") or []:
                 who, _, sheet = s["name"].partition(" - ")
@@ -119,37 +124,59 @@ def imports_leave_canvas(base: Path, config_file: Path):
                 if label == "longitudinal":
                     tp = sheet if sheet[:1] == "T" and sheet[1:].isdigit() else "T1"
                     row.update(timepoint=tp, interview=f"{row['interview']} {tp[1:]}")
-                if again and label != "IPA":
+                if again and (renamed or label != "IPA"):
                     others.setdefault(who, ("Wren", "Hazel", "Sorrel", "Ash")[len(others)])
                     row["pseudonym"] = others[who]
                 out.append(row)
             return out
 
-        def spec(again: bool) -> str:
-            return ",".join(f"{r['source']}={r['pseudonym']}::{r.get('timepoint', '')}:{r['interview']}" for r in rows(again))
+        def spec(again: bool, renamed: bool = False) -> str:
+            return ",".join(f"{r['source']}={r['pseudonym']}::{r.get('timepoint', '')}:{r['interview']}"
+                            for r in rows(again, renamed))
 
+        if label != "IPA":  # IPA's first import makes no GETs
+            root = base / f"{label} first"
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.copytree(opened, root)
+            code, _, err = run(root, "qdpx", "Imports/trip.qdpx", "--sources", spec(False), "--pets", "--note", "First")
+            family = {n: v for n, v in boards_on_disk(root).items() if kind_of(n) != "PETs"}
+            names = {kind_of(n) for n in family}
+            said = "also marks the imported board Current, while the empty Board 1 stays on the canvas"
+            check(f"454: the {label} demo's first qdpx makes the imported GETs-family board Current and keeps Board 1 on "
+                  "the canvas, as docs/agents.md says",
+                  code == 0 and names == ({"LPETs", "LGETs"} if label == "longitudinal" else {"GETs"})
+                  and all(len(ids) == 2 and current == ids[0] and chosen == ids[1] for current, chosen, ids in family.values())
+                  and said in " ".join(support.source("docs/agents.md").read_text(encoding="utf-8").split()),
+                  f"{err} {family}"[:600])
         code, _, err = run(opened, "qdpx", "Imports/trip.qdpx", "--sources", spec(False), "--pets", "--show", "--note", "First")
         check(f"454: the {label} demo comes into a new project, whose boards are then open",
               code == 0 and boards_on_disk(opened), err)
-        for way, show in (("qdpx", False), ("qdpx --show", True), ("MCP import_qdpx", False),
-                          ("MCP import_qdpx with show", True)):
+        ways = [("qdpx", False, False), ("qdpx --show", True, False), ("MCP import_qdpx", False, False),
+                ("MCP import_qdpx with show", True, False)]
+        if label == "IPA":
+            ways += [(way, show, True) for way, show, _ in ways]
+        if label == "IPA":
+            check("454: the IPA project has a GETs board open before its second imports",
+                  "idiograph-gets.json" in boards_on_disk(opened), str(list(boards_on_disk(opened))))
+        for way, show, renamed in ways:
             root = base / f"{label} in"
             shutil.rmtree(root, ignore_errors=True)
             shutil.copytree(opened, root)
             before = boards_on_disk(root)
             if way.startswith("MCP"):
                 mcp = mcp_server.Server(root=str(root), config=str(config_file))
-                res = mcp.call(mcp.by_name["import_qdpx"], {"file": "Imports/trip.qdpx", "sources": rows(True),
+                res = mcp.call(mcp.by_name["import_qdpx"], {"file": "Imports/trip.qdpx", "sources": rows(True, renamed),
                                                             "pets": True, "request": "Bring it in",
                                                             **({"show": True} if show else {})})
                 code, err = int(bool(res.get("isError"))), json.dumps(res)[:300]
             else:
-                code, _, err = run(root, "qdpx", "Imports/trip.qdpx", "--sources", spec(True), "--pets", "--note",
+                code, _, err = run(root, "qdpx", "Imports/trip.qdpx", "--sources", spec(True, renamed), "--pets", "--note",
                                    "Bring it in", *(["--show"] if show else []))
-            what = "Themes" if label == "thematic analysis" else ", ".join(sorted(kinds))
-            canvases_check(f"454: {way} of the {label} demo ({what}) "
+            made = kinds | ({"GETs"} if renamed and show else set())
+            what = "Themes" if label == "thematic analysis" else ", ".join(sorted(made))
+            canvases_check(f"454: {way} of the {label} demo ({what}{', as other participants' if renamed else ''}) "
                            + ("puts each imported board on the canvas" if show else "leaves each open board on the canvas"),
-                           before, boards_on_disk(root), kinds, show, err if code else "")
+                           before, boards_on_disk(root), made, show, err if code else "")
 
     # ── the researcher's own tables: board import (PETs) and gets import (LPETs)
     import themes

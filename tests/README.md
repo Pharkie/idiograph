@@ -13,6 +13,9 @@ main, committed, staged, in the working tree and new, and runs every area whose 
 file or a top-level name the change touches: a function, class or constant whose lines changed in a
 script or a Python file, a class, id or custom property of a rule that changed in a style sheet, an id
 or class on a line that changed in a page. Every new area runs, and every area whose own file changed.
+A browser driver in `tests/areas/` chooses the areas that name it or share its stem, and those of the
+drivers that import it (so `guard.mjs` chooses all of theirs). A fixture in a folder `support.py`
+builds from chooses the areas that use what it builds. Both however many areas that is.
 It prints each area it chose and why, one line each, and the names too common to choose by, a name more
 than 20 areas carry, such as `app.js` or a class called `card`. `--area 158` runs one area alone,
 `--area 157,158` or `--area 150-152` several, and `--area guidance` every area whose file name holds the
