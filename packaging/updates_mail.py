@@ -68,6 +68,8 @@ DELETE_BATCH = 1000  # addresses one admin delete is sent: the Worker's DELETE_M
 RETRIES = 3          # tries more for an email SES throttles
 IN_A_ROW = 5         # failed emails in a row that stop the run
 TIMEOUT = 30
+# Named in every request: Cloudflare refuses Python's own name on idiograph.app (403, error code 1010).
+AGENT = "idiograph-updates-mail"
 STATE = Path.home() / "Library" / "Application Support" / "Idiograph" / "updates-mail"
 
 
@@ -176,7 +178,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 def _call(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int, dict, str]:
     """(status, the JSON answer or {}, SES's error type or '')."""
-    request = urllib.request.Request(url, data=body, method=method, headers=headers)
+    request = urllib.request.Request(url, data=body, method=method, headers={**headers, "user-agent": AGENT})
     try:
         with _OPENER.open(request, timeout=TIMEOUT) as answer:
             raw, status, kind = answer.read(), answer.status, ""

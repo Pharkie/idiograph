@@ -134,6 +134,9 @@ class Fakes:
                 handler.send_header("content-length", "0")
                 handler.end_headers()
                 return None
+            # Cloudflare's browser check on idiograph.app refuses Python's own name before the Worker sees it
+            if handler.headers.get("user-agent", "").startswith("Python-urllib"):
+                return handler.answer(403, {"error": "code: 1010"})
             if handler.headers.get("authorization") != f"Bearer {ADMIN}":
                 return handler.answer(401, {"ok": False, "error": "token"})
             if method == "GET" and path == "/api/updates/admin/recipients":
