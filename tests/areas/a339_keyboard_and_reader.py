@@ -70,6 +70,19 @@ const key = (el, k, more = {}) => {
   const back = [];
   for (let i = 0; i < 2; i += 1) { key(document.activeElement, 'Tab', { shiftKey: true }); back.push(document.activeElement.id); }
   out.shiftTab = back;
+  // Option + Tab is also a navigation key in Mac WebKit, including backwards.
+  $('f-done').focus();
+  const option = key(document.activeElement, 'Tab', { altKey: true });
+  out.optionTab = [option.defaultPrevented, document.activeElement.id];
+  const optionBack = key(document.activeElement, 'Tab', { altKey: true, shiftKey: true });
+  out.optionShiftTab = [optionBack.defaultPrevented, document.activeElement.id];
+  out.modifiedTab = ['ctrlKey', 'metaKey'].map((modifier) => {
+    const e = key(document.activeElement, 'Tab', { altKey: true, [modifier]: true });
+    return [e.defaultPrevented, document.activeElement.id];
+  });
+  MAC = false;
+  out.nonMacAltTab = [key(document.activeElement, 'Tab', { altKey: true }).defaultPrevented, document.activeElement.id];
+  MAC = true;
   // Esc, as the shell's keys put the cards away, and the focus back on what opened it
   key(document.activeElement, 'Escape');
   await tick();
@@ -170,7 +183,7 @@ def test_keyboard_and_reader(scratch: Path):
     toast = toast[:toast.index("</div></div>") + 12] if "</div></div>" in toast else ""
     parts = [
         "const $ = (id) => document.getElementById(id);",
-        "const MAC = true;",
+        "let MAC = true;",
         "let LINUX = false;",
         "const MOD = (e) => (MAC ? e.metaKey : e.ctrlKey);",
         "const t = (k) => ({ 'page.done': 'Done' }[k] || k);",
@@ -226,6 +239,11 @@ def test_keyboard_and_reader(scratch: Path):
           "its first stop to its last",
           o.get("tabs") == ["f-east", "f-cancel", "f-done", "f-name", "f-east"] and o.get("shiftTab") == ["f-name", "f-done"],
           str(o)[:600])
+    check("339: on a Mac Option + Tab and Option + Shift + Tab wrap at the card’s ends",
+          o.get("optionTab") == [True, "f-name"] and o.get("optionShiftTab") == [True, "f-done"], str(o)[:850])
+    check("339: Ctrl or Cmd with Option + Tab, and Alt + Tab off a Mac, keep their own behaviour",
+          o.get("modifiedTab") == [[False, "f-done"], [False, "f-done"]]
+          and o.get("nonMacAltTab") == [False, "f-done"], str(o)[:850])
     check("339: Esc puts the card away and gives the focus back to the button that opened it",
           o.get("closed") is True and o.get("backTo") == "open-card", str(o)[:600])
     check("339: a card an app's script shows itself after a press of the pointer is a dialog too and takes the focus on "

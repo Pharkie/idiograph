@@ -24,6 +24,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import datetime
+import hashlib
 import importlib.util
 import io
 import json
@@ -1039,6 +1040,36 @@ def test_outside_check():
             outcome = log_scan(f'key="{printed}"\nkey = "{made_up}"\n')
             check("498: a real-looking key beside it still fails in a log, alone", outcome.status == "FAIL" and "1 finding" in outcome.detail,
                   outcome.detail)
+            # Area 173 no longer prints generated keys. Let through only the verified public key from the old run.
+            historical = (
+                'dW50cnVzdGVkIGNvbW1lbnQ6'
+                'IG1pbmlzaWduIHB1YmxpYyBr'
+                'ZXk6IEUzMEJGRDcxNTYxQ0I4'
+                'RTIKUldUaXVCeFdjZjBMNHd2'
+                'eEcraTRIcFFqT2dsWHEvNmxN'
+                'Z2IwcXlzdzR2a3dHTWx1YkNi'
+                'VCs4aW0K'
+            )
+            check("498: the historical public fixture has the verified digest and public key header",
+                  hashlib.sha256(historical.encode()).hexdigest() == "a150384180af7054d82b25d7aeace83a190eaea43f1b9f35d75df0c1fa420d51"
+                  and base64.b64decode(historical, validate=True).startswith(b"untrusted comment: minisign public key: "))
+            log_line = f"2026-12-23T12:34:56.1234567Z {historical}\n"
+            outcome = log_scan(log_line)
+            check("498: the historical area 173 public key in an Actions log passes", outcome.status == "ok", outcome.detail)
+            public_id = base64.b64decode(historical).decode().splitlines()[0][-16:]
+            for label, value in (("different", public_id[::-1]), ("longer", public_id + "AC")):
+                outcome = log_scan(f"key: {value}\n")
+                check(f"498: a {label} identifier still fails in a log",
+                      outcome.status == "FAIL" and value not in outcome.detail, outcome.detail)
+            outcome = log_scan(log_line + f'key = "{made_up}"\n')
+            check("498: another API key next to the old public key still fails alone",
+                  outcome.status == "FAIL" and "1 finding" in outcome.detail and made_up not in outcome.detail, outcome.detail)
+            secret_comment = "untrusted comment: rsign encrypted secret key"
+            secret_body = base64.b64encode(hashlib.sha512(b"synthetic private key").digest()).decode("ascii")
+            secret_blob = base64.b64encode(f"{secret_comment}\n{secret_body}\n".encode()).decode("ascii")
+            outcome = log_scan(log_line + f'key = "{secret_blob}"\n')
+            check("498: an encoded private key next to the old public key still fails alone",
+                  outcome.status == "FAIL" and "1 finding" in outcome.detail and secret_blob not in outcome.detail, outcome.detail)
             # the invented wrong operator key of area 459, in a test of the suite: passed by the config alone, with an
             # empty fixture list; the same value elsewhere, a longer one, and a real-looking key in a test still fail (idg-6r18)
             invented_key = "wrong-key-" + "0123456789abcdef"
@@ -1061,6 +1092,12 @@ def test_outside_check():
                 finally:
                     oc.GITLEAKS_IGNORE = saved_ignore
                 return scanned.out[0]
+
+            # The historical RFC nonce is exempt only at its verified commit/file/line fingerprint.
+            sample = base64.b64encode(b"the sample nonce").decode("ascii")
+            outcome = scan_of({"tests/areas/a900_new.py": f'Sec-WebSocket-Key: {sample}\n'})
+            check("498: the RFC sample in a new location still fails with no historical fingerprint",
+                  outcome.status == "FAIL" and sample not in outcome.detail, outcome.detail)
 
             line = f'x = operator_post(url, route, key="{invented_key}")\n'
             outcome = scan_of({"tests/areas/a900_new.py": line})
@@ -1182,15 +1219,18 @@ def test_outside_check():
           and narrow[0]["paths"][0].startswith("^tests/areas/") and narrow[0]["paths"][0].endswith("$")
           and narrow[0]["regexes"][0] == "^wrong-key-0123456789abcdef$", narrow)
     extra = tomllib.loads(oc.LOG_ALLOWLIST)["allowlists"]
-    check("498: the logs' own allowlist is one exact value and no path (a path rule would skip the whole file in a `dir` scan)",
-          len(extra) == 1 and extra[0]["regexTarget"] == "secret" and extra[0]["regexes"] == ["^wrong-key-0123456789abcdef$"]
-          and "paths" not in extra[0], extra)
+    check("498: the logs' own allowlists have two exact values and no path (a path rule would skip a whole file)",
+          len(extra) == 2 and extra[0]["regexTarget"] == "secret" and extra[0]["regexes"] == ["^wrong-key-0123456789abcdef$"]
+          and extra[1]["regexTarget"] == "match"
+          and extra[1]["regexes"] == ["^key: " + "E30BFD71561CB8E2$"] and all("paths" not in a for a in extra))
     fixtures = [l for l in oc.GITLEAKS_IGNORE.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     check("498: the fixture list is fingerprints of tests only, a commit, a file under tests/areas, a rule and a line",
           fixtures and all(re.fullmatch(r"[0-9a-f]{40}:tests/areas/a\d+_\w+\.py:[\w-]+:\d+", l) for l in fixtures), fixtures)
     check("498: the two wrong-key fixtures of 21 December (a459 lines 408 and 452 of 9fbe26fc) are listed",
           all(f"9fbe26fc78252897825be47b59b026501e382a31:tests/areas/a459_relay_approval.py:generic-api-key:{n}" in fixtures
               for n in (408, 452)), fixtures[-3:])
+    check("498: the known RFC 6455 sample has its exact historical fixture fingerprint",
+          "e148161c" + "a6ba4e965dad8047f05df4f93492b473:tests/areas/a459_relay_approval.py:generic-api-key:202" in fixtures)
     doc = (support.TOOL / "docs/internals.md").read_text(encoding="utf-8")
     check("498: docs/internals.md has the section, 'The outside check'", "### The outside check" in doc
           and "packaging/outside_check.py" in doc and "outside-check.yml" in doc)

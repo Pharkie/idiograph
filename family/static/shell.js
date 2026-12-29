@@ -2598,9 +2598,10 @@ function cardClose(o) {
   else if (top) cardFocusIn(top);
 }
 
-/* Tab and Shift + Tab go round the card in front, and a Tab from outside it comes into it */
+/* Tab and Shift + Tab go round the card in front, and a Tab from outside it comes into it.
+   On a Mac WebKit also uses Option + Tab to move focus, in either direction. */
 function cardTab(e) {
-  if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+  if (e.key !== 'Tab' || (e.altKey && !MAC) || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
   const o = cardTop();
   if (!o) return;
   const box = cardBox(o);

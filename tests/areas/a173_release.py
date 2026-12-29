@@ -484,7 +484,8 @@ echo "Your keypair was generated successfully"
               "password in the Keychain for this user alone, and leaves nothing behind in its folder",
               first.returncode == 0 and made_pub != "" and re.fullmatch(r"[A-Za-z0-9]{40}", given) is not None
               and given not in args_given and "-p" not in args_given.split() and "--ci" not in args_given
-              and kept_pw == given and modes == [0o600, 0o600] and list(tmp.iterdir()) == [], printed[-500:])
+              and kept_pw == given and modes == [0o600, 0o600] and list(tmp.iterdir()) == [],
+              f"exit={first.returncode}, keychain file modes={modes}")
         check("173: it prints the public key alone, never the key or its password, names where it goes, and asks for both "
               "to be kept in 1Password",
               bool(made_pub) and made_pub in printed and made not in printed and given not in printed

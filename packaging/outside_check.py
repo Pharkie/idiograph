@@ -67,11 +67,20 @@ GITLEAKS_CONFIG = ROOT / "packaging" / "outside_check.gitleaks.toml"
 # Added to the config for the scan of the Actions logs alone: the invented wrong operator key of area 459, as the whole
 # secret (idg-499d). It takes no path rule, because gitleaks' `dir` mode skips a whole file that a global allowlist's path
 # matches, even with condition = "AND". The history scan keeps the tighter rule in the config (tests/areas only).
-LOG_ALLOWLIST = '''
+# The old area 173 throwaway public key in release run 51352605088, job 158651841580 (idg-f6iw).
+# Gitleaks decodes its base64 and matches only "key: <public key id>"; that exact match alone is exempt in logs.
+# Area 173 no longer prints generated keys.
+HISTORICAL_PUBLIC_ID = "E30BFD71561CB8E2"
+LOG_ALLOWLIST = f'''
 [[allowlists]]
 description = "The invented wrong operator key of area 459, as it prints in an Actions log"
 regexTarget = "secret"
 regexes = ["""^wrong-key-0123456789abcdef$"""]
+
+[[allowlists]]
+description = "The exact decoded area 173 throwaway public key id in release run 51352605088"
+regexTarget = "match"
+regexes = ['^key: {HISTORICAL_PUBLIC_ID}$']
 '''
 RUN_WINDOW_HOURS = 26   # the daily run looks at the Actions runs made since the last one, with two hours to spare
 EVENT_WINDOW_HOURS = 32  # pushes looked at: a day, two hours to spare and the events API's lag, up to six hours

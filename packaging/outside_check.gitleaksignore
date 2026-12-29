@@ -21,3 +21,6 @@ fbeee43d423df469b9d5bf515b82a96e3f143331:tests/areas/a342_relay.py:generic-api-k
 # area 459 (idg-6r18, 21 December 2026): the invented wrong operator key wrong-key-0123456789abcdef, in a test of a refused call, twice
 9fbe26fc78252897825be47b59b026501e382a31:tests/areas/a459_relay_approval.py:generic-api-key:408
 9fbe26fc78252897825be47b59b026501e382a31:tests/areas/a459_relay_approval.py:generic-api-key:452
+
+# RFC 6455 sample Sec-WebSocket-Key (area 459, idg-f6iw, 21 December 2026).
+e148161ca6ba4e965dad8047f05df4f93492b473:tests/areas/a459_relay_approval.py:generic-api-key:202
